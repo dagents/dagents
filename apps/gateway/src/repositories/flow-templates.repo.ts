@@ -10,7 +10,6 @@ import {
   isTemplateCategory,
   type AgentRef,
   type FlowTemplateSpec,
-  type TemplateCategory,
 } from '../flow-template-pipeline.js'
 
 export interface UserTemplateRow {

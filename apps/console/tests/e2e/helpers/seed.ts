@@ -1,9 +1,10 @@
 /**
- * Shared seed/cleanup helpers for the Chat-First e2e suite.
+ * Shared seed/cleanup helpers for the console e2e suite.
  *
- * Why this exists: 67 user-case specs need consistent DB seeding (directories,
- * chats, agents) and reliable cleanup. Centralizing the SQL + IDs-registry
- * keeps each spec focused on assertions, not on schema arcana.
+ * Why this exists: the user-case + execution specs need consistent DB seeding
+ * (directories, agents, flows) and reliable cleanup. Centralizing the SQL +
+ * IDs-registry keeps each spec focused on assertions, not on schema arcana.
+ * (The chat / chat-message seeds retired with the chat surface, 2026-11.)
  *
  * ## Approach
  *
@@ -12,7 +13,7 @@
  *   targets the dev-stack Postgres (:15432 by default).
  * - Each spec calls `createSeedContext()` in `beforeAll` to get a context that
  *   tracks seeded IDs, and `ctx.dispose()` in `afterAll` for cleanup. The
- *   dispose order respects FK constraints (messages → chats → directories).
+ *   dispose order respects FK constraints (spans → runs → directories last).
  * - Functions return the minted UUIDs so specs can navigate to seeded pages
  *   without a second round-trip.
  *
@@ -43,16 +44,12 @@ export const MOCK_LLM_URL = `http://127.0.0.1:${MOCK_LLM_PORT}`
 export interface SeedContext {
   /** Directory IDs created by this spec — cleaned up in dispose(). */
   directoryIds: string[]
-  /** Chat IDs created by this spec — cleaned up in dispose(). */
-  chatIds: string[]
   /** Agent IDs (agents + agent_daemons rows) created by this spec. */
   agentIds: string[]
   /** Daemon IDs (daemons rows) created by this spec. */
   daemonIds: string[]
   /** Workspace IDs created by this spec — cleaned up after agents. */
   workspaceIds: string[]
-  /** Message IDs created by this spec — cleaned up before chats. */
-  messageIds: string[]
   /** Flow IDs created via seedFlow() — runs/spans cleaned first. */
   flowIds: string[]
   /** Run IDs observed by specs (x-run-id) — spans+runs rows cleaned in dispose. */
@@ -97,26 +94,21 @@ export async function createSeedContext(): Promise<SeedContext> {
 
   const ctx: SeedContext = {
     directoryIds: [],
-    chatIds: [],
     agentIds: [],
     daemonIds: [],
     workspaceIds: [],
-    messageIds: [],
     flowIds: [],
     runIds: [],
     insertedProviderIds: [],
     deactivatedProviderIds: [],
     db: { runQuery, initDb },
     async dispose() {
-      // Order matters (FK-safe): messages → spans/runs → chats → flows →
-      // agent_daemons/agents → daemons → workspaces → llm_providers → directories.
+      // Order matters (FK-safe): spans/runs → flows → agent_daemons/agents →
+      // daemons → workspaces → llm_providers → directories.
       // `agents` has no FK cascade to `workspaces`, so agents must be deleted
       // before workspaces (deleting the workspace first would orphan agent rows).
-      if (this.messageIds.length) {
-        await runQuery(`DELETE FROM chat_messages WHERE id = ANY($1::uuid[])`, [this.messageIds])
-      }
-      // spans 先于 runs（span 按 run_id 关联）；再按 flow_id 兜底清掉 chat 路径
-      // 产生、spec 未逐个记录的 run。
+      // spans 先于 runs（span 按 run_id 关联）；再按 flow_id 兜底清掉 spec 未
+      // 逐个记录的 run。
       const flowIds = this.flowIds
       if (this.runIds.length || flowIds.length) {
         await runQuery(
@@ -127,9 +119,6 @@ export async function createSeedContext(): Promise<SeedContext> {
           `DELETE FROM runs WHERE id = ANY($1::uuid[]) OR pipeline_id = ANY($2::text[])`,
           [this.runIds, flowIds],
         )
-      }
-      if (this.chatIds.length) {
-        await runQuery(`DELETE FROM chats WHERE id = ANY($1::uuid[])`, [this.chatIds])
       }
       if (flowIds.length) {
         await runQuery(`DELETE FROM flows WHERE id = ANY($1::uuid[])`, [flowIds])
@@ -188,68 +177,13 @@ export async function seedDirectory(
 }
 
 /**
- * Seed a chat row. Caller can bind an agentId/flowId to exercise different
- * routing paths (default agent, @flow, @daemon, @agent override).
- */
-export async function seedChat(
-  ctx: SeedContext,
-  opts: { directoryId: string; title?: string; agentId?: string | null; flowId?: string | null },
-): Promise<string> {
-  const id = randomUUID()
-  await ctx.db.runQuery(
-    `INSERT INTO chats (id, directory_id, title, agent_id, flow_id) VALUES ($1, $2, $3, $4, $5)`,
-    [
-      id,
-      opts.directoryId,
-      opts.title ?? `E2E Chat ${id.slice(0, 8)}`,
-      opts.agentId ?? null,
-      opts.flowId ?? null,
-    ],
-  )
-  ctx.chatIds.push(id)
-  return id
-}
-
-/**
- * Seed a chat message row. Used to set up chats with prior history before the
- * spec opens them in the browser.
- */
-export async function seedMessage(
-  ctx: SeedContext,
-  opts: {
-    chatId: string
-    role: 'user' | 'assistant' | 'system' | 'tool'
-    content: string
-    runId?: string | null
-    metadata?: Record<string, unknown>
-  },
-): Promise<string> {
-  const id = randomUUID()
-  await ctx.db.runQuery(
-    `INSERT INTO chat_messages (id, chat_id, role, content, run_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
-    [
-      id,
-      opts.chatId,
-      opts.role,
-      opts.content,
-      opts.runId ?? null,
-      JSON.stringify(opts.metadata ?? {}),
-    ],
-  )
-  ctx.messageIds.push(id)
-  return id
-}
-
-/**
  * Seed a daemon host via the real dispatch API + an `agents` table row (the
  * gateway's primary table) + an `agent_daemons` catalogue row (runtime fields
  * for the gateway's LEFT JOIN). Mirrors the
  * apps/gateway/src/__tests__/agents-shape.test.ts seedAgent pattern for the
  * `agents` insert, but also keeps the daemon registration + agent_daemons row
- * so chat routing (which may still read agent_daemons) and the gateway's
- * runtime JOIN both resolve. Returns the agent id (the "agent id" the console
- * UI consumes) + the daemon id.
+ * so the gateway's runtime JOIN resolves. Returns the agent id (the "agent id"
+ * the console UI consumes) + the daemon id.
  *
  * The daemon is created with status 'online' so the agent-detail presence pill
  * can derive `online` (在线) for the happy path.
@@ -437,14 +371,6 @@ export async function seedPlatformAgent(
   )
   ctx.agentIds.push(id)
   return id
-}
-
-/** 建 chat 并绑定 flow_id（seedChat 的具名包装，聊天触发 SSE 用）。 */
-export async function seedChatBoundToFlow(
-  ctx: SeedContext,
-  opts: { directoryId: string; flowId: string; title?: string },
-): Promise<string> {
-  return seedChat(ctx, { directoryId: opts.directoryId, flowId: opts.flowId, title: opts.title })
 }
 
 /**

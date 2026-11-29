@@ -1,5 +1,7 @@
-/* Chat-First layout: sidebar + main (OpenWebUI paradigm).
-   Replaces the old 3-grid AppShell (sidebar + topbar + main). */
+/* App shell layout: sidebar + main. Imported by app-shell.tsx.
+   历史：本文件诞生于 Chat-First 布局（OpenWebUI paradigm，取代更早的三栏
+   AppShell）；Chat 会话面 2026-11 退役后壳保留、类名沿用 chat-layout-*
+   前缀不做机械改名。composer / suggestion 的移动端规则随组件删除。 */
 
 .chat-layout {
   display: flex;
@@ -65,7 +67,7 @@
   .chat-layout.sidebar-open .chat-layout-sidebar {
     transform: translateX(0);
   }
-  /* Click-to-close backdrop rendered by ChatLayout when the drawer is open.
+  /* Click-to-close backdrop rendered by AppShell when the drawer is open.
      Real <button> (not a ::before) so it is focusable + keyboard-dismissable. */
   .chat-layout-backdrop {
     position: fixed;
@@ -100,27 +102,6 @@
   .chat-mobile-nav-toggle:active {
     transform: scale(0.96);
   }
-  /* Composer sticks to bottom on mobile */
-  .chat-composer-wrap {
-    padding: var(--space-2) var(--space-3) var(--space-3);
-    /* safe-area must be re-declared AFTER the shorthand above (PX-C02):
-       env() resolves 0 on desktop/no-notch, full inset on Home-indicator
-       devices so the composer never hides under the gesture bar. */
-    padding-bottom: calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
-  }
-  .chat-composer-card {
-    max-width: 100%;
-  }
-  /* Suggestion cards become single column */
-  .suggestion-grid {
-    grid-template-columns: 1fr !important;
-  }
-}
-
-@media (max-width: 640px) {
-  .chat-layout-search-text { display: none; }
-  /* Keyboard hints are meaningless on touch devices — reclaim the row. */
-  .chat-composer-hint { display: none; }
 }
 
 /* ─── Account menu ─────────────────────────────────────────────── */

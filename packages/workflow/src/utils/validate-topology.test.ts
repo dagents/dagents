@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { validateFlowTopology } from './validate-topology.js'
+import { validateFlowTopology, isExecutionFatalError } from './validate-topology.js'
+import type { TopologyErrorCode } from './validate-topology.js'
 import { allNodes } from '../nodes/index.js'
 
 /** AI-generated shape: registry name in `type`, config flat in `data`. */
@@ -458,5 +459,98 @@ describe('validateFlowTopology', () => {
     })
     expect(result.ok).toBe(true)
     if (result.ok) expect(result.warnings).toEqual([])
+  })
+})
+
+// ── error codes + isExecutionFatalError（2026-11 运行门判据）─────────────────
+// 校验器的 error 档混着两类诊断：执行必然失败的结构错误 vs 编辑约定。保存面
+// 一视同仁；网关的运行前预检只拦前者——否则会推翻「空流程确定性空跑」
+// 「无 start 的单节点流程照常执行」这两条既有契约（e2e ED-01b / WF-01 实弹逮出）。
+
+describe('error codes + isExecutionFatalError（运行门判据）', () => {
+  const codes = (flow: unknown): Array<TopologyErrorCode | undefined> => {
+    const result = validateFlowTopology(flow)
+    return result.ok ? [] : result.errors.map((e) => e.code)
+  }
+  const fatalCodes = (flow: unknown): Array<TopologyErrorCode | undefined> => {
+    const result = validateFlowTopology(flow)
+    return result.ok ? [] : result.errors.filter(isExecutionFatalError).map((e) => e.code)
+  }
+
+  it('执行必然失败的结构错误带 code：环 / 悬空边 / 节点类型缺失或未知', () => {
+    expect(
+      fatalCodes({
+        nodes: [
+          genNode('start', 'startAgentflow'),
+          genNode('a', 'llmAgentflow'),
+          genNode('b', 'llmAgentflow'),
+        ],
+        edges: [
+          { id: 'e1', source: 'start', target: 'a' },
+          { id: 'e2', source: 'a', target: 'b' },
+          { id: 'e3', source: 'b', target: 'a' },
+        ],
+      }),
+    ).toEqual(['cycle'])
+
+    expect(
+      fatalCodes({
+        nodes: [genNode('start', 'startAgentflow')],
+        edges: [{ id: 'e1', source: 'start', target: 'ghost' }],
+      }),
+    ).toEqual(['dangling-edge'])
+
+    // 既无 type 也无 data.name → 类型缺失
+    expect(
+      fatalCodes({
+        nodes: [{ id: 'x', position: { x: 0, y: 0 }, data: {} }],
+        edges: [],
+      }),
+    ).toEqual(['missing-node-type'])
+    expect(
+      fatalCodes({
+        nodes: [genNode('x', 'nopeAgentflow'), genNode('start', 'startAgentflow')],
+        edges: [],
+      }),
+    ).toEqual(['unknown-node-type'])
+  })
+
+  it('编辑约定类（空流程 / 缺 start / 多个 start）不算执行致命——引擎容忍这三类', () => {
+    expect(codes({ nodes: [], edges: [] })).toEqual(['no-nodes'])
+    expect(fatalCodes({ nodes: [], edges: [] })).toEqual([])
+
+    expect(codes({ nodes: [genNode('llm', 'llmAgentflow')], edges: [] })).toEqual(['no-start'])
+    expect(fatalCodes({ nodes: [genNode('llm', 'llmAgentflow')], edges: [] })).toEqual([])
+
+    expect(
+      codes({
+        nodes: [genNode('s1', 'startAgentflow'), genNode('s2', 'startAgentflow')],
+        edges: [],
+      }),
+    ).toEqual(['multiple-start'])
+    expect(
+      fatalCodes({
+        nodes: [genNode('s1', 'startAgentflow'), genNode('s2', 'startAgentflow')],
+        edges: [],
+      }),
+    ).toEqual([])
+  })
+
+  it('其它校验器的诊断（权限声明 / repairable）不带 code，也不算执行致命', () => {
+    const result = validateFlowTopology({
+      nodes: [
+        genNode('start', 'startAgentflow'),
+        genNode('h', 'httpAgentflow', {
+          url: 'https://api.test/x',
+          allowedDomains: ['api.test:8080'],
+        }),
+      ],
+      edges: [{ source: 'start', target: 'h' }],
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.errors.every((e) => e.code === undefined)).toBe(true)
+      expect(result.errors.some(isExecutionFatalError)).toBe(false)
+    }
   })
 })

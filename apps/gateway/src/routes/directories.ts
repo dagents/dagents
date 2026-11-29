@@ -22,8 +22,8 @@ const log = createLogger({ svc: 'gateway:directories' })
 
 /**
  * Spawn a native OS directory picker and resolve with the chosen absolute
- * path (or null if the user cancelled). Used by the console's chat composer
- * DirectorySelector — the browser cannot read absolute paths via
+ * path (or null if the user cancelled). Used by the console's project-directory
+ * picker (settings → 项目目录) — the browser cannot read absolute paths via
  * `showDirectoryPicker()` (web security boundary), but the gateway runs
  * locally on the user's machine, so it can shell out to the OS's native
  * dialog and return the real path.

@@ -224,11 +224,9 @@ export const flows: Record<string, string> = {
   '从断点续跑：{id}': 'Resumed from checkpoint of run {id}',
   'tokens': 'tokens',
   '创建失败（HTTP {status}）': 'Create failed (HTTP {status})',
-  '执行进度加载失败：{error}': 'Failed to load run progress: {error}',
   '未命名 Flow': 'Untitled Flow',
   '找不到这个 Flow': 'Flow not found',
   '工作流加载失败': 'Failed to load workflow',
-  'Flow 列表加载失败：{error}': 'Flow list failed to load: {error}',
   '确认删除？': 'Delete?',
   '点击 DAG 中的节点查看其状态与日志。画布只读浏览；编排请到 Workflow 画布完成。': 'Click a node in the DAG to inspect its status and logs. This canvas is read-only — edit in the Workflow canvas.',
 

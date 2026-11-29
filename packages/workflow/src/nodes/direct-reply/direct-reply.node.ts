@@ -6,11 +6,12 @@ import { resolveVariables } from '../../utils/variables.js'
  *
  * Migrated from vendor/flowise/packages/components/nodes/agentflow/DirectReply/DirectReply.ts
  * (67 lines). Behavior preserved: take `directReplyMessage` input, output as
- * `content`, and stream when last node + SSE present.
+ * `content`.
  *
  * Flowise dependencies removed:
  *   - `ICommonObject` → `IExecutionContext` (typed)
- *   - `IServerSideEventStreamer` → our `IServerSideEventStreamer` (same shape)
+ *   - `IServerSideEventStreamer` → removed (chat SSE streaming is gone; the node
+ *     only returns `content`)
  *   - `options.agentflowRuntime?.state` → `options.state`
  */
 /** 变量解析（resolveVariables）把上游 output 对象替换进模板时会
@@ -56,11 +57,6 @@ export class DirectReplyNode implements INode {
       (nodeData.inputs?.content as string) ??
       ''
     const directReplyMessage = unwrapJsonText(resolveVariables(rawMessage, options.state) as string)
-    const isStreamable = options.isLastNode && options.sseStreamer !== undefined
-
-    if (isStreamable) {
-      options.sseStreamer!.streamTokenEvent(options.chatId, directReplyMessage)
-    }
 
     return {
       id: nodeData.id,

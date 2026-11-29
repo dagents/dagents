@@ -2,9 +2,9 @@
  * Flow list domain types + node status vocabulary.
  *
  * Only the shapes that still have production callers live here: the flow list
- * row (`FlowSummary`, read by `flows-view`) and the node-span status labels.
- * The older execution-trace transforms were removed once their last callers
- * went away.
+ * row (`FlowSummary`, read by `flows-view`) and the node status labels. The
+ * older execution-trace transforms were removed once their last callers went
+ * away, as was the node-span status map when the chat run card retired.
  */
 
 /** Node-card status the design colors (design/js/flows-data.js STATUS set). */
@@ -20,12 +20,6 @@ export const NODE_STATUS_CN: Record<NodeCardStatus, string> = {
   idle: '未触发',
   // 2026-10-07 R2（design-recover §4.2）：暖缓存/种子命中——独立徽章态。
   cached: '来自缓存',
-}
-
-/** Chinese label for a node-span status (the M6.4 domain adds `unknown`). */
-export const SPAN_STATUS_CN: Record<string, string> = {
-  ...NODE_STATUS_CN,
-  unknown: '未知',
 }
 
 /** A flow summary row in the list page (v0.3-M2.1 design-fidelity). */

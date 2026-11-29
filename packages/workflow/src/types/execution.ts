@@ -2,11 +2,9 @@
  * Execution types — runtime state and result shapes.
  *
  * `IExecutionContext` replaces Flowise's `ICommonObject` bag — it's a typed
- * container for everything a node needs at runtime (state, chatId, SSE streamer,
+ * container for everything a node needs at runtime (state, chatId,
  * plus host-injected resolvers.
  */
-
-import type { IServerSideEventStreamer } from './stream.js'
 
 /** Execution status for a node or the overall flow run. */
 /** 'awaiting'：HumanInput 持久挂起（断点续跑 §6.3）—— 非终态，可应答回流续跑。
@@ -160,19 +158,17 @@ export type IStreamDelta =
  * Runtime context passed to every `INode.run`.
  *
  * This is the typed replacement for Flowise's `ICommonObject` options bag.
- * Nodes access state, chatId, and the SSE streamer through this object.
+ * Nodes access state and chatId through this object.
  */
 export interface IExecutionContext {
-  /** The chat id this execution belongs to (for SSE streaming + persistence). */
+  /** The chat id this execution belongs to (generic run metadata; feeds `$flow.chatId`). */
   chatId: string
   /** The run id (for trace correlation). */
   runId: string
   /** Mutable runtime state — nodes can read/write via `state`. */
   state: Record<string, unknown>
-  /** Whether this is the last node in the DAG (enables streaming). */
+  /** Whether this is the last executable node of its branch (no outgoing edges). */
   isLastNode: boolean
-  /** SSE streamer — present when the client subscribed to /stream. */
-  sseStreamer?: IServerSideEventStreamer
   /** The user's question/input that started the flow (from Start node). */
   startInput?: string
   /** Session id for memory continuity (Plan B: LLM/Agent memory). */
@@ -293,19 +289,6 @@ export interface IExecutionContext {
   agentFetcher?: (agentId: string) => Promise<PlatformAgentConfig | null>
   /** Human input resolver for HumanInputNode. */
   humanInputResolver?: (prompt: string, inputType: string, options?: unknown[]) => Promise<string>
-  /**
-   * 会话上下文检索器（2026-10-04 混合检索；P1b 升级两级契约）：
-   * `summary` = 滚动会话摘要（更早对话的浓缩 checkpoint，可空）；
-   * `messages` = 按相关性排序的近期原文消息。引擎只定义契约，排序/摘要
-   * 策略在宿主（gateway）。
-   */
-  historyRetriever?: (
-    query: string,
-    opts: { chatId: string; limit: number },
-  ) => Promise<{
-    summary?: string | null
-    messages: Array<{ role: string; content: string; createdAt?: string }>
-  }>
   /**
    * flow 级上下文文件（P2a，2026-10-04）：宿主把 flows.context_md 按字节
    * 预算预裁后注入——LLM/Agent 节点编进 system 前部（特定上下文，牺牲序

@@ -1,66 +1,59 @@
-import { test, expect } from '@playwright/test'
-import { randomUUID } from 'node:crypto'
-import {
-  createSeedContext,
-  seedDirectory,
-  seedChat,
-  type SeedContext,
-} from './helpers/seed'
+import { test, expect, type Page } from '@playwright/test'
 
 /**
- * Sidebar navigation e2e — UC-NAV-01 ~ 07（Workflow-First IA 版，2026-08-29
- * 重写，PRD docs/prd-workflow-first.md 评审 D2）。
+ * Sidebar navigation e2e — UC-NAV-01 ~ 07（Workflow-First IA，PRD
+ * docs/prd-workflow-first.md 评审 D2；2026-11 随 Chat 会话面退役改写）。
  *
- * 新侧栏（app-nav-sidebar.tsx）：工作流 / 智能体 / 技能 / 守护进程 +
- * 会话历史树。模板不占导航位（2026-08-29 用户裁决：工作流工具栏
- * 「从模板创建」按钮已是入口）；运行历史同理（2026-08-30 用户裁决：
- * /runs 页已删，历史在 flow 卡片展开区 FlowRunsPanel）；会话历史
- * 2026-08-29 用户裁决恢复「项目目录为第一维度」的树（ChatHistoryTree，
- * 与 Chat-First 回滚壳共用同一实现）。
+ * 侧栏（app-nav-sidebar.tsx）= 三段：主导航（工作流 / 智能体 / 工厂 / 技能 /
+ * 终端 / 守护进程）+ 全局命令面板入口（⌘K）+ 设置页脚。模板不占导航位
+ * （入口在工作流工具栏「从模板创建」）；运行历史同理（/runs 页已删，历史在
+ * flow 卡片展开区 FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」
+ * tab（03-directories）。会话历史树与 FAB 副驾已随 Chat 会话面退役 —— 原
+ * UC-NAV-05（项目分组会话树）/ UC-NAV-06（FAB 历史抽屉）删除，编号由下面的
+ * 主导航项 / ⌘K 入口两个用例接替。
  *
- *   UC-NAV-01  折叠/展开侧栏（跨刷新持久化）——机制与旧侧栏一致
- *   UC-NAV-02  主导航切换（工作流 → 技能 → 智能体；运行历史已不占导航位）
- *   UC-NAV-03  模板入口 = 工作流工具栏「从模板创建」按钮（不再有 /templates 路由）
+ *   UC-NAV-01  折叠/展开侧栏（跨刷新持久化）；页脚始终钉在侧栏底部
+ *   UC-NAV-02  主导航切换（工作流 → 技能 → 智能体；运行历史不占导航位）
+ *   UC-NAV-03  模板入口 = 工作流工具栏「从模板创建」按钮（无 /templates 路由）
  *   UC-NAV-04  当前页 aria-current 标记
- *   UC-NAV-05  项目分组会话树：展开种子目录、点击会话进详情、aria-current
- *   UC-NAV-06  FAB 历史抽屉：搜索并载入会话
- *   UC-NAV-07  设置入口可达
+ *   UC-NAV-05  主导航渲染工作流主场的一级入口；侧栏无会话树
+ *   UC-NAV-06  侧栏 ⌘K 按钮打开命令面板（占位符不再提「对话」）
+ *   UC-NAV-07  设置入口可达（页脚钉底）
  */
 
-let ctx!: SeedContext
-let seededDirId = ''
-let seededChatId = ''
-const runTag = randomUUID().slice(0, 8)
-const dirName = `NAV-Dir-${runTag}`
-const chatTitle = `NAV-Chat-${runTag}`
+/**
+ * 断言页脚贴在侧栏外底边（≤1px）。会话树删除前是树（flex:1）把页脚顶到底；
+ * 树没了之后由 .chat-nav-footer 的 margin-top:auto 承担 —— 这条钉住该回归。
+ */
+async function expectFooterPinnedToBottom(page: Page): Promise<void> {
+  const sidebar = page.locator('.chat-layout-sidebar')
+  const footer = page.locator('.chat-nav-footer')
+  await expect(footer).toBeVisible()
+  const [s, f] = await Promise.all([sidebar.boundingBox(), footer.boundingBox()])
+  if (!s || !f) throw new Error('sidebar / footer has no layout box')
+  expect(Math.abs(s.y + s.height - (f.y + f.height))).toBeLessThanOrEqual(1)
+}
 
 test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () => {
-  test.beforeAll(async () => {
-    ctx = await createSeedContext()
-    seededDirId = await seedDirectory(ctx, { name: dirName })
-    seededChatId = await seedChat(ctx, { directoryId: seededDirId, title: chatTitle })
-  })
-
-  test.afterAll(async () => {
-    await ctx?.dispose()
-  })
-
   test.beforeEach(async ({ page }) => {
     await page.goto('/')
   })
 
   // ── UC-NAV-01: 折叠/展开（持久化）───────────────────────────────────────
 
-  test('UC-NAV-01: collapse and expand the sidebar (persists across reload)', async ({ page }) => {
+  test('UC-NAV-01: collapse and expand the sidebar (persists across reload; footer stays pinned)', async ({ page }) => {
     const sidebar = page.locator('.chat-layout-sidebar')
     const collapseBtn = page.getByLabel('折叠侧栏', { exact: true })
     await expect(collapseBtn).toBeVisible({ timeout: 10_000 })
     await expect(sidebar).not.toHaveClass(/collapsed/)
+    await expectFooterPinnedToBottom(page)
 
     await collapseBtn.click()
     const expandBtn = page.getByLabel('展开侧栏', { exact: true })
     await expect(expandBtn).toBeVisible()
     await expect(sidebar).toHaveClass(/collapsed/)
+    // 折叠 rail 态同样钉底（此前折叠态页脚紧跟 ⌘K 图标，与展开态不一致）
+    await expectFooterPinnedToBottom(page)
 
     await page.reload()
     await expect(sidebar).toBeVisible()
@@ -68,6 +61,7 @@ test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () =>
 
     await expandBtn.click()
     await expect(sidebar).not.toHaveClass(/collapsed/)
+    await expectFooterPinnedToBottom(page)
   })
 
   // ── UC-NAV-02: 主导航切换 ────────────────────────────────────────────────
@@ -112,47 +106,49 @@ test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () =>
     )
   })
 
-  // ── UC-NAV-05: 项目分组会话树（ChatHistoryTree）───────────────────────
+  // ── UC-NAV-05: 主导航项（无会话树）─────────────────────────────────────
 
-  test('UC-NAV-05: project-grouped chat tree lists seeded chat and opens its detail', async ({ page }) => {
-    await page.goto('/')
-    // 2026-08-29 用户裁决：恢复「项目目录为第一维度」的会话树（ChatHistoryTree，
-    // 与 Chat-First 壳共用）—— 断言目录分组 + 会话行 + 详情页内 aria-current。
-    const group = page.locator('.chat-nav-dir-group').filter({ hasText: dirName })
-    await expect(group).toBeVisible({ timeout: 10_000 })
-    // 展开种子目录 —— 首目录挂载即自动展开，无条件点击会把它收起
-    const header = group.locator('.chat-nav-dir-header')
-    if ((await header.getAttribute('aria-expanded')) !== 'true') await header.click()
-    const item = group.locator('.chat-nav-chat-item').filter({ hasText: chatTitle.slice(0, 12) })
-    await expect(item).toBeVisible({ timeout: 10_000 })
-    await item.click()
-    await expect(page).toHaveURL(new RegExp(`/chats/${seededChatId}`), { timeout: 15_000 })
-    // 进入详情后树中当前会话带 aria-current=page
-    await expect(item).toHaveAttribute('aria-current', 'page')
+  test('UC-NAV-05: primary nav renders the workflow-first entries as links; no session tree', async ({ page }) => {
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await expect(nav).toBeVisible({ timeout: 10_000 })
+
+    // 工作流主场的一级入口（终端 / 守护进程同在 NAV_ITEMS，但属于后续阶段的
+    // 退役对象 —— 这里不点名，避免届时回头改本用例）
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['工作流', '/'],
+      ['智能体', '/agents'],
+      ['工厂', '/factory'],
+      ['技能', '/skills'],
+    ]
+    for (const [label, href] of expected) {
+      await expect(nav.getByRole('link', { name: label, exact: true })).toHaveAttribute('href', href)
+    }
+    // 每个导航项都带文字标签（折叠态由 CSS 隐藏，TSX 在展开态渲染）
+    expect(await nav.locator('a.app-nav-item .app-nav-item-label').count()).toBeGreaterThanOrEqual(
+      expected.length,
+    )
+
+    // 会话历史树已随 Chat 会话面退役：目录分组 / 会话浏览器容器都不再渲染
+    await expect(page.locator('.chat-nav-dir-group, .chat-nav-browser')).toHaveCount(0)
   })
 
-  // ── UC-NAV-06: FAB 历史抽屉搜索并载入会话 ────────────────────────────────
+  // ── UC-NAV-06: ⌘K 入口打开命令面板 ─────────────────────────────────────
 
-  test('UC-NAV-06: FAB history drawer searches chats and loads one', async ({ page }) => {
-    await page.getByRole('button', { name: '打开聊天' }).click()
-    const win = page.locator('.floating-chat-window')
-    await expect(win).toBeVisible({ timeout: 10_000 })
+  test('UC-NAV-06: the sidebar ⌘K button opens the command palette (no chat search)', async ({ page }) => {
+    await page.getByRole('button', { name: '搜索或跳转' }).click()
+    const palette = page.getByRole('dialog', { name: '命令面板' })
+    await expect(palette).toBeVisible()
 
-    await win.getByRole('button', { name: '历史对话' }).click()
-    const search = win.locator('.fab-history-search')
-    await expect(search).toBeVisible()
-    await search.fill(chatTitle)
-
-    const row = win.locator('.fab-history-item').filter({ hasText: chatTitle })
-    await expect(row).toBeVisible({ timeout: 10_000 })
-    await row.click()
-    // 抽屉关闭（载入该会话）
-    await expect(win.locator('.fab-history-drawer')).toHaveCount(0)
+    const input = palette.getByPlaceholder('搜索页面或操作…')
+    await expect(input).toBeFocused()
+    await input.fill('工作流')
+    await expect(palette.getByRole('button', { name: /工作流/ }).first()).toBeVisible()
   })
 
   // ── UC-NAV-07: 设置入口 ──────────────────────────────────────────────────
 
-  test('UC-NAV-07: settings entry navigates to /settings', async ({ page }) => {
+  test('UC-NAV-07: settings entry (footer pinned to the sidebar bottom) navigates to /settings', async ({ page }) => {
+    await expectFooterPinnedToBottom(page)
     await page.getByRole('link', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/settings$/, { timeout: 15_000 })
   })

@@ -176,27 +176,6 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
     // expect editable config form fields to be visible
   })
 
-  // ── UC-AGT-04: 在 chat 中通过 selector 选择 agent (❌ unimplemented) ──────
-
-  test.fixme('UC-AGT-04: chat composer agent selector dropdown lists agents', async ({ page }) => {
-    // ❌ Gap: composer's agent selector is a static button — no dropdown, no
-    // agent list fetch. `chat.agent_id` has no UI binding entry (see UC-CHAT-11).
-    //
-    // Note: the `AgentSelector` component
-    // (apps/console/src/components/agent-selector.tsx) exists and would render a
-    // dropdown + fetch /api/agents, and `ChatComposer` conditionally mounts it
-    // when `onAgentChange` is passed — but the chat view's wiring does not
-    // bind `onAgentChange` to the composer today, so the selector never
-    // renders the option list. The composer's bot button stays static.
-    //
-    // When the chat view wires `onAgentChange` (or the agent selector dropdown
-    // is otherwise activated in the chat composer), activate this test and:
-    //   1. open a chat (/chats/:id) and find the agent selector trigger
-    //      (`.agent-selector-trigger`)
-    //   2. click it and assert the dropdown (`.agent-selector-dropdown`) lists
-    //      the seeded agent by name
-    //   3. select the agent and assert chat.agent_id updates (visible via a
-    //      follow-up GET /api/chats/:id or the composer's selected-agent pill)
-    await page.goto('/agents') // placeholder navigation; chat wiring TBD
-  })
+  // UC-AGT-04（chat composer 的 agent selector 下拉）：2026-11 随 Chat 会话面
+  // 退役删除 —— 该 UC 描述的界面不复存在，fixme 草稿不再保留。
 })

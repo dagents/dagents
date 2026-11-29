@@ -3,26 +3,23 @@
 /**
  * AppNavSidebar — Workflow-First IA 的主导航（PRD F2，docs/prd-workflow-first.md）。
  *
- * 取代 ChatNavSidebar（目录→会话树）成为工作流主场的信息架构：
- *   工作流 / 智能体 / 技能 / 守护进程 主导航 + 会话历史树。
+ * 侧栏 = 三段：主导航（NAV_ITEMS 单源：工作流 / 智能体 / 工厂 / 技能 / 终端 /
+ * 守护进程）+ 全局命令面板入口（⌘K）+ 设置页脚。
  *   模板不占导航位（入口在工作流工具栏「从模板创建」）；运行历史同理
  *   （2026-08-30 用户裁决：/runs 页已删，历史在 flow 卡片展开区 ——
- *   FlowRunsPanel）。
+ *   FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」tab（会话树
+ *   2026-11 随 Chat 会话面整体退役）。
  *
- * 会话历史：2026-08-29 用户裁决恢复「项目目录为第一维度」的树
- * （ChatHistoryTree，与 Chat-First 回滚壳共用同一实现 —— 含搜索、目录
- * 重命名/删除、每目录新建、会话重命名/删除、HoverCard 预览），取代此前
- * 的扁平「最近对话」列表。
- *
- * DOM 类名沿用 chat-nav-* 体系（chat-nav-sidebar.css），仅新增 nav 段样式
- * （app-nav.css）——双主题 token 自动生效。
+ * DOM 类名沿用 chat-nav-* 体系 —— 类名不随 Chat 退役做机械改名：品牌行 /
+ * 折叠钮 / 页脚的骨架规则在 chat-nav-sidebar.css（由本组件 import），
+ * 导航项与 ⌘K 胶囊在 app-nav.css；双主题 token 自动生效。
  */
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { NAV_ITEMS, isActive } from '@/components/nav'
-import { ChatHistoryTree } from '@/components/chat-history-tree'
 import { useI18n } from '@/i18n'
+import '@/styles/chat-nav-sidebar.css'
 import '@/styles/app-nav.css'
 
 export function AppNavSidebar({
@@ -37,7 +34,7 @@ export function AppNavSidebar({
 
   return (
     <div className="chat-nav-sidebar">
-      {/* Brand row — 与 ChatNavSidebar 同几何（60px 行、rail 折叠态）。 */}
+      {/* Brand row — 60px 行；折叠 rail 态下品牌标即展开开关。 */}
       <div className={`chat-nav-brand${collapsed ? ' collapsed' : ''}`}>
         {collapsed ? (
           <button
@@ -107,10 +104,8 @@ export function AppNavSidebar({
         ))}
       </nav>
 
-      {/* 会话历史树（项目目录为第一维度，与 Chat-First 壳共用实现）。
-       * chat-nav-browser 自带 flex:1 + min-height:0，填满主导航与页脚之间。 */}
       {/* 全局命令面板入口（⌘K）—— 可发现性：快捷键已全局生效，但用户
-       * 看不见就等于不存在。放在主导航与会话树之间，Linear 式搜索胶囊。 */}
+       * 看不见就等于不存在。紧随主导航，Linear 式搜索胶囊。 */}
       <button
         type="button"
         className="chat-nav-palette-btn"
@@ -122,8 +117,6 @@ export function AppNavSidebar({
         <span className="chat-nav-palette-label">{t('搜索…')}</span>
         <kbd className="chat-nav-palette-kbd">⌘K</kbd>
       </button>
-
-      <ChatHistoryTree />
 
       <div className="chat-nav-footer">
         <Link

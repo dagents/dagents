@@ -12,8 +12,7 @@
  * superseded 抑制（衔接 R3，AC-R9-3 后半）：stopReason === 'superseded'
  * 直接 return 零发射——服务端为主（客户端过滤是兜底）。
  *
- * 发射范围 = 画布直跑 / resume / answer / trial 路径；chat @flow 走既有
- * chat:done 帧不重复接（chat 域通知已存在，避免双通知）。
+ * 发射范围 = 画布直跑 / resume / answer / trial 路径。
  */
 import { wsHub } from '../ws-hub.js'
 

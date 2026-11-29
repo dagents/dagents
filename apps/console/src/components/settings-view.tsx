@@ -1,16 +1,16 @@
 /**
- * Settings page 6-tab UI (P1.10.T8 / M5a.4 → M8.2 形状对齐 design).
+ * Settings page tabbed UI (P1.10.T8 / M5a.4 → M8.2 形状对齐 design).
  *
- * Ported from design/settings.html: a sticky left sub-nav (6 tabs grouped
- * 密钥/模型/治理/账户) switches the visible `<section>`. The LLM Provider
- * tab is the only one with live wiring — it CRUDs providers via the
- * `/api/llm-providers/*` proxy (browser → gateway → llm_providers table).
+ * Ported from design/settings.html: a sticky left sub-nav (tabs grouped
+ * 密钥/模型/治理/账户) switches the visible `<section>`.
  *
- * M8.2 对齐 design/settings.html 全 690 行：其余 5 tab（默认模型 / 预算配额
- * / 通知 / 账户与团队 / 危险区）按 design 的 DOM 形状逐一回填 — model-row /
- * toggle-row / kv / danger-zone 原语 + design 的占位数据。数据接线延后但形状
- * 在（coverage analysis §2.2/2.3 明确推迟通知与账户/团队，默认模型→workflow
- * 配置、熔断→scheduler、成本→资源面板聚合 API）。
+ * Live-wired tabs: 外观与语言 / LLM Provider（CRUD via `/api/llm-providers/*`）
+ * / CLI 运行时 / 用量与成本 / 通知 / 审计日志 / 项目目录（2026-11：目录的
+ * 添加·改名·删除从已退役的 Chat 会话树回迁到这里，DirectoriesTab）。
+ *
+ * M8.2 对齐 design/settings.html 全 690 行：其余 tab（默认模型 / 规划中）
+ * 按 design 的 DOM 形状回填 —— model-row / toggle-row 原语 + 占位数据
+ * （数据接线延后，见 coverage analysis §2.2/2.3）。
  *
  * Tab buttons use role="tab" so the fidelity test can `getByRole('tab')`;
  * `aria-current` is the design's active affordance.
@@ -26,6 +26,7 @@ import { useToast } from '@/components/toast'
 import { NotificationSettings } from '@/components/notification-settings'
 import { AuditLog } from '@/components/audit-log'
 import { UsageTab } from '@/components/usage-tab'
+import { DirectoriesTab } from '@/components/directories-tab'
 import { ThemeSettingControl } from '@/components/theme-toggle'
 import { LocaleSettingControl } from '@/components/locale-toggle'
 import { AGENT_KINDS } from '@/lib/agents-catalog'
@@ -46,7 +47,7 @@ import { useI18n } from '@/i18n'
 import '@/styles/settings.css'
 
 /** The settings tabs, grouped as the design's sub-nav renders them. */
-type TabId = 'appearance' | 'keys' | 'runtimes' | 'models' | 'usage' | 'notify' | 'audit' | 'planned'
+type TabId = 'appearance' | 'directories' | 'keys' | 'runtimes' | 'models' | 'usage' | 'notify' | 'audit' | 'planned'
 
 type TabGroupKey = '通用' | '密钥' | '模型' | '治理' | '账户'
 
@@ -80,6 +81,7 @@ interface TabDef {
  */
 const TABS: readonly TabDef[] = [
   { id: 'appearance', label: '外观与语言', a11y: '外观与语言', group: '通用' },
+  { id: 'directories', label: '项目目录', group: '通用' },
   { id: 'keys', label: 'LLM Provider 管理', a11y: 'LLM Provider', group: '密钥' },
   { id: 'runtimes', label: 'CLI 运行时', a11y: 'CLI 运行时', group: '密钥' },
   { id: 'models', label: '默认模型', group: '模型', stub: true },
@@ -165,6 +167,7 @@ export function SettingsView(): React.ReactElement {
 
         <div>
           {tab === 'appearance' && <AppearanceTab />}
+          {tab === 'directories' && <DirectoriesTab />}
           {tab === 'keys' && <LlmProvidersTab />}
           {tab === 'runtimes' && <RuntimesTab />}
           {tab === 'models' && <DefaultModelsTab />}

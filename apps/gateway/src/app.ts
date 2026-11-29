@@ -2,14 +2,12 @@ import { Hono } from 'hono'
 import { llmRoutes } from './routes/llm.js'
 import { auditRoutes } from './routes/audit.js'
 import { directoryRoutes } from './routes/directories.js'
-import { chatRoutes } from './routes/chats.js'
 import { agentsRoutes } from './routes/agents.js'
-import { agentInvokeRoutes } from './routes/agent-invoke.js'
 import { agentLibraryRoutes } from './routes/agent-library.js'
 import { flowTemplateRoutes } from './routes/flow-templates.js'
 import { flowGeneratorRoutes } from './routes/flow-generator.js'
 import { agentFactoryRoutes } from './routes/agent-factory.js'
-import { chatCancelRoutes, runCancelRoutes } from './routes/execution-cancel.js'
+import { runCancelRoutes } from './routes/execution-cancel.js'
 import { runLiveRoutes } from './routes/execution-live.js'
 import { runMessageRoutes } from './routes/execution-message.js'
 import { runResumeRoutes } from './routes/execution-resume.js'
@@ -22,7 +20,6 @@ import { usageRoutes } from './routes/usage.js'
 import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
 import { skillsRoutes } from './routes/skills.js'
 import { shellRoutes } from './routes/shell.js'
-import { internalRunsRoutes } from './routes/internal-runs.js'
 import { dispatchRoutes } from './routes/dispatch/index.js'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
@@ -136,18 +133,6 @@ app.use('*', async (c, next) => {
   return c.json({ success: false, error: 'authentication required' }, 401)
 })
 
-/**
- * Internal callback endpoints (Phase 1 / trial-readiness): daemons dial these
- * after an async task completes to write the assistant message + broadcast
- * chat:done. Internal services authenticate via `x-internal-token`
- * (matching INTERNAL_CALLBACK_TOKEN env), not a browser session. The token
- * check fails closed when INTERNAL_CALLBACK_TOKEN is unset; when
- * `GATEWAY_API_KEY` is configured, the middleware above gates this surface
- * too (defense in depth).
- *
- * Registered AFTER the auth middleware so the gate applies to it.
- */
-app.route('/internal', internalRunsRoutes)
 
 // LLM provider proxy: dynamically forwards to the user-configured LLM provider
 // based on X-LLM-Provider-Id header (or first active provider).
@@ -158,17 +143,11 @@ app.route('/api/v1/llm', llmRoutes)
 app.route('/api/v1/audit', auditRoutes)
 
 /**
- * Directory CRUD API: directories list + detail + create + update + delete
- * with chat_count subquery. Parameterised raw SQL via `runQuery`.
+ * Directory CRUD API: directories list + detail + create + update + delete.
+ * Parameterised raw SQL via `runQuery`.
  */
 app.route('/api/v1/directories', directoryRoutes)
 
-/**
- * Chat CRUD API: chat list + detail + create + update + delete with messages.
- * Parameterised raw SQL via `runQuery`; message creation uses a transactional
- * CTE to atomically insert the message and update chat counters.
- */
-app.route('/api/v1/chats', chatRoutes)
 
 /**
  * Agent catalogue read API (v0.3-M9.1 / 后端契约 1): the design-aligned
@@ -181,13 +160,6 @@ app.route('/api/v1/chats', chatRoutes)
  */
 app.route('/api/v1/agents', agentsRoutes)
 
-/**
- * Synchronous one-shot agent invoke (POST /:id/invoke): spawn the agent's CLI
- * backend and return the final text. Mounted at the same prefix as the
- * catalogue routes above (Hono merges routers) — used by the canvas AI flow
- * generator and any "run agent, get text" caller.
- */
-app.route('/api/v1/agents', agentInvokeRoutes)
 
 // agent-templates 已退役（2026-08-23）：预设翻译为 quickstart-library 人格，见 routes/agent-library.ts
 
@@ -208,9 +180,9 @@ app.route('/api/v1/flow-templates', flowTemplateRoutes)
 
 /**
  * Unified AI flow-generation pipeline (docs/product-plan.md 方案 A1): the
- * chat `@workflow` command calls the service in-process; the canvas
- * GenerateFlowDialog BFF proxies this route. One prompt, one engine policy
- * (CLI-first + HTTP insurance), one validator — no second implementation.
+ * canvas GenerateFlowDialog BFF proxies this route. One prompt, one engine
+ * policy (CLI-first + HTTP insurance), one validator — no second
+ * implementation.（chat `@workflow` 入口已随聊天面移除，2026-11。）
  */
 app.route('/api/v1/flow-generator', flowGeneratorRoutes)
 
@@ -221,11 +193,10 @@ app.route('/api/v1/flow-generator', flowGeneratorRoutes)
 app.route('/api/v1/agent-factory', agentFactoryRoutes)
 
 /**
- * Execution cancellation (spec D5): POST /chats/:id/cancel and
- * POST /workflows/runs/:runId/cancel find the live execution in the
- * in-process registry and abort it. 409 when nothing is running.
+ * Execution cancellation (spec D5): POST /workflows/runs/:runId/cancel
+ * finds the live execution in the in-process registry and aborts it.
+ * 409 when nothing is running.
  */
-app.route('/api/v1/chats', chatCancelRoutes)
 app.route('/api/v1/workflows', runCancelRoutes)
 app.route('/api/v1/workflows', runMessageRoutes)
 // 运行实时终端（live attach）：GET /runs/:runId/live SSE 帧流
@@ -256,7 +227,7 @@ app.route('/api/v1/runs', runsRoutes)
 /**
  * Usage & cost billing API (方案 D / AD-3): SQL aggregation over the
  * append-only `usage_events` table — the billing truth source written by the
- * chat / workflow-run / dispatch terminal states. Console's Settings →
+ * workflow-run / dispatch terminal states. Console's Settings →
  * 用量与成本 tab reads this via its BFF proxy.
  */
 app.route('/api/v1/usage', usageRoutes)

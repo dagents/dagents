@@ -9,7 +9,8 @@ import { linearFlow, llmNode, directReplyNode } from './helpers/flow-builder'
  *   IA-01  flow 卡片展开区的运行历史（2026-08-30 用户裁决：/runs 页已
  *         删，历史进卡片 FlowRunsPanel）：种子 run 出现（状态/触发源/
  *         画布旁观入口）
- *   IA-02  画布页 FAB 避让 minimap（D5）：fab 带 canvas 偏移类
+ *   IA-02  （已删）画布页 FAB 避让 minimap（D5）—— Chat 会话面 2026-11
+ *         退役，悬浮副驾不复存在
  *   IA-03  画布顶栏「一句话生成」入口存在（F7 三入口之一，行为由
  *         WF 系列与 17 号覆盖，这里只钉入口可达）
  *   IA-04  （已删）IA 回滚通道 —— 双壳 2026-09-06 退役，`/` 不再回到
@@ -43,7 +44,7 @@ const HERO_TEMPLATES = [
   heroTemplate('builtin/team-marketing-launch', '营销活动发布', 'team'),
 ]
 
-test.describe('Workflow-First IA smoke (IA-01 ~ IA-03 + IA-05（IA-04 回滚通道已随双壳退役删除，2026-09-06）)', () => {
+test.describe('Workflow-First IA smoke (IA-01 / IA-03 / IA-05（IA-02 FAB 随 Chat 退役、IA-04 回滚通道已随双壳退役删除，2026-09-06）)', () => {
   test.beforeAll(async () => {
     ctx = await createSeedContext()
   })
@@ -109,21 +110,6 @@ test.describe('Workflow-First IA smoke (IA-01 ~ IA-03 + IA-05（IA-04 回滚通�
     // 默认不可见，徽章亮着面板却关着）
     await row.getByRole('link', { name: '画布旁观' }).click()
     await expect(page.locator('.canvas-results-panel')).toBeVisible({ timeout: 15_000 })
-  })
-
-  test('IA-02: FAB on canvas page carries the minimap-avoidance offset (D5)', async ({
-    page,
-    request,
-  }) => {
-    const flowId = await seedFlow(ctx, request, {
-      name: `e2e-ia-fab-${Date.now().toString(36)}`,
-      flowData: linearFlow([directReplyNode('reply', { text: 'IA02' })]),
-    })
-    await page.goto(`/workflows/${flowId}/canvas`)
-    // 画布加载较重，FAB 出现即断言避让类在位
-    const fab = page.getByRole('button', { name: '打开聊天' })
-    await expect(fab).toBeVisible({ timeout: 30_000 })
-    await expect(fab).toHaveClass(/fab-canvas-offset/)
   })
 
   test('IA-03: Flows toolbar exposes the one-sentence generation entry (F7)', async ({ page }) => {

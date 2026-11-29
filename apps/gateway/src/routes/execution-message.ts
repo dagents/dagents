@@ -57,7 +57,7 @@ runMessageRoutes.post('/runs/:runId/message', async (c) => {
     return fail(c, 409, 'no active execution for this run', { runId })
   }
   if (!handle.sendToNode) {
-    // 有活执行但该执行种类没有插话通道（inline chat 的 chat-agent 等）
+    // 有活执行但该执行没有插话通道（sendToNode 缺席）
     return ok(c, { runId, nodeId, status: 'unsupported' as const })
   }
   const status = handle.sendToNode(nodeId, text, ordinal)

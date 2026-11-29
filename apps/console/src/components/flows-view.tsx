@@ -174,7 +174,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   } | null>(null)
   const [runDirectories, setRunDirectories] = useState<Directory[]>([])
   const [runDirId, setRunDirId] = useState('')
-  // Inline delete confirmation per card (like the sidebar's chat delete).
+  // Inline delete confirmation per card (danger-tinted row; its class name
+  // .chat-nav-chat-delete-confirm is historical, styled in flows.css).
   const [deletingFlowId, setDeletingFlowId] = useState<string | null>(null)
   const [deletingFlowPending, setDeletingFlowPending] = useState(false)
   // Retry ticks — bump re-run the corresponding load effect.
@@ -220,7 +221,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
    *  （?async=1）：网关先落一行 running、后台执行、**立即**返回 runId ——
    *  同步等待会把 HTTP 响应压到整个流程跑完（CLI Agent 动辄几分钟），
    *  期间页面无跳转无进度，用户感知「点了没反应」。一次运行一个家：
-   *  发起落点与历史行、chat 入口一致，都是画布旁观（2026-08-30 三方
+   *  发起落点与历史行一致，都是画布旁观（2026-08-30 三方
    *  协商 —— 详情页退役）。输入作为 `{{$start.input}}` 传入；directoryId
    *  决定 CLI Agent 的工作目录。Failures land in the top banner. */
   const runFlow = useCallback(async (
@@ -411,7 +412,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   return (
     <PageShell fullBleed>
       {/* LIST page（2026-08-30 三方协商后为唯一形态：详情页退役，一次运行
-          一个家 = 画布旁观 —— 发起运行/历史行/chat 入口统一跳 ?run=）。 */}
+          一个家 = 画布旁观 —— 发起运行/历史行统一跳 ?run=）。 */}
       <div className="flow-list-page active">
         {/* 首次运行环境自检（2026-09-18）：CLI/Provider 皆无时提前亮黄牌 ——
             「零配置基线」的前提是本机至少有一样；就绪时不渲染。 */}

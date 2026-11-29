@@ -1,8 +1,9 @@
 /**
  * AppNavSidebar —— Workflow-First 主导航样式（PRD F2）。
  *
- * 复用 chat-layout.css 的 chat-nav-sidebar 骨架与 token；这里只定义
- * 导航项 / 会话历史树区域的增量。双主题经 CSS 变量自动生效。
+ * 复用 chat-nav-sidebar.css 的 .chat-nav-sidebar 骨架与 token；这里只定义
+ * 导航项 / ⌘K 胶囊的增量。双主题经 CSS 变量自动生效。
+ * （会话历史树区随 Chat 会话面 2026-11 退役删除。）
  *
  * PX-GL01（2026-09-04）：hover 与选中态语义二分 ——
  *   hover  = surface 底（轻扫过）；
@@ -86,13 +87,6 @@
   padding: 8px 0;
 }
 
-/* ── 会话历史树 ──
- * 2026-08-29 用户裁决：恢复「项目目录为第一维度」的会话树（ChatHistoryTree，
- * 与 Chat-First 壳共用），取代此前的扁平「最近对话」列表。树本体复用
- * chat-nav-sidebar.css 的 .chat-nav-browser 与 .chat-nav-dir- / .chat-nav-chat-
- * 系列类（自带 flex:1 + min-height:0，填满主导航与页脚之间，折叠态由
- * .chat-layout-sidebar.collapsed 统一隐藏）。 */
-
 /* ── PX-GL07：语言切换 100ms 全页透明微过渡 ──
  * locale-toggle 点击时给 <html> 挂 .locale-switching（~160ms 后摘除），
  * body 透明度轻降掩住中英文案的瞬时跳变；两向都走 100ms。 */
@@ -121,9 +115,12 @@ body {
 }
 
 /* ─── 全局命令面板入口（侧栏搜索胶囊） ─── */
+/* 上下 8px 外边距：胶囊与页脚（chat-nav-sidebar.css，margin-top:auto 钉底）
+   之间保底一段间隔 —— 视口过矮、侧栏无剩余高度时页脚会紧贴上来，
+   页脚 border-top 与胶囊 border-bottom 不至二线重叠。 */
 .chat-nav-palette-btn {
   display: flex; align-items: center; gap: 8px;
-  margin: var(--space-2) var(--space-3) 0;
+  margin: var(--space-2) var(--space-3);
   padding: 6px 10px;
   border: 1px solid var(--border-soft);
   border-radius: var(--radius-md, 8px);
@@ -143,8 +140,8 @@ body {
 /* 折叠态：只留图标，36px 方块在 56px rail 内水平居中（auto margin 抵掉
    展开态 12px 左右边距 —— 36+24>56 会溢出 4px，按钮偏左与其余居中
    图标不齐；2026-09-20 那次只修了作用域，漏了这条几何）。
-   margin-bottom 8px：折叠时会话树整体 display:none，展开态靠树撑开的
-   底部呼吸没了，footer 的 border-top 会贴上按钮底边框二线重叠 */
+   margin-bottom 8px 与展开态同义：页脚钉底靠 auto 外边距，矮视口下失效
+   时靠这 8px 与页脚 border-top 拉开间隔 */
 .chat-layout-sidebar.collapsed .chat-nav-palette-btn {
   width: 36px; height: 36px; justify-content: center; padding: 0;
   margin-left: auto; margin-right: auto;

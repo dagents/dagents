@@ -129,22 +129,3 @@ export function DaemonSkeleton(): React.ReactElement {
     </div>
   )
 }
-
-/** Skeleton for the chat detail loading state. */
-export function ChatDetailSkeleton(): React.ReactElement {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', padding: 'var(--space-4)' }}>
-      <div className="skeleton" style={{ height: 32, width: 200, borderRadius: 'var(--radius-sm)' }} />
-      {Array.from({ length: 3 }, (_, i) => (
-        <div key={i} style={{ display: 'flex', gap: 'var(--space-3)', maxWidth: '70%' }}>
-          <div className="skeleton" style={{ width: 28, height: 28, borderRadius: '50%', flexShrink: 0 }} />
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div className="skeleton-text" style={{ width: '90%' }} />
-            <div className="skeleton-text" style={{ width: '70%' }} />
-            <div className="skeleton-text" style={{ width: '80%', height: '10px' }} />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
-}

@@ -1,40 +1,41 @@
 'use client'
 
 /**
- * useTaskNotification — wraps a chat WS frame handler so task completion
- * and failure events (chat:done / chat:error) surface to the user even
- * when they have tabbed away from the chat or the browser entirely.
+ * useTaskNotification — surfaces workflow-run completion and failure to the
+ * user even when they have tabbed away from the canvas or the browser
+ * entirely (run-updated WS frames, R9b — design-sharp §2.2).
  *
- * Behaviour:
- *   - When the tab is NOT visible (document.hidden) OR the chat that
- *     completed is not the active chat the user is looking at:
- *       · Fires a desktop notification (if permission is granted)
- *       · Plays a subtle Web Audio chime
- *       · Falls back to a toast notification
- *   - When the tab IS visible AND the chat is the active one: existing
- *     behaviour is preserved — the caller's own handler already toasts.
+ * Behaviour (`notifyOnRunUpdated`):
+ *   - A terminal `run-updated` frame (completed / failed / partial_success /
+ *     budget_exceeded / stopped / cancelled) whose stopReason is not
+ *     `superseded` fires the notification chain: a desktop notification (if
+ *     permission is granted), a subtle Web Audio chime, and an in-app toast.
+ *   - Cross-tab claim: the first tab to claim a runId on the
+ *     `dagents:run-notify` BroadcastChannel notifies; the others stay silent.
  *
- * Settings are read from localStorage ('dagents:notification-settings')
- * so the user can disable desktop notifications, sound, or restrict
+ * Settings are read from localStorage ('dagents:notification-settings') so
+ * the user can disable desktop notifications, sound, or restrict
  * notifications to only fire when the tab is hidden. The sound flag
  * additionally lives under 'dagents:sound-enabled' for the sound utility
  * (kept separate so other features can reuse it).
  *
- * Clicking a desktop notification focuses the tab and routes to the
- * completed chat — implemented via a window 'message' to the next-router.
+ * Clicking a desktop notification focuses the tab and opens the run's home —
+ * the canvas watch view (`/workflows/:flowId/canvas?run=:runId`, the same
+ * href flows-view / flow-runs-panel use for 「画布旁观」) — via a window
+ * location assignment, which keeps this decoupled from next/navigation (a
+ * router instance we don't own here). Frames without a `flowId` only focus.
  *
  * Usage:
- *   const { wrapHandler } = useTaskNotification({ chatId, chatTitle })
- *   useWsChat(chatId, wrapHandler(baseHandler))
- *   // or
- *   useWsChat(chatId, (frame) => {
- *     notifyOnFrame(frame)   // fire notifications, don't block
- *     baseHandler(frame)     // existing UI logic
- *   })
+ *   const { notifyOnRunUpdated } = useTaskNotification()
+ *   useWsRun(runId, notifyOnRunUpdated)
+ *
+ * History: the hook also used to wrap the chat WS handler (`notifyOnFrame` /
+ * `wrapHandler` over chat:done / chat:error, routing clicks to /chats/:id).
+ * That half retired with the chat surface (2026-11); the run branch keeps its
+ * semantics.
  */
 
-import { useCallback, useEffect, useRef } from 'react'
-import type { ChatWsFrame } from '@dagents/contracts'
+import { useCallback, useEffect } from 'react'
 import { useToast } from '@/components/toast'
 import {
   playSuccessSound,
@@ -48,7 +49,8 @@ export interface NotificationSettings {
   /** Master switch for the Web Audio chime. */
   soundEnabled: boolean
   /** When true, only notify when the tab is hidden. When false, also notify
-   *  when the user is in a different chat than the one that completed. */
+   *  while the tab is visible (e.g. a run finishing while the user works on
+   *  another flow). */
   onlyWhenHidden: boolean
 }
 
@@ -59,14 +61,6 @@ const DEFAULT_SETTINGS: NotificationSettings = {
   desktopEnabled: true,
   soundEnabled: true,
   onlyWhenHidden: false,
-}
-
-/** Truncate to `max` chars with an ellipsis. Markdown / long agent replies
- *  shouldn't fill the whole notification body. */
-function truncate(text: string, max: number): string {
-  const clean = text.replace(/\s+/g, ' ').trim()
-  if (clean.length <= max) return clean
-  return clean.slice(0, max - 1) + '…'
 }
 
 /** Read the settings object from localStorage, merged over defaults. */
@@ -93,26 +87,22 @@ export function writeNotificationSettings(s: NotificationSettings): void {
   }
 }
 
-export interface UseTaskNotificationOptions {
-  /** The chat this hook is mounted for. When null the hook is inert. */
-  chatId: string | null
-  /** Human-readable chat title, shown in the notification body. */
-  chatTitle?: string | null
+/**
+ * Where a finished run lives: the canvas watch view (`?run=` observer). Same
+ * href shape flows-view (`router.push`) and flow-runs-panel (「画布旁观」link)
+ * build. `null` when the frame carries no flowId — nothing to route to.
+ */
+export function canvasRunHref(flowId: string | undefined, runId: string): string | null {
+  if (!flowId) return null
+  return `/workflows/${encodeURIComponent(flowId)}/canvas?run=${encodeURIComponent(runId)}`
 }
 
 export interface UseTaskNotificationResult {
   /**
-   * Call with an inbound WS frame. Fires desktop + sound + toast
-   * notifications as appropriate (no-op when the frame is not a terminal
-   * event or when settings suppress it). Pure side-effect — does NOT
-   * return anything or block the caller's UI updates.
-   */
-  notifyOnFrame: (frame: ChatWsFrame) => void
-  /**
-   * run-updated 帧的姊妹入口（R9b，design-sharp §2.2 console 侧第 2 条）：
+   * run-updated 帧的通知入口（R9b，design-sharp §2.2 console 侧第 2 条）：
    * 终态 status 触发「工作流运行完成/失败」通知链；superseded 过滤（帧带
-   * stopReason==='superseded' 直接 return——AC-R3-6 最小实现双路径之一）；
-   * 跨标签页 BroadcastChannel claim（至多一次）。
+   * stopReason==='superseded' 直接 return——AC-R3-6 最小实现）；跨标签页
+   * BroadcastChannel claim（至多一次）。
    */
   notifyOnRunUpdated: (frame: {
     type: 'run-updated'
@@ -121,40 +111,15 @@ export interface UseTaskNotificationResult {
     flowId?: string
     stopReason?: string
   }) => void
-  /**
-   * Wraps an existing frame handler: notifications fire first, then the
-   * base handler runs unchanged. Use this when you don't want to split
-   * your handler.
-   */
-  wrapHandler: <H extends (frame: ChatWsFrame) => void>(base: H) => H
-  /**
-   * Request Notification.permission. Safe to call repeatedly — no-ops
-   * when already granted/denied or when the API is unavailable.
-   */
-  requestPermission: () => void
 }
 
-export function useTaskNotification({
-  chatId,
-  chatTitle,
-}: UseTaskNotificationOptions): UseTaskNotificationResult {
+export function useTaskNotification(): UseTaskNotificationResult {
   const toast = useToast()
-  // Keep latest chatId / title in refs so the WS closure stays stable —
-  // useWsChat reads its listener through a ref, but the wrapper we return
-  // should also be referentially stable for the same reason.
-  const chatIdRef = useRef(chatId)
-  const chatTitleRef = useRef(chatTitle)
-  useEffect(() => {
-    chatIdRef.current = chatId
-  }, [chatId])
-  useEffect(() => {
-    chatTitleRef.current = chatTitle
-  }, [chatTitle])
 
-  // Auto-request Notification permission the first time the user sends a
-  // message in any chat (the hook is mounted in chat-detail, so the first
-  // send implies the user wants to be notified about that chat). We arm a
-  // one-time click listener so the request lands inside a user gesture
+  // Auto-request Notification permission the first time the user clicks
+  // anywhere on a page that mounts this hook (today: the canvas) — the first
+  // interaction implies the user wants to hear about runs they start. We arm
+  // a one-time click listener so the request lands inside a user gesture
   // (browsers reject requestPermission() called outside one).
   useEffect(() => {
     if (typeof Notification === 'undefined') return
@@ -170,34 +135,25 @@ export function useTaskNotification({
     return () => window.removeEventListener('click', onClick)
   }, [])
 
-  const requestPermission = useCallback((): void => {
-    if (typeof Notification === 'undefined') return
-    if (Notification.permission === 'default') {
-      void Notification.requestPermission().catch(() => {})
-    }
-  }, [])
-
-  /** Focus the tab and route to the chat that completed. Uses history.pushState
-   *  + a popstate-style dispatch so Next.js' App Router picks it up without
-   *  a full reload. */
-  const focusChat = useCallback((targetChatId: string): void => {
+  /** Focus the tab, then open `href` when there is one to open and it isn't
+   *  already on screen. Uses a location assignment so this stays decoupled
+   *  from next/navigation (which would require a router instance we don't
+   *  own here). */
+  const focusAndOpen = useCallback((href: string | null): void => {
     try {
       window.focus()
     } catch {
       // window.focus can throw in some cross-process setups — ignore
     }
-    // If we're already on a different chat, route to the target. Using
-    // history + a CustomEvent keeps this decoupled from next/navigation
-    // (which would require a router instance we don't own here).
-    const target = `/chats/${targetChatId}`
-    if (window.location.pathname !== target) {
-      window.location.href = target
+    if (href && `${window.location.pathname}${window.location.search}` !== href) {
+      window.location.href = href
     }
   }, [])
 
-  /** Show a desktop notification. Clicking it focuses + routes to the chat. */
+  /** Show a desktop notification. Clicking it focuses the tab and, when a
+   *  `href` is known, opens it. */
   const showDesktop = useCallback(
-    (title: string, body: string, tag: string, targetChatId: string): void => {
+    (title: string, body: string, tag: string, href: string | null): void => {
       if (typeof Notification === 'undefined') return
       if (Notification.permission !== 'granted') return
       try {
@@ -210,7 +166,7 @@ export function useTaskNotification({
           requireInteraction: false,
         })
         n.onclick = (): void => {
-          focusChat(targetChatId)
+          focusAndOpen(href)
           n.close()
         }
       } catch {
@@ -218,83 +174,12 @@ export function useTaskNotification({
         // service-worker scope) — fall through to the toast fallback.
       }
     },
-    [focusChat],
-  )
-
-  const notifyOnFrame = useCallback(
-    (frame: ChatWsFrame): void => {
-      // Only terminal frames trigger notifications.
-      if (frame.type !== 'chat:done' && frame.type !== 'chat:error') return
-      // superseded 抑制（2026-10-07 R3.6 最小实现，design-recover §4.4）：
-      // 被 chat 域 latest-wins 取代的执行不是用户关心的完成——帧携带
-      // stopReason='superseded' 时零通知（通知链整体早退；载体落地后由
-      // 服务端 run-notify 单点 claim 收口，本过滤是客户端兜底层）。
-      if ((frame as { stopReason?: string }).stopReason === 'superseded') return
-
-      const settings = readNotificationSettings()
-      const isHidden = typeof document !== 'undefined' && document.hidden
-      // Active chat = the chat this hook is mounted for matches the frame
-      // AND the tab is visible (we can't easily know the user's actual
-      // focused chat from here, so "this hook's chatId" is the proxy).
-      const isActiveChat = chatIdRef.current === frame.chatId
-      const shouldNotify =
-        isHidden || (settings.onlyWhenHidden ? false : !isActiveChat)
-
-      // Even when the user is looking right at the chat, we don't double-fire
-      // a desktop notification — the in-app toast (handled by the caller) is
-      // enough. So only escalate to desktop + sound when shouldNotify is true.
-      if (!shouldNotify) return
-
-      const title = chatTitleRef.current
-      const chatRef = title ? `「${truncate(title, 40)}」` : '任务'
-
-      if (frame.type === 'chat:done') {
-        const body = truncate(frame.content || '已完成', 100)
-        if (settings.desktopEnabled) {
-          showDesktop(
-            '✅ Agent 任务完成',
-            `${chatRef}：${body}`,
-            'dagents-task-done',
-            frame.chatId,
-          )
-        }
-        if (settings.soundEnabled) playSuccessSound()
-        // Toast as a fallback / in-app acknowledgement.
-        toast.success(`${chatRef}：${body}`, { duration: 5000 })
-      } else {
-        // chat:error
-        const errMsg = frame.error || frame.content || '执行失败'
-        const body = truncate(errMsg, 100)
-        if (settings.desktopEnabled) {
-          showDesktop(
-            '❌ Agent 任务失败',
-            `${chatRef}：${body}`,
-            'dagents-task-error',
-            frame.chatId,
-          )
-        }
-        if (settings.soundEnabled) playErrorSound()
-        toast.error(`${chatRef}：${body}`, 6000)
-      }
-    },
-    [showDesktop, toast],
-  )
-
-  const wrapHandler = useCallback(
-    <H extends (frame: ChatWsFrame) => void>(base: H): H => {
-      const wrapped = ((frame: ChatWsFrame): void => {
-        notifyOnFrame(frame)
-        base(frame)
-      }) as H
-      return wrapped
-    },
-    [notifyOnFrame],
+    [focusAndOpen],
   )
 
   // ── run-updated 分支（R9b，design-sharp §2.2）──────────────────────────
-  // 与 chat 域 notifyOnFrame 同款判定（隐藏页/非活跃才升级桌面+声音），
-  // 叠加：superseded 零通知（AC-R3-6 最小实现）+ 跨标签页 claim（AC-R9-3
-  // 并发单测的客户端半）。
+  // 隐藏页/前台提醒由 onlyWhenHidden 设置裁决；superseded 零通知（AC-R3-6
+  // 最小实现）+ 跨标签页 claim（AC-R9-3 并发单测的客户端半）。
   const notifyOnRunUpdated = useCallback(
     (frame: {
       type: 'run-updated'
@@ -338,7 +223,7 @@ export function useTaskNotification({
       }
       const body = `运行 ${frame.runId.slice(0, 8)} ${statusLabel[frame.status] ?? frame.status}`
       if (settings.desktopEnabled) {
-        showDesktop(title, body, 'dagents-task-done', frame.flowId ?? frame.runId)
+        showDesktop(title, body, 'dagents-task-done', canvasRunHref(frame.flowId, frame.runId))
       }
       if (settings.soundEnabled) {
         if (ok) playSuccessSound()
@@ -350,5 +235,5 @@ export function useTaskNotification({
     [showDesktop, toast],
   )
 
-  return { notifyOnFrame, notifyOnRunUpdated, wrapHandler, requestPermission }
+  return { notifyOnRunUpdated }
 }

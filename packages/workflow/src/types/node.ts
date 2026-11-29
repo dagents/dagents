@@ -75,7 +75,7 @@ export interface INode {
    *
    * @param nodeData - The node's configured inputs + instance id.
    * @param input - The input from upstream nodes (merged if multiple).
-   * @param options - Runtime context (state, chatId, sseStreamer, etc.).
+   * @param options - Runtime context (state, runId, etc.).
    * @returns The node's output — its `output` field flows to downstream nodes.
    */
   run(nodeData: INodeData, input: unknown, options: IExecutionContext): Promise<INodeOutput>

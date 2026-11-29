@@ -7,7 +7,6 @@ export interface Directory {
   path: string
   name: string
   settings: Record<string, unknown>
-  chatCount?: number
   createdAt: string
   updatedAt: string
 }

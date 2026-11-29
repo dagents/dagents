@@ -13,7 +13,9 @@ import { fileURLToPath } from 'node:url'
  * create-agent 表单提示 inline 色改 .field-hint-warn 类）收紧到 **265**；2026-09-20 结果面板进度条 +2 处动态宽度、
  * 消减 2 处静态图标定寸（ic-12），收敛到 **264**。2026-11-29 协作入口收敛
  * 顺带消 4 处（模板画廊骨架三行宽度改 .alib-skel-w* 类、删除钮图标改
- * .ic-12），收紧到 **260**。
+ * .ic-12），收紧到 **260**。同日 Chat 会话面整体退役（悬浮副驾 / 对话详情 /
+ * 会话树及其选择器族共 17 个组件删除）带走 90 处，新落户的设置页「项目目录」
+ * tab 全部复用既有 CSS 原语（零内联），收紧到 **170**。
  * 棘轮值：**只降不升** ——
  *   - 新样式一律走 CSS 类 / tokens.css 令牌（工具类 .t-xs/.ic-12/.ic-14/
  *     .ic-16 等见 shell.css「内联样式收敛工具」块）；
@@ -23,7 +25,7 @@ import { fileURLToPath } from 'node:url'
  *   - 数字下降时直接改小 BASELINE（棘轮只能单向收紧）。
  */
 
-const BASELINE = 260
+const BASELINE = 170
 
 const componentsRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

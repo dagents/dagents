@@ -218,7 +218,6 @@ workflowTrialRoutes.post('/:id/trial', async (c) => {
     resolveDone = resolve
   })
   const execHandle: ExecutionHandle = {
-    chatId,
     runId,
     kind: 'workflow-run',
     startedAt: startedAt.getTime(),

@@ -206,7 +206,7 @@ export function NotificationSettings(): React.ReactElement {
         />
         <NotifToggle
           title={t('仅标签页失焦时通知')}
-          desc={t('开启后仅在你切走当前标签页时通知；关闭则在切换到其他对话时也通知')}
+          desc={t('开启后仅在你切走当前标签页时通知；关闭则停留在页面内时也通知')}
           checked={settings.onlyWhenHidden}
           onChange={(v) => update({ onlyWhenHidden: v })}
         />

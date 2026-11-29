@@ -17,7 +17,6 @@ import { forRunLive, allocRunLiveSeq, type RunLiveTap } from '../run-live-regist
 import { makeJournalWriter, type JournalWriter } from '../journal-writer.js'
 import { getFlowById } from '../repositories/workflows.repo.js'
 import { composeSystemPrompt } from '../skill-injection.js'
-import { getChatContextSummary, CHAT_SUMMARY_MAX_CHARS } from '../lib/chat-context-summary.js'
 import { declareCounter } from '../lib/metrics.js'
 // R4 受控命令通道宿主侧（no-shell spawn + 闸 + 超时强杀 + viaShell 拒）
 import { runControlledExec } from '../lib/controlled-exec.js'
@@ -32,11 +31,11 @@ import {
  * 工作流引擎装配单一来源（2026-09-17 评审收敛）。
  *
  * 此前「NodeRegistry + DagExecutor + CLI-first clients + spanWriter」这段
- * 装配在三个入口各复制一份（workflows.ts 画布直跑 / chats.ts chat 流式 /
- * chat-execute.ts @flow），行为差异不是设计而是复制漂移的产物 —— @flow
- * 路径漏接 spanWriter 就是这么来的（该运行在画布旁观里永远「无进度」）。
- * 三个入口现在共用本函数；入口特有差异（sseStreamer / humanInputResolver
- * / 静态预供答案）由调用方在 baseOptions 之上 spread 合并。
+ * 装配在多个入口各复制一份，行为差异不是设计而是复制漂移的产物 —— 有的
+ * 路径漏接 spanWriter（该运行在画布旁观里永远「无进度」）。现在全部入口
+ * （workflows.ts 画布直跑 / resume-execution 续跑与应答 / workflow-trial
+ * 试运行 / 子流程递归装配）共用本函数；入口特有差异（humanInputResolver /
+ * 静态预供答案 / 试运行 fake llmClient）由调用方在 baseOptions 之上 spread 合并。
  */
 
 // 组装字节可观测（P3）：LLM/Agent 节点的 contextBudget 对账 → 按节点类型
@@ -65,8 +64,6 @@ export interface AssembleWorkflowEngineOptions {
   cwd?: string
   /** 调用方 logger（span-writer 依赖注入，必传）。 */
   logger: Logger
-  /** 会话 id（historyRetriever 的检索锚点；缺省用 runId）。 */
-  chatId?: string
   /** 子流程嵌套深度（根图 = 0；flowExecutor 递归装配时 +1，上限 3）。 */
   subflowDepth?: number
   /** flow 级上下文（P2a）：flows.context_md 原文——这里按子预算预裁后注入。 */
@@ -115,7 +112,6 @@ export interface AssembledWorkflowEngine {
     llmClient: IExecutionContext['llmClient']
     agentFetcher: ReturnType<typeof createAgentFetcher>
     toolRegistry: ReturnType<typeof createBuiltInToolRegistry>
-    historyRetriever: IExecutionContext['historyRetriever']
     flowExecutor: IExecutionContext['flowExecutor']
     /** R4 受控命令通道（customFunction $exec）——controlled-exec.ts 受控 spawn。 */
     execRunner: IExecutionContext['execRunner']
@@ -164,7 +160,6 @@ export function assembleWorkflowEngine(
         (frozenSnapshot[agentId] as Awaited<ReturnType<typeof liveFetcher>> | undefined) ?? null
     : liveFetcher
   const toolRegistry = createBuiltInToolRegistry()
-  const historyRetriever = createHybridHistoryRetriever()
 
   // flow 级上下文（P2a）：按子预算预裁（DAGENTS_FLOW_CONTEXT_CAP，默认 8KB）
   // ——引擎/节点不再感知体积。dsh 取舍序：这是「最特定」的注入块。
@@ -218,7 +213,6 @@ export function assembleWorkflowEngine(
       flowId,
       cwd: opts.cwd,
       logger: opts.logger,
-      chatId: opts.chatId,
       subflowDepth: depth + 1,
       ancestorFlowIds: ancestors,
       flowContextMd: opts.flowContextMd,
@@ -230,7 +224,8 @@ export function assembleWorkflowEngine(
     })
     const result = await sub.executor.execute(flowData, input, {
       ...sub.baseOptions,
-      chatId: opts.chatId ?? opts.runId,
+      // 引擎运行时元数据（$flow.chatId）；无会话概念后以 runId 为锚
+      chatId: opts.runId,
       runId: opts.runId,
       state: {},
       isLastNode: true,
@@ -295,7 +290,6 @@ export function assembleWorkflowEngine(
       llmClient,
       agentFetcher,
       toolRegistry,
-      historyRetriever,
       flowExecutor,
       // R4 受控命令通道（2026-10-07）：宿主注入 execRunner——一处注入，
       // 画布直跑 / chat 流式 / @flow / resume / 子流程递归装配全部路径
@@ -318,15 +312,13 @@ export function assembleWorkflowEngine(
         )?.contextBudget as
           | {
               inputChars?: number
-              historyChars?: number
               fixedChars?: number
               overBudget?: boolean
             }
           | undefined
         if (budget) {
           const nodeType = nodeTypeById.get(n.nodeId) ?? 'unknown'
-          const total =
-            (budget.inputChars ?? 0) + (budget.historyChars ?? 0) + (budget.fixedChars ?? 0)
+          const total = (budget.inputChars ?? 0) + (budget.fixedChars ?? 0)
           assembledNodesTotal.inc(1, { nodeType })
           assembledCharsTotal.inc(total, { nodeType })
           if (budget.overBudget) assembledOverBudgetTotal.inc(1, { nodeType })
@@ -440,81 +432,4 @@ export async function snapshotFlowAgents(
     // 快照是冻结能力不是执行依赖：读取失败回落实时 fetcher（行为不变）。
     return null
   }
-}
-
-/**
- * 混合会话检索器（2026-10-04）：关键词命中 + 时间衰减 + 同会话加权的
- * 融合排序。作用域 = 当前会话 + 同目录其他会话（D8 删掉 Retriever 节点后，
- * chat 触发的工作流每轮冷启动——本检索器补上「记得刚才聊过什么」）。
- *
- * 向量检索的升级路径：换 embeddings + pgvector 时只需替换本实现
- * （节点契约不变）；当前的关键词+时间融合是零基础设施的诚实基线。
- */
-function createHybridHistoryRetriever(): NonNullable<IExecutionContext['historyRetriever']> {
-  return async (query, { chatId, limit }) => {
-    // 两级历史（P1b）：摘要层（滚动 checkpoint）与原文层并行取，互不阻塞
-    const summary = await getChatContextSummary(chatId)
-    try {
-      const records = await loadCandidateMessages(chatId)
-      if (records.length === 0) return { summary, messages: [] }
-
-      const tokens = [
-        ...new Set(
-          query
-            .split(/[\s,.;:!?，。；：！？]+/)
-            .map((t) => t.trim().toLowerCase())
-            .filter((t) => t.length >= 2),
-        ),
-      ].slice(0, 8)
-
-      const now = Date.now()
-      const scored = records.map((m) => {
-        const lower = m.content.toLowerCase()
-        const hits = tokens.reduce((n, t) => (lower.includes(t) ? n + 1 : n), 0)
-        const ageHours = Math.max(0, (now - Date.parse(m.created_at)) / 3_600_000)
-        const recency = 1 / (1 + ageHours)
-        const sameChat = m.chat_id === chatId ? 2 : 0
-        return { m, score: hits * 3 + recency * 2 + sameChat }
-      })
-      return {
-        summary: summary ? summary.slice(0, CHAT_SUMMARY_MAX_CHARS()) : null,
-        messages: scored
-          .filter((s) => s.score > 2) // 全无命中且久远的不进上下文
-          .sort((a, b) => b.score - a.score)
-          .slice(0, limit)
-          .map((s) => ({
-            role: s.m.role,
-            content: s.m.content.slice(0, 2_000),
-            createdAt: s.m.created_at,
-          })),
-      }
-    } catch {
-      // 检索是增益不是依赖：任何故障返回空上下文，不阻塞生成
-      return { summary, messages: [] }
-    }
-  }
-}
-
-/** 原文层候选（近 7 天，当前会话 + 同目录，最近 200 条）。 */
-async function loadCandidateMessages(
-  chatId: string,
-): Promise<Array<{ chat_id: string; role: string; content: string; created_at: string }>> {
-  const { records } = await runQuery<{
-    chat_id: string
-    role: string
-    content: string
-    created_at: string
-  }>(
-    `SELECT m.chat_id, m.role, m.content, m.created_at
-       FROM chat_messages m
-       JOIN chats c ON c.id = m.chat_id
-      WHERE (m.chat_id = $1::uuid
-             OR c.directory_id = (SELECT directory_id FROM chats WHERE id = $1::uuid))
-        AND m.role IN ('user', 'assistant')
-        AND m.created_at > NOW() - interval '7 days'
-      ORDER BY m.created_at DESC
-      LIMIT 200`,
-    [chatId],
-  )
-  return records
 }

@@ -142,12 +142,9 @@ function openSocket(url: string): void {
     connected = true
     notifyStore()
     // Re-arm subscriptions on every (re)connect: the server forgets the
-    // socket's subscription set on close, so a reconnect would silently
-    // stop receiving chat frames for any chatId registered before the drop.
-    for (const chatId of chatSubscriptionCounts.keys()) {
-      sendControlFrame({ type: 'subscribe', chatId })
-    }
-    // R9b：run 维度同款 re-arm（run-updated 帧订阅集）。
+    // socket's subscription set on close, so a reconnect would silently stop
+    // receiving run-updated frames for any runId registered before the drop
+    // (R9b).
     for (const runId of runSubscriptionCounts.keys()) {
       sendControlFrame({ type: 'subscribe', runId })
     }
@@ -171,11 +168,7 @@ function openSocket(url: string): void {
 /** Send a control frame (subscribe/unsubscribe) to the server. No-ops when
  *  the socket isn't OPEN; `ensureSocket` + onopen re-arm handles re-subscribe
  *  on reconnect, so a drop here is recoverable. */
-function sendControlFrame(
-  msg:
-    | { type: 'subscribe' | 'unsubscribe'; chatId: string }
-    | { type: 'subscribe' | 'unsubscribe'; runId: string },
-): void {
+function sendControlFrame(msg: { type: 'subscribe' | 'unsubscribe'; runId: string }): void {
   if (socket == null) return
   if (socket.readyState !== WebSocket.OPEN) return
   try {
@@ -186,46 +179,16 @@ function sendControlFrame(
   }
 }
 
-// --- chat subscription registry -------------------------------------------
+// --- run subscription registry（R9b）--------------------------------------
 
-/** Refcounted chat subscriptions. Multiple hooks (floating chat + chat-detail
- *  tab + a test stub) can subscribe to the same chatId; we only send one
- *  `subscribe` frame to the server on the first caller, and only send
- *  `unsubscribe` when the last caller goes away. Reconnects re-arm by
- *  iterating `counts` keys. */
-const chatSubscriptionCounts = new Map<string, number>()
-
-/** Subscribe to chat:* frames for `chatId`. Idempotent + refcounted — safe
- *  to call from multiple hooks for the same chatId. */
-export function subscribeChat(chatId: string): void {
-  const count = chatSubscriptionCounts.get(chatId) ?? 0
-  if (count === 0) {
-    chatSubscriptionCounts.set(chatId, 1)
-    sendControlFrame({ type: 'subscribe', chatId })
-  } else {
-    chatSubscriptionCounts.set(chatId, count + 1)
-  }
-}
-
-/** Unsubscribe from chat:* frames for `chatId`. Decrements the refcount;
- *  only sends `unsubscribe` when the last consumer goes away. */
-export function unsubscribeChat(chatId: string): void {
-  const count = chatSubscriptionCounts.get(chatId) ?? 0
-  if (count <= 1) {
-    chatSubscriptionCounts.delete(chatId)
-    sendControlFrame({ type: 'unsubscribe', chatId })
-  } else {
-    chatSubscriptionCounts.set(chatId, count - 1)
-  }
-}
-
-// --- run subscription registry（R9b，对称 chat 维度） ----------------------
-
+/** Refcounted run subscriptions, keyed by runId. Only the first caller for a
+ *  runId sends `subscribe` and only the last one leaving sends `unsubscribe`;
+ *  reconnects re-arm by iterating the map's keys. (The chat subscription
+ *  registry that used to sit beside it retired with the chat surface.) */
 const runSubscriptionCounts = new Map<string, number>()
 
 /** Subscribe to run-updated frames for `runId`（R9b run 完成通知）。
- *  Idempotent + refcounted — 与 subscribeChat 同模式（复制其 refcount 语义，
- *  design-sharp §2.2 console 侧第 1 条）。 */
+ *  Idempotent + refcounted（design-sharp §2.2 console 侧第 1 条）。 */
 export function subscribeRun(runId: string): void {
   const count = runSubscriptionCounts.get(runId) ?? 0
   if (count === 0) {
@@ -341,6 +304,6 @@ export const __testing = {
     reconnectAttempt = 0
     wsUrlPromise = null
     clearReconnect()
-    chatSubscriptionCounts.clear()
+    runSubscriptionCounts.clear()
   },
 }

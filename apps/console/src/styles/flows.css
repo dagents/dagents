@@ -56,6 +56,18 @@
   .flow-list-page .flow-card:hover .card-actions .btn-ghost,
   .flow-list-page .flow-card:focus-within .card-actions .btn-ghost { opacity: 1; }
 }
+/* 卡内删除确认条（flows-view 行内二次确认）。类名是历史遗留 —— 规则原在
+   chat-nav-sidebar.css（Chat 会话行的删除确认），Chat 会话面 2026-11 退役
+   时随唯一消费者 flows-view 迁入本文件；类名不改以免无谓的机械 diff。
+   display/align/gap/padding 由元素上的内联样式覆盖。 */
+.chat-nav-chat-delete-confirm {
+  height: 30px;
+  padding: 0 8px 0 16px;
+  font-size: var(--text-xs);
+  color: var(--fg-2);
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
 
 /* 展开区显隐规则在 flow-runs.css 单源维护（2026-09-06 修复跨文件
  * 同优先级 display 依赖加载顺序的脆契约） */

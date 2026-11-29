@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { ToastProvider } from '@/components/toast'
-import { ChatLayout } from '@/components/chat-layout'
+import { AppShell } from '@/components/app-shell'
 import { I18nProvider } from '@/i18n'
 import '@/styles/tokens.css'
 import '@/styles/shell.css'
@@ -46,7 +46,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body suppressHydrationWarning>
         <I18nProvider>
           <ToastProvider>
-            <ChatLayout>{children}</ChatLayout>
+            <AppShell>{children}</AppShell>
           </ToastProvider>
         </I18nProvider>
       </body>

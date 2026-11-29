@@ -176,14 +176,89 @@ describe('workflow 路由权限门（R4）', () => {
     expect(res.status).toBe(422)
     const json = (await res.json()) as {
       error?: string
-      errors?: { message: string; node?: string; edge?: string }[]
+      errors?: { code?: string; message: string; node?: string; edge?: string }[]
     }
-    expect(json.error).toContain('拓扑非法')
-    expect(json.errors?.length).toBeGreaterThan(0)
+    expect(json.error).toContain('无法执行')
+    expect(json.errors?.map((e) => e.code)).toEqual(['cycle'])
     // 错误带定位（节点或边），画布可直接高亮
     expect(json.errors!.some((e) => e.node || e.edge)).toBe(true)
     // 提前失败：不落 run 行
     expect(await runsBefore()).toBe(before)
+  })
+
+  it('运行门：悬空边 / 未知节点类型 → 422（执行必然失败的结构错误）', async () => {
+    const dangling = await seedFlow(
+      makeFlow({ edges: [{ id: 'e_ghost', source: 'reply', target: 'ghost' }] }),
+      'run-gate-dangling',
+    )
+    const res1 = await app.request(`/api/v1/workflows/${dangling}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(res1.status).toBe(422)
+    const json1 = (await res1.json()) as { errors?: { code?: string; edge?: string }[] }
+    expect(json1.errors).toEqual([{ code: 'dangling-edge', message: expect.any(String), edge: 'e_ghost' }])
+
+    const unknown = await seedFlow(
+      makeFlow({
+        extraNodes: [
+          {
+            id: 'weird',
+            type: 'customNode',
+            position: { x: 0, y: 300 },
+            data: { name: 'nopeAgentflow', label: 'W' },
+          },
+        ],
+      }),
+      'run-gate-unknown-type',
+    )
+    const res2 = await app.request(`/api/v1/workflows/${unknown}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(res2.status).toBe(422)
+    const json2 = (await res2.json()) as { errors?: { code?: string; node?: string }[] }
+    expect(json2.errors?.map((e) => e.code)).toEqual(['unknown-node-type'])
+  })
+
+  it('运行门：编辑约定类诊断不拦——空流程与缺 start 的单节点 flow 照常进入执行（既有契约）', async () => {
+    // 空流程：确定性空跑（e2e ED-01b 的契约），同步路径即时返回终态
+    const empty = await seedFlow({ nodes: [], edges: [] }, 'run-gate-empty')
+    const emptyRes = await app.request(`/api/v1/workflows/${empty}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(emptyRes.status).toBe(200)
+    seededRuns.push(emptyRes.headers.get('x-run-id') ?? '')
+    await emptyRes.json()
+
+    // 无 start 的单节点 flow：引擎从入度 0 的源节点起跑（e2e WF-01 的形态）。
+    // 用 directReply 节点——不触 LLM / CLI，执行即时完成。
+    const startless = await seedFlow(
+      {
+        nodes: [
+          {
+            id: 'reply',
+            type: 'customNode',
+            position: { x: 300, y: 0 },
+            data: { name: 'directReplyAgentflow', label: 'Reply', directReplyMessage: 'done' },
+          },
+        ],
+        edges: [],
+      },
+      'run-gate-startless',
+    )
+    const res = await app.request(`/api/v1/workflows/${startless}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(res.status).toBe(200)
+    seededRuns.push(res.headers.get('x-run-id') ?? '')
+    await res.json()
   })
 
   it('运行门：合法 flow 不受拓扑预检影响（照常进入执行）', async () => {

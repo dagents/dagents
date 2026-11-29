@@ -503,15 +503,6 @@ export async function listRunsTouchingAgentDaemon(
   return records
 }
 
-/** chat 取消级联：该会话名下的活跃 runs（@daemon 路径落了真实 runs 行）。 */
-export async function listActiveRunIdsForChat(chatId: string): Promise<string[]> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM runs WHERE chat_id = $1::uuid AND status IN ('running', 'pending')`,
-    [chatId],
-  )
-  return records.map((r) => r.id)
-}
-
 /**
  * run 取消级联：run 名下未终态的 dispatch 任务 id。（查的是 dispatch_tasks
  * 表，但只服务取消链路 —— dispatch 族的写路径仍在 routes/dispatch/service.ts。）

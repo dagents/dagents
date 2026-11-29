@@ -4,17 +4,19 @@
  * KeyboardShortcuts — modal overlay showing all keyboard shortcuts.
  *
  * Opens when the user presses `?` (Shift+/) anywhere in the app.
- * Also accessible via a button in the navbar's search hint.
  *
  * Shortcuts:
  *   ⌘K  — Command Palette (search + navigate)
  *   ?   — This help dialog
- *   N   — New chat (when not in an input)
  *   G A — Go to Agents
  *   G F — Go to Flows
  *   G D — Go to Daemons
  *   G S — Go to Settings
  *   G H — Go to Home
+ *
+ * The chat-composer keys (⏎ send / ⇧⏎ newline / @ command menu / N new chat)
+ * were dropped together with the chat surface (2026-11) — a help dialog must
+ * not advertise shortcuts that no longer exist.
  */
 
 import { useEffect, useState } from 'react'
@@ -31,10 +33,6 @@ const SHORTCUTS: readonly ShortcutDef[] = [
   { keys: '⌘K', action: '搜索和导航（命令面板）', group: '全局' },
   { keys: '?', action: '显示快捷键帮助', group: '全局' },
   { keys: 'Esc', action: '关闭弹窗 / 菜单', group: '全局' },
-  { keys: 'N', action: '新建对话', group: '操作' },
-  { keys: '⏎', action: '发送消息', group: '对话' },
-  { keys: '⇧⏎', action: '换行（不发送）', group: '对话' },
-  { keys: '@', action: '触发命令菜单', group: '对话' },
   { keys: 'G H', action: '前往首页', group: '导航' },
   { keys: 'G A', action: '前往 Agent', group: '导航' },
   { keys: 'G F', action: '前往 Flow', group: '导航' },
@@ -42,7 +40,7 @@ const SHORTCUTS: readonly ShortcutDef[] = [
   { keys: 'G S', action: '前往设置', group: '导航' },
 ] as const
 
-const GROUPS = ['全局', '操作', '对话', '导航'] as const
+const GROUPS = ['全局', '导航'] as const
 
 export function KeyboardShortcuts(): React.ReactElement | null {
   const { t } = useI18n()

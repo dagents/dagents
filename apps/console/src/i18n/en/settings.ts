@@ -303,9 +303,28 @@ export const settings: Record<string, string> = {
   '任务完成或失败时播放一声轻柔提示音（音量已限制在较低水平）':
     'Play a soft chime when a task finishes or fails (volume capped low)',
   '仅标签页失焦时通知': 'Notify only when the tab is hidden',
-  '开启后仅在你切走当前标签页时通知；关闭则在切换到其他对话时也通知':
-    'On: notify only when you switch away from this tab; off: also notify when you switch to another chat',
+  '开启后仅在你切走当前标签页时通知；关闭则停留在页面内时也通知':
+    'On: notify only when you switch away from this tab; off: also notify while you stay on the page',
   '测试通知': 'Test notification',
+
+  // ── 项目目录 tab（DirectoriesTab：添加 / 改名 / 删除） ──
+  '登记本机上的项目目录。运行工作流时可为 Agent 指定其中一个作为工作目录（读写文件、执行命令）。':
+    'Register project directories on this machine. When running a workflow you can pick one as the working directory for agents (file reads/writes, command execution).',
+  '路径': 'Path',
+  '添加时间': 'Added',
+  '还没有项目目录。点击右上角「+ 添加目录」选择一个本地文件夹。':
+    'No project directories yet. Click “+ 添加目录” in the top-right corner to pick a local folder.',
+  '已添加目录「{name}」': 'Added directory “{name}”',
+  '添加项目目录失败：{error}': 'Failed to add project directory: {error}',
+  '重命名目录「{name}」': 'Rename directory “{name}”',
+  '重命名目录失败：{error}': 'Failed to rename directory: {error}',
+  '删除目录「{name}」': 'Delete directory “{name}”',
+  '删除目录失败：{error}': 'Failed to delete directory: {error}',
+  '即将删除目录「{name}」。': 'About to delete directory “{name}”.',
+  '只会移除 Dagents 中的目录登记，磁盘上的文件不会被删除；引用该目录的历史运行记录会保留。':
+    'This only removes the directory registration from Dagents — files on disk are not deleted, and past runs that referenced it are kept.',
+  '「+ 添加目录」会打开系统原生的文件夹选择框（由本机网关拉起）。删除只移除 Dagents 里的登记，不会动磁盘上的文件。':
+    '“+ 添加目录” opens the native folder picker (launched by the local gateway). Deleting only removes the registration in Dagents; files on disk are untouched.',
 
   // ── 审计日志 ──
   '全部目标': 'All targets',

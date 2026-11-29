@@ -19,14 +19,12 @@ vi.mock('../routes/workflow-clients.js', async (importOriginal) => {
 })
 
 const runId = '00000000-0000-0000-0000-000000000c1'
-const chatId = '00000000-0000-0000-0000-000000000c2'
 
 /** sendToNode 桩：记录 (nodeId, text, ordinal) 三元组，回执可编程。 */
 function makeHandle(
   sendToNode: NonNullable<ExecutionHandle['sendToNode']>,
 ): ExecutionHandle {
   return {
-    chatId,
     runId,
     kind: 'workflow-run',
     startedAt: Date.now(),

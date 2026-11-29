@@ -2,11 +2,11 @@
  * Boot sweep（execution-cancellation spec D7 / architecture AD-6）：gateway
  * 重启杀死一切在途执行——inline CLI spawn、引擎 run、HumanInput 挂起 Promise
  * 都活在本进程里，无人再写它们的终态。启动时收敛悬空 DB 行，杜绝「永远
- * running」。受影响的 chat 补一条可见系统消息。
+ * running」。
  *
  * 2026-10-07 可恢复性地基（design-recover §3.2）：三件收敛语义升级——
  *  ① runs 在途行 → `stopped` + `stop_reason='interrupted'`（中断事实诚实，
- *     与真失败 failed 区分；无 checkpoint 的 chat 路径 run 同样标注——resume
+ *     与真失败 failed 区分；无 checkpoint 的 run 同样标注——resume
  *     可用性判据才是 checkpoint resumable，UI 入口联动见 console 批次）；
  *  ② run_node_spans 悬空 running → `stopped`（唯一写入方就是本进程，boot 时
  *     任何 running span 必然悬空）——依赖 CHECK 放宽迁移 1720000106200
@@ -47,26 +47,6 @@ export async function sweepDanglingExecutions(): Promise<void> {
   }
 
   try {
-    const { records } = await runQuery<{ id: string }>(
-      `SELECT id FROM chats WHERE status = 'running'`,
-      [],
-    )
-    if (records.length > 0) {
-      for (const chat of records) {
-        await runQuery(
-          `INSERT INTO chat_messages (chat_id, role, content, created_at)
-           VALUES ($1::uuid, 'system', '执行被 gateway 重启中断（如有需要请重新发起）', NOW())`,
-          [chat.id],
-        ).catch(() => {
-          // best-effort message — the status flip below is what matters
-        })
-      }
-      await runQuery(
-        `UPDATE chats SET status = 'failed', updated_at = NOW() WHERE status = 'running'`,
-        [],
-      )
-      log.warn('boot sweep: dangling chats converged to failed', { count: records.length })
-    }
     // ① runs：在途行收敛为 stopped(interrupted)——gateway 重启是「中断」不是
     //    「失败」（用户可 resume；真失败仍由 catch 路径落 failed）。
     await step(

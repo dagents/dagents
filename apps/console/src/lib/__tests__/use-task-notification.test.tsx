@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { useTaskNotification } from '@/lib/use-task-notification'
+import { canvasRunHref, useTaskNotification } from '@/lib/use-task-notification'
 import { resetRunNotifyClaimForTests, sharedRunNotifyClaim } from '@/lib/run-notify-claim'
 import { playSuccessSound, playErrorSound } from '@/lib/notification-sound'
 import { ToastProvider } from '@/components/toast'
@@ -24,7 +24,7 @@ vi.mock('@/lib/notification-sound', () => ({
 
 /** 包 ToastProvider + I18nProvider 的渲染（toast.success/error 落 DOM 才可断言）。 */
 function renderNotifier() {
-  return renderHook(() => useTaskNotification({ chatId: null, chatTitle: null }), {
+  return renderHook(() => useTaskNotification(), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <I18nProvider>
         <ToastProvider>{children}</ToastProvider>
@@ -138,70 +138,21 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
   })
 })
 
-// ── 可恢复性 R3.6（design-recover §4.4，AC-R3-6 最小实现的 chat 帧半）──
-// notifyOnFrame 的 superseded 早退：chat:done / chat:error / chat:cancelled
-// 终态帧携带 stopReason='superseded' 时零通知（toast/声音/桌面全链）；同形状
-// 无 stopReason 的帧正常通知（对照）；非 superseded 来源（user）不误伤。
-// sharp 的上方 describe 钉的是 run-updated 半（R9b），本段钉 chat WS 帧——
-// 设计原文「实弹验证面 = chat 路径通知链 + 画布 toast 链」的前者。
-describe('notifyOnFrame：chat 帧 superseded 抑制（可恢复性 AC-R3-6）', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    resetRunNotifyClaimForTests()
-    localStorage.removeItem('dagents:notification-settings')
-    document.querySelectorAll('.toast-item').forEach((el) => el.remove())
+// ── 通知点击落点 ──
+// Chat 会话面退役前，桌面通知的点击回落到 /chats/:id（run 分支甚至把
+// flowId 当 chatId 用 → 必 404）。现在 run 的唯一家是画布旁观，点击落点
+// 必须与 flows-view / flow-runs-panel 构造的「画布旁观」链接同形。
+describe('canvasRunHref —— run 通知的点击落点 = 画布旁观链接', () => {
+  it('flowId + runId → /workflows/:flowId/canvas?run=:runId', () => {
+    expect(canvasRunHref('flow-1', 'run-1')).toBe('/workflows/flow-1/canvas?run=run-1')
   })
 
-  /** chat 终态帧（chatId 不同于挂载 chat → shouldNotify 成立）。 */
-  const chatFrame = (over: {
-    type: 'chat:done' | 'chat:error' | 'chat:cancelled'
-    stopReason?: string
-  }) =>
-    ({
-      type: over.type,
-      chatId: 'chat-somewhere-else',
-      runId: 'run-recover-1',
-      role: 'assistant',
-      content: over.type === 'chat:done' ? '正文' : '（已取消）',
-      streaming: false,
-      ...(over.type === 'chat:error' ? { error: 'boom' } : {}),
-      ...(over.type === 'chat:cancelled' ? { reason: 'superseded by a new execution' } : {}),
-      ...(over.stopReason != null ? { stopReason: over.stopReason } : {}),
-    }) as Parameters<ReturnType<typeof useTaskNotification>['notifyOnFrame']>[0]
-
-  it('对照：无 stopReason 的 chat:done → 成功 toast + 声音（通知链健康）', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done' }))
-    await waitFor(() => {
-      expect(playSuccessSound).toHaveBeenCalledTimes(1)
-    })
-    expect(document.querySelector('.toast-item .toast-message')?.textContent ?? '').toContain(
-      '正文',
-    )
+  it('无 flowId → null（只聚焦标签页，不跳转）', () => {
+    expect(canvasRunHref(undefined, 'run-1')).toBeNull()
+    expect(canvasRunHref('', 'run-1')).toBeNull()
   })
 
-  it('chat:done + stopReason=superseded → 通知链零触发（AC-R3-6）', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done', stopReason: 'superseded' }))
-    await flushBroadcast()
-    expect(playSuccessSound).not.toHaveBeenCalled()
-    expect(playErrorSound).not.toHaveBeenCalled()
-    expect(document.querySelector('.toast-item')).toBeNull()
-  })
-
-  it('chat:error + superseded → 失败通知链零触发', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:error', stopReason: 'superseded' }))
-    await flushBroadcast()
-    expect(playErrorSound).not.toHaveBeenCalled()
-    expect(document.querySelector('.toast-item')).toBeNull()
-  })
-
-  it('非 superseded 来源（user）不误伤——照常通知', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done', stopReason: 'user' }))
-    await waitFor(() => {
-      expect(playSuccessSound).toHaveBeenCalledTimes(1)
-    })
+  it('id 内的特殊字符被转义，不破坏 href 结构', () => {
+    expect(canvasRunHref('a/b', 'r 1')).toBe('/workflows/a%2Fb/canvas?run=r%201')
   })
 })

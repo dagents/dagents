@@ -9,10 +9,10 @@ import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-bu
  * Resolves template variables in prompts from runtime state before sending
  * to the LLM client.
  *
- * Streaming: when the node is the flow's last node, an SSE streamer is
- * present, and the LLM client implements `chatStream`, the response is
- * streamed token-by-token to the client as it generates (falling back to a
- * single `chat` call otherwise).
+ * Streaming: when the LLM client implements `chatStream` (and no output
+ * schema is declared), the response is streamed token-by-token via
+ * `onNodeDelta` as it generates (falling back to a single `chat` call
+ * otherwise).
  */
 export class LLMNode implements INode {
   label = 'LLM'
@@ -60,20 +60,12 @@ export class LLMNode implements INode {
         '可选 JSON Schema：要求模型只输出符合该结构的 JSON。命中后输出带 `json` 字段（模板 {{id.json}}），并做一轮格式修复重试',
     },
     {
-      label: 'Include Chat History',
-      name: 'includeChatHistory',
-      type: 'number' as const,
-      default: 0,
-      description:
-        '可选：注入最近 N 条会话消息 + 滚动会话摘要作上下文（0=不注入；需宿主提供检索器，chat 路径生效）',
-    },
-    {
       label: 'Context Cap (chars)',
       name: 'contextCap',
       type: 'number' as const,
       default: 0,
       description:
-        '可选：本节点上下文总预算（字符，0=默认 DAGENTS_LLM_NODE_CONTEXT_CAP/131072）——常驻不裁，超限依次丢历史、截上游输入（对账进 span）',
+        '可选：本节点上下文总预算（字符，0=默认 DAGENTS_LLM_NODE_CONTEXT_CAP/131072）——常驻不裁，超限截上游输入（对账进 span）',
     },
   ]
 
@@ -94,11 +86,6 @@ export class LLMNode implements INode {
     } else if (schemaRaw && typeof schemaRaw === 'object') {
       responseSchema = schemaRaw as Record<string, unknown>
     }
-    // 会话上下文（2026-10-04）：声明条数 > 0 且宿主注入了检索器才注入
-    const historyTurnsRaw = Number(nodeData.inputs?.includeChatHistory)
-    const historyTurns = Number.isFinite(historyTurnsRaw)
-      ? Math.min(Math.max(Math.trunc(historyTurnsRaw), 0), 50)
-      : 0
 
     const resolvedSystemPrompt = resolveVariables(systemPrompt, options.state) as string
     const resolvedPrompt = resolveVariables(prompt, options.state) as string
@@ -120,27 +107,11 @@ export class LLMNode implements INode {
     }
 
     // ── 上下文总预算分配制（2026-10-04 P1a）──
-    // 常驻（system+prompt+schema+flowContext）→ 上游输入（头尾保真截断）
-    // → 检索历史（摘要块最先丢、再丢排名靠后的消息）。账目进输出对账。
+    // 常驻（system+prompt+schema+flowContext）→ 上游输入（头尾保真截断）。
+    // 账目进输出对账。
     const capRaw = Number(nodeData.inputs?.contextCap)
     const capChars =
       Number.isFinite(capRaw) && capRaw > 0 ? Math.trunc(capRaw) : DEFAULT_CONTEXT_CAP()
-
-    let summaryUsed: string | null = null
-    let historyUsed: Array<{ role: string; content: string }> = []
-    if (historyTurns > 0 && options.historyRetriever) {
-      try {
-        const retrieved = await options.historyRetriever(resolvedPrompt, {
-          chatId: options.chatId,
-          limit: historyTurns,
-        })
-        // 契约升级（P1b 两级历史）：摘要（滚动 checkpoint）+ 原文消息混合
-        summaryUsed = retrieved.summary ?? null
-        historyUsed = retrieved.messages ?? []
-      } catch {
-        // 检索失败不阻塞生成——上下文增强是增益不是依赖
-      }
-    }
 
     const assembled = assembleUnderBudget({
       capChars,
@@ -149,8 +120,6 @@ export class LLMNode implements INode {
       schemaJson: responseSchema ? JSON.stringify(responseSchema, null, 2) : undefined,
       flowContext: options.flowContext,
       inputText,
-      historyMessages: historyUsed,
-      historySummary: summaryUsed,
     })
 
     // 实际下发的 user 正文（prompt + 合并上游输入 + 预算截断对账标记）。
@@ -161,22 +130,6 @@ export class LLMNode implements INode {
     const effectivePrompt = assembled.userContent
 
     const messages: Array<{ role: string; content: string }> = []
-
-    // 两级历史注入（P1b）：摘要块（滚动 checkpoint，宽泛）+ 原文消息
-    // （按相关性排序）——摘要先于原文被预算丢弃。
-    if (assembled.summaryUsed) {
-      messages.push({
-        role: 'system',
-        content: `以下是本会话的先前上下文摘要（更早的对话已浓缩，细节以最近消息为准）：\n\n${assembled.summaryUsed}`,
-      })
-    }
-    if (assembled.historyUsed.length > 0) {
-      const block = assembled.historyUsed.map((m) => `[${m.role}] ${m.content}`).join('\n\n')
-      messages.push({
-        role: 'system',
-        content: `以下是本会话的近期上下文（按相关性排序，仅供参考）：\n\n${block}`,
-      })
-    }
 
     // system = flow 上下文块（P2a）+ 节点 systemPrompt——flow 上下文进常驻预算
     const systemParts: string[] = []
@@ -200,9 +153,8 @@ export class LLMNode implements INode {
     }
 
     // 流式条件（2026-08-30 放宽）：只要 llmClient 实现了 chatStream 就走
-    // 流式 —— 此前要求 isLastNode + sseStreamer（只有 chat 触发的末节点
-    // 能流），画布/详情旁观路径完全黑箱。现在每个 delta 除（末节点的）
-    // SSE token 外还回调 onNodeDelta（宿主节流落库 → 轮询端 live tail）。
+    // 流式 —— 此前只有末节点能流，画布/详情旁观路径完全黑箱。现在每个
+    // delta 回调 onNodeDelta（宿主节流落库 → 轮询端 live tail）。
     // 输出契约模式例外（见上）。
     const streamable = options.llmClient.chatStream !== undefined && !responseSchema
 
@@ -229,10 +181,6 @@ export class LLMNode implements INode {
       })) {
         if (chunk.delta && chunk.delta.length > 0) {
           accumulated += chunk.delta
-          // 末节点 + chat SSE 订阅 → 逐 token 推给聊天界面（原行为）
-          if (options.isLastNode && options.sseStreamer) {
-            options.sseStreamer.streamTokenEvent(options.chatId, chunk.delta)
-          }
           options.onNodeDelta?.({ type: 'text', text: chunk.delta })
         }
         if (chunk.usage) {

@@ -170,7 +170,6 @@ export const agents: Record<string, string> = {
   去广场逛逛: 'Browse the plaza',
   '创建你的第一个 Agent，或去广场启用一个现成的专家人格。':
     'Create your first agent, or enable a ready-made specialist from the plaza.',
-  '从广场启用 Agent →': 'Enable agent from plaza →',
   '已启用「{name}」': 'Enabled “{name}”',
   '已重新导入「{name}」': 'Re-imported “{name}”',
   '已挂载目录：{dir}': 'Mounted directory: {dir}',
@@ -238,8 +237,6 @@ export const agents: Record<string, string> = {
   '仍可创建（默认本机执行）': 'You can still create (runs locally by default)',
   '未检测到已注册的 daemon — Agent 将在本机 inline 执行。':
     'No registered daemon detected — the agent will run inline on this machine.',
-  'Agent 列表加载失败：{error}': 'Agent list failed to load: {error}',
-  '已创建 Agent「{name}」': 'Agent “{name}” created',
   按名称排序: 'Sort by name',
   按负载排序: 'Sort by load',
   'id “{id}” 不存在，可能已被删除。': 'id “{id}” does not exist — it may have been deleted.',

@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import {
   HumanInputPendingError,
@@ -312,7 +311,6 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
     resolveDone = r
   })
   const handle: ExecutionHandle = {
-    chatId: req.chatId,
     runId: req.runId,
     kind: 'workflow-run',
     startedAt,
@@ -611,108 +609,5 @@ export async function buildResumeSeed(
     seedOutputs,
     seedRuntime: snap.runtime ?? {},
     iterationProgress: snap.iterationProgress,
-  }
-}
-
-// ── 聊天应答回流（P2 §6.5）：消息到达时查该 chat 的 awaiting run ───────────
-
-/**
- * chat 的新消息若命中本 chat 挂起中的 run（checkpoint awaiting_input 且
- * 未过期），把消息当作该 HumanInput 的应答原地续跑（同 runId）。
- * 返回续跑的 runId；无挂起/已过期返回 null（消息走正常路由）。
- */
-export async function answerAwaitingRunForChat(
-  chatId: string,
-  answer: string,
-): Promise<string | null> {
-  try {
-    const { records } = await runQuery<{ run_id: string }>(
-      `SELECT c.run_id
-         FROM run_checkpoints c
-         JOIN runs r ON r.id = c.run_id
-        WHERE r.chat_id = $1::text
-          AND c.status = 'awaiting_input'
-          AND (c.awaiting->>'deadlineAt')::timestamptz > NOW()
-        ORDER BY c.updated_at DESC
-        LIMIT 1`,
-      [chatId],
-    )
-    const runId = records[0]?.run_id
-    if (!runId) return null
-
-    const ckpt = await getCheckpoint(runId)
-    if (!ckpt?.awaiting) return null
-    const flow = await loadFlowForResume(ckpt.flow_id)
-    if (!flow || computeTopoHash(flow.flowData) !== ckpt.topo_hash) return null
-
-    const seed = await buildResumeSeed(runId, flow.flowData)
-    if (!seed) return null
-    const seedRuntime = { ...(seed.seedRuntime ?? {}) }
-    const humanInputs = (seedRuntime.humanInputs as Record<string, string> | undefined) ?? {}
-    humanInputs[ckpt.awaiting.prompt] = answer
-    seedRuntime.humanInputs = humanInputs
-
-    // 原 run 的目录语境延续
-    const { records: dirRows } = await runQuery<{ input: unknown }>(
-      `SELECT input FROM runs WHERE id = $1::uuid`,
-      [runId],
-    ).catch(() => ({ records: [] as Array<{ input: unknown }> }))
-    const dirId = (dirRows[0]?.input as { directoryId?: string } | undefined)?.directoryId
-    const cwd = dirId ? await resolveDirectoryPath(dirId) : undefined
-
-    // 认领互斥（架构审计 G6）：并发消息只允许一发原地续跑；认领失败说明
-    // 已有 resume/answer 在途 —— 消息回落正常聊天路由。
-    if (!claimCheckpointRun(runId)) {
-      log.info('awaiting run already resuming — message routed normally', { chatId, runId })
-      return null
-    }
-    startWorkflowExecution({
-      flowId: ckpt.flow_id,
-      flowData: flow.flowData,
-      runId,
-      chatId,
-      input: '',
-      humanInputs,
-      resume: {
-        seedOutputs: seed.seedOutputs,
-        seedRuntime,
-        ...(seed.iterationProgress ? { iterationProgress: seed.iterationProgress } : {}),
-        ...(seed.seedHashes ? { seedHashes: seed.seedHashes } : {}),
-        ...(seed.seedSource ? { seedSource: seed.seedSource } : {}),
-        ...(seed.seedTokens ? { seedTokens: seed.seedTokens } : {}),
-      },
-      checkpointRunId: runId,
-      cwd,
-      source: 'answer',
-    })
-    log.info('chat answer resumed awaiting run', { chatId, runId })
-    return runId
-  } catch (err) {
-    log.warn('answerAwaitingRunForChat failed', { chatId, error: String(err) })
-    return null
-  }
-}
-
-async function loadFlowForResume(flowId: string): Promise<{
-  flowData: { nodes: unknown[]; edges: unknown[] }
-} | null> {
-  const { records } = await runQuery<{ flow_data: unknown }>(
-    `SELECT flow_data FROM flows WHERE id = $1::uuid`,
-    [flowId],
-  )
-  const raw = records[0]?.flow_data as { nodes?: unknown[]; edges?: unknown[] } | undefined
-  if (!raw || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) return null
-  return { flowData: { nodes: raw.nodes, edges: raw.edges } }
-}
-
-async function resolveDirectoryPath(directoryId: string): Promise<string | undefined> {
-  try {
-    const { records } = await runQuery<{ path: string }>(
-      `SELECT path FROM directories WHERE id = $1::uuid`,
-      [directoryId],
-    )
-    return records[0]?.path ?? undefined
-  } catch {
-    return undefined
   }
 }

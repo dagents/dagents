@@ -568,7 +568,7 @@ a { color: inherit; text-decoration: none; }
   color: var(--fg);
 }
 .list-search input:focus { border-color: var(--accent); box-shadow: var(--focus-ring); outline: none; }
-/* PX-GL03 收尾：⌘K 徽标。palette 由根布局（chat-layout.tsx）全局挂载，
+/* PX-GL03 收尾：⌘K 徽标。palette 由根布局（app-shell.tsx）全局挂载，
    徽标在所有 .list-search 工具栏诚实可用；聚焦输入时淡出，窄屏隐藏。 */
 .list-search::after {
   content: '⌘K';

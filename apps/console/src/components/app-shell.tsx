@@ -1,24 +1,26 @@
 'use client'
 
 /**
- * 全局布局 —— Workflow-First IA（docs/prd-workflow-first.md）。
+ * AppShell —— 全局应用壳（Workflow-First IA，docs/prd-workflow-first.md）。
  *
- * AppNavSidebar（工作流 / Agents / 技能 / Daemons + 项目维度会话树）。
- * Chat-First 回滚双壳已于 2026-09-06 退役（观察期结束）。
- * 共用层：FAB 悬浮副驾、命令面板（⌘K）、快捷键帮助（?）、移动端抽屉；
- * 主内容区与折叠持久化（od:chat-sidebar）不变。
+ * AppNavSidebar（工作流 / Agents / 工厂 / 技能 / 终端 / Daemons 主导航 +
+ * ⌘K 入口 + 设置页脚；项目目录管理在 /settings「项目目录」tab）。
+ * 共用层：命令面板（⌘K）、快捷键帮助（?）、移动端抽屉；主内容区与折叠
+ * 持久化（od:chat-sidebar —— 历史存储键，不随组件改名而迁移）不变。
+ * Chat 会话面（悬浮副驾 / /chats/[id] / 侧栏会话树）已于 2026-11 整体
+ * 退役 —— DOM 类名仍沿用 chat-layout-* / chat-nav-* 体系（避免全量机械
+ * 改名），样式文件 chat-layout.css 同理由本组件 import。
  */
 import { useState, useCallback, useEffect } from 'react'
 import { usePathname } from 'next/navigation'
 import { AppNavSidebar } from '@/components/app-nav-sidebar'
 import { CommandPalette } from '@/components/command-palette'
 import { KeyboardShortcuts } from '@/components/keyboard-shortcuts'
-import { FloatingChat } from '@/components/floating-chat'
 import '@/styles/chat-layout.css'
 
 const COLLAPSE_KEY = 'od:chat-sidebar'
 
-export function ChatLayout({ children }: { children: React.ReactNode }): React.ReactElement {
+export function AppShell({ children }: { children: React.ReactNode }): React.ReactElement {
   const pathname = usePathname() // subscribe to route changes so the layout re-renders per page
   const [collapsed, setCollapsed] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
@@ -33,7 +35,7 @@ export function ChatLayout({ children }: { children: React.ReactNode }): React.R
   }, [])
 
   // Navigating from the drawer closes it — the destination page owns the
-  // viewport again (covers both nav links and the chat tree).
+  // viewport again (covers both nav links and the settings footer).
   useEffect(() => {
     setMobileNavOpen(false)
   }, [pathname])
@@ -98,9 +100,6 @@ export function ChatLayout({ children }: { children: React.ReactNode }): React.R
           {children}
         </div>
       </div>
-      {/* Floating chat overlay —— 双 IA 共用（新 IA 全路由常驻，旧 IA 管理
-          页隐藏；隐藏策略在 FloatingChat 内部按 IA 分派）。 */}
-      <FloatingChat />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       <KeyboardShortcuts />
     </div>

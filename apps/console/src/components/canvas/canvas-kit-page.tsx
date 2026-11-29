@@ -72,7 +72,7 @@ export interface CanvasKitPageProps {
   }
   onSave?: (data: FlowData) => Promise<void>
   readOnly?: boolean
-  /** 旁观一个已有运行（如 chat @flow 触发）：挂载后自动轮询并点亮节点/连线。 */
+  /** 旁观一个已有运行（如列表「运行」/ 历史行「重跑」触发）：挂载后自动轮询并点亮节点/连线。 */
   watchRunId?: string | null
   /** flow 级上下文（P2a，2026-10-04）：服务端取的 flows.context_md。 */
   initialContextMd?: string | null
@@ -173,8 +173,8 @@ export function CanvasKitPage({
   const [trialActive, setTrialActive] = useState(false)
   // run 完成通知（R9b 最小阶段）：旁观中的 run 订阅 run-updated 帧——
   // 终态触发桌面/声音/toast（superseded 过滤 + 跨标签页 claim 在
-  // notifyOnRunUpdated 内部）。chatId=null 时 chat 域通知链惰性（不影响）。
-  const { notifyOnRunUpdated } = useTaskNotification({ chatId: null, chatTitle: null })
+  // notifyOnRunUpdated 内部）。
+  const { notifyOnRunUpdated } = useTaskNotification()
   useWsRun(runState === 'running' ? (watch?.runId ?? null) : null, notifyOnRunUpdated)
   const trial = useTrialRun({
     flowId,
@@ -743,7 +743,7 @@ export function CanvasKitPage({
   /** 失败/stopped 终态 → 拉一次 checkpoint（resumable 才亮「从此处继续」）。
    *  2026-10-07 R3/AC-R1-6：入口条件从 failed 扩到 stopped——stopped
    *  (interrupted) 有 checkpoint resumable → 「已中断（可恢复）」+ 入口；
-   *  无 checkpoint（chat 路径）→ 只显示「已中断」，resumeInfo 恒 null
+   *  无 checkpoint（如画布试运行）→ 只显示「已中断」，resumeInfo 恒 null
    *  不渲染入口（refreshCheckpointState 404 分支保持 null）。 */
   useEffect(() => {
     if ((runState === 'failed' || runState === 'stopped') && activeRunId) {
@@ -823,7 +823,7 @@ export function CanvasKitPage({
   )
 
   // ── 旁观模式（canvas?run=<runId>）：自动轮询并点亮节点/连线 ──
-  // 典型来源：chat @flow / 运行对话框触发的运行（「画布旁观」链接）。
+  // 典型来源：列表「运行」/ 历史行「重跑」触发的运行（「画布旁观」链接）。
   // 2026-09-20 收敛到 usePolling（消除最后一只手写轮询循环，2026-09-17
   // 的 TODO 兑现）：获得可见性暂停 + 终态即停的统一语义。终止条件不变
   // —— runs 行终态；无 runs 行时退化为启发式（连续 8 轮无 running span
