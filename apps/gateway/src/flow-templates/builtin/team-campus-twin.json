@@ -1,0 +1,177 @@
+{
+  "name": "智慧校园数字孪生",
+  "description": "策略定义 → BIM/GIS 转换 → Web 看板 → 影像提取 → 数据质检，地理管线式的数字孪生流水线。",
+  "icon": "🏫",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述数字孪生项目：园区 / 校园范围、已有数据（BIM / GIS / 影像）、目标用途",
+          "inputExample": "大学校园数字孪生：12 栋楼已有 Revit 模型，园区 GIS 底图齐全，近期有无人机航拍；用于运维与参观导览。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "孪生策略",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：定义数字孪生的分层策略（BIM 到楼宇、GIS 到园区、IoT 到实时），产出阶段化路线图。"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "BIM→GIS",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据路线图产出 Revit/IFC 到 GIS 场景层的转换方案与室内地图设计要点。"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "Web 看板",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出校园 Web 看板的前端方案（图层设计、楼栋交互、房间检索）。"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 1440,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "影像提取",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出无人机影像的 AI 提取方案（建筑轮廓、树冠、变化检测的模型与精度要求）。"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 1800,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "数据质检",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：定义发布前的数据质检门（拓扑、CRS 一致性、元数据、精度评估），产出检查清单。"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 2160,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「智慧校园数字孪生」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_2_node_3",
+        "source": "node_2",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_3_node_4",
+        "source": "node_3",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_4_node_5",
+        "source": "node_4",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_5_node_6",
+        "source": "node_5",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_6_node_7",
+        "source": "node_6",
+        "target": "node_7"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Technical Consultant",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：定义数字孪生的分层策略（BIM 到楼宇、GIS 到园区、IoT 到实时），产出阶段化路线图。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "BIM/GIS Specialist",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据路线图产出 Revit/IFC 到 GIS 场景层的转换方案与室内地图设计要点。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Web GIS Developer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出校园 Web 看板的前端方案（图层设计、楼栋交互、房间检索）。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "GeoAI/ML Engineer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出无人机影像的 AI 提取方案（建筑轮廓、树冠、变化检测的模型与精度要求）。"
+    },
+    {
+      "nodeId": "node_6",
+      "personaName": "GIS QA Engineer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：定义发布前的数据质检门（拓扑、CRS 一致性、元数据、精度评估），产出检查清单。"
+    }
+  ]
+}

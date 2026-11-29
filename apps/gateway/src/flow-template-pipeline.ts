@@ -6,16 +6,13 @@
  * 剥离运行态字段；其余节点类型零改写。
  *
  * 实例化（instantiateFlowTemplate）：personaName 命中人格库 → 复用/自动启用
- * 成员并绑回 agentId（与团队场景同一管道）；未命中/无引用 → 节点降级为
- * llmAgentflow（任务指令当 systemPrompt），模板永远可跑。降级显式回传。
+ * 成员并绑回 agentId（成员解析单源 lib/persona-roster）；未命中/无引用 →
+ * 节点降级为 llmAgentflow（任务指令当 systemPrompt），模板永远可跑。降级显式回传。
  */
 import { createLogger } from '@dagents/shared'
 import { agentLibraryRegistry, type AgentLibraryEntry } from './agent-library-registry.js'
-import {
-  findInstantiatedRows,
-  insertLibraryAgent,
-} from './agent-library-instantiate.js'
 import type { PersonaProfile } from './persona-compiler.js'
+import { ensurePersonasEnabled } from './lib/persona-roster.js'
 
 const log = createLogger({ svc: 'gateway:flow-template-pipeline' })
 
@@ -25,7 +22,17 @@ const RUNTIME_DATA_KEYS = new Set([
   'executionOutput', 'lastRun', '_executed',
 ])
 
-export type TemplateCategory = 'dev' | 'research' | 'content' | 'ops' | 'custom'
+/**
+ * 模板分类（单源清单——校验器 / 行映射 / 内置目录都从这里取）。
+ * `team` = 多人格协作剧本（原「团队场景模板」，2026-11 并入模板中心）。
+ */
+export const TEMPLATE_CATEGORIES = ['dev', 'research', 'content', 'ops', 'team', 'custom'] as const
+
+export type TemplateCategory = (typeof TEMPLATE_CATEGORIES)[number]
+
+export function isTemplateCategory(value: unknown): value is TemplateCategory {
+  return (TEMPLATE_CATEGORIES as readonly unknown[]).includes(value)
+}
 
 export interface AgentRef {
   nodeId: string
@@ -240,17 +247,13 @@ export async function instantiateFlowTemplate(
       entriesByName.set(name, hits[0])
     }
   }
-  const resolvedIds = [...entriesByName.values()].map((e) => e.id)
-  const existingRows = await findInstantiatedRows(resolvedIds)
+  // 成员解析单源（lib/persona-roster）：已启用复用 → 未启用自动 slim 启用；
+  // 解析不到的 personaName 不进 entriesByName，留到下一步降级 LLM。
+  const enabled = await ensurePersonasEnabled([...entriesByName.values()], undefined, { profile })
   const agentIdByPersona = new Map<string, { agentId: string; enabled: boolean }>()
   for (const [name, entry] of entriesByName) {
-    const row = existingRows.get(entry.id)
-    if (row) {
-      agentIdByPersona.set(name, { agentId: row.id, enabled: true })
-      continue
-    }
-    const agentId = await insertLibraryAgent(entry, { profile, kind: 'claude' })
-    agentIdByPersona.set(name, { agentId, enabled: false })
+    const row = enabled.get(entry.id)
+    if (row) agentIdByPersona.set(name, { agentId: row.agentId, enabled: row.enabledBefore })
   }
 
   // 2. 重写节点：命中 → 绑回 agentId；未命中/无引用 → 降级 llmAgentflow。

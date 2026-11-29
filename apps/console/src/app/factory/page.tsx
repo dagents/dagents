@@ -1,4 +1,4 @@
-import { AgentFactoryView } from '@/components/agent-factory-view'
+import { AgentFactoryView } from '@/components/agent-factory/agent-factory-view'
 
 /**
  * 智能体工厂页 route（docs/agent-factory.md）。

@@ -167,6 +167,20 @@ describe('compilePlanToFlow', () => {
     expect(start.inputExample).toBe('任务')
   })
 
+  it('marks the last agent stage as finalOutput — run.output is the real product', () => {
+    const flow = compilePlanToFlow(planJson(), roster, '任务')
+    const agents = flow.nodes.filter(
+      (n) => (n.data as { name: string }).name === 'platformAgentAgentflow',
+    )
+    const finals = flow.nodes.filter(
+      (n) => (n.data as { finalOutput?: unknown }).finalOutput === true,
+    )
+    expect(finals).toHaveLength(1)
+    expect(finals[0]!.id).toBe(agents[agents.length - 1]!.id)
+    // 末端 DirectReply 是固定完成文案，不能是最终产出
+    expect((finals[0]!.data as { name: string }).name).not.toBe('directReplyAgentflow')
+  })
+
   it('fans out adjacent same-group stages and converges on the next node', () => {
     const plan = planJson({
       stages: [

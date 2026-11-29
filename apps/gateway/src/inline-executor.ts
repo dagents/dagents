@@ -31,6 +31,10 @@ import { composeSystemPrompt } from './skill-injection.js'
 import { executionRegistry, type ExecutionHandle } from './execution-registry.js'
 import { computeCost } from './pricing.js'
 import { checkExecutablePath } from './lib/executable-path.js'
+// 支持的 agent kind 白名单单源在 lib/agent-kinds（路由 / 人格 / 模板共用）；
+// 这里再导出一次，保留既有导入路径。
+import { INLINE_SUPPORTED_KINDS } from './lib/agent-kinds.js'
+export { INLINE_SUPPORTED_KINDS }
 import { acquireCliSlot } from './lib/cli-spawn-gate.js'
 
 const log = createLogger({ svc: 'gateway:inline-executor' })
@@ -42,17 +46,6 @@ const log = createLogger({ svc: 'gateway:inline-executor' })
  * the watchdog only fires on *silence*. Env-tunable.
  */
 const INLINE_INACTIVITY_TIMEOUT_MS = Number(process.env.INLINE_INACTIVITY_TIMEOUT_MS ?? 300_000)
-
-/**
- * inline 执行器支持的 agent kind（CLI 运行时）。
- * routeMessage 的 auto 兜底也用它过滤掉 remote 等需要 daemon 的类型，
- * 避免新会话默认绑定到无法本机执行的 agent。
- */
-export const INLINE_SUPPORTED_KINDS = [
-  'claude', 'codex', 'qwen', 'copilot', 'opencode',
-  'codebuddy', 'cursor', 'deveco', 'antigravity', 'openclaw', 'pi',
-  'hermes', 'kimi', 'kiro', 'grok', 'qoder', 'traecli',
-] as const
 
 /**
  * Aggregate per-model token usage into a single summed `TokenUsage`.

@@ -15,15 +15,19 @@ import { assertTestDatabase } from '../test-support/gw-test-db.js'
 import { getCheckpoint } from '../repositories/run-checkpoints.repo.js'
 
 vi.mock('../routes/workflow-engine-service.js', async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import('../routes/workflow-engine-service.js')>()
+  const actual = await importOriginal<typeof import('../routes/workflow-engine-service.js')>()
   return {
     ...actual,
     assembleWorkflowEngine: () => ({
       executor: {
         execute: async () => ({
           status: 'awaiting',
-          awaiting: { nodeId: 'node_gate', prompt: '终稿是否达到验收标准？', inputType: 'text', options: [] },
+          awaiting: {
+            nodeId: 'node_gate',
+            prompt: '终稿是否达到验收标准？',
+            inputType: 'text',
+            options: [],
+          },
           executedNodes: [],
           state: {},
           finalOutput: null,
@@ -66,7 +70,9 @@ afterAll(async () => {
  * checkpoint 钩子的 suspend 写入走串行链（不 await），done 完成时行可能还没
  * 落库（生产上是毫秒级的最终一致）——轮询到挂起态为止。
  */
-async function waitForAwaitingCheckpoint(): Promise<NonNullable<Awaited<ReturnType<typeof getCheckpoint>>>> {
+async function waitForAwaitingCheckpoint(): Promise<
+  NonNullable<Awaited<ReturnType<typeof getCheckpoint>>>
+> {
   for (let i = 0; i < 150; i++) {
     const row = await getCheckpoint(runId)
     if (row?.status === 'awaiting_input' && row.awaiting?.deadlineAt) return row

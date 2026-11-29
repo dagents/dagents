@@ -11,6 +11,7 @@ import {
   validatePermissionDeclarations,
   extractFlowPermissions,
   httpDomainPolicy,
+  validateFlowTopology,
 } from '@dagents/workflow'
 // R4 指标（metrics.ts 统一声明；warn 过渡期缺席放行计数）
 import { permissionUndeclaredHttpRunsTotal } from '../lib/metrics.js'
@@ -456,6 +457,21 @@ workflowsRoutes.post('/:id/run', async (c) => {
       })
     }
     permissionUndeclaredHttpRunsTotal.inc()
+  }
+  // 运行前拓扑预检（2026-11 协作收敛）：保存允许草稿（画布标红不阻断），
+  // 但运行不允许——环 / 悬空边 / 未知节点类型此前要进执行器才以「零 span
+  // 失败」收场；这里提前到提交时，错误带节点/边定位，与保存面同一校验器。
+  // 定时 / Webhook 触发的无人值守运行同样经此门。
+  const topology = validateFlowTopology(flowData)
+  if (!topology.ok) {
+    return fail(c, 422, '工作流拓扑非法，无法运行——请先在画布修正结构（缺少节点 / 成环 / 悬空连线）', {
+      errors: topology.errors.map((e) => ({
+        message: e.message,
+        ...(e.node ? { node: e.node } : {}),
+        ...(e.edge ? { edge: e.edge } : {}),
+        ...(e.repair ? { repair: e.repair } : {}),
+      })),
+    })
   }
   // 审计（只记闭合集非空的 run，低频不淹审计日志）：声明了命令/域名清单的
   // run 是权限敏感操作，留档「谁在何时以什么声明面跑了哪个 flow」。

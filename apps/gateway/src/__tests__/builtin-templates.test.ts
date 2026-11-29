@@ -126,6 +126,100 @@ describe('BUILTIN_FLOW_TEMPLATES gate', () => {
   })
 })
 
+/**
+ * 团队剧本（2026-11 协作收敛）：原「团队场景模板」是独立路由 + 独立编译器
+ * （agent-library-teams.ts），现改为内置模板数据——与其余内置模板同一实例化
+ * 管线。这里钉住迁移保真：数量、分类、输入引导、并行结构、finalOutput。
+ */
+describe('team templates（原团队场景模板 → 内置模板数据）', () => {
+  const TEAM_SLUGS = [
+    'startup-mvp',
+    'enterprise-feature',
+    'marketing-launch',
+    'paid-media-takeover',
+    'product-discovery',
+    'campus-twin',
+    'landing-page-sprint',
+    'full-agency-discovery',
+    'book-chapter',
+  ]
+  const team = () => BUILTIN_FLOW_TEMPLATES.filter((t) => t.category === 'team')
+  const nodeName = (n: Record<string, unknown>): string =>
+    String((n.data as { name?: unknown }).name)
+  const nodeById = (tpl: (typeof BUILTIN_FLOW_TEMPLATES)[number]) =>
+    new Map(tpl.flowData.nodes.map((n) => [String(n.id), n]))
+
+  it('9 条团队剧本以 category=team 入库，id 为 builtin/team-*', () => {
+    expect(
+      team()
+        .map((t) => t.id)
+        .sort(),
+    ).toEqual(TEAM_SLUGS.map((s) => `builtin/team-${s}`).sort())
+  })
+
+  it('每条都带运行输入引导与逐节点人格引用（personaName + task 与节点指令一致）', () => {
+    for (const tpl of team()) {
+      const start = tpl.flowData.nodes[0]!.data as Record<string, unknown>
+      expect(String(start.inputHint).length, tpl.id).toBeGreaterThan(8)
+      expect(String(start.inputExample).length, tpl.id).toBeGreaterThan(0)
+      const agentNodes = tpl.flowData.nodes.filter((n) => nodeName(n) === 'platformAgentAgentflow')
+      expect(agentNodes.length, tpl.id).toBeGreaterThan(0)
+      expect(tpl.agentRefs.map((r) => r.nodeId).sort(), tpl.id).toEqual(
+        agentNodes.map((n) => String(n.id)).sort(),
+      )
+      for (const ref of tpl.agentRefs) {
+        expect(ref.personaName, `${tpl.id}/${ref.nodeId}`).toBeTruthy()
+        const inputs = (nodeById(tpl).get(ref.nodeId)!.data as { inputs: { systemPrompt: string } })
+          .inputs
+        expect(inputs.systemPrompt, `${tpl.id}/${ref.nodeId}`).toBe(ref.task)
+      }
+    }
+  })
+
+  it('末阶段节点标 finalOutput——run.output 是真实产出而非末端完成文案', () => {
+    for (const tpl of team()) {
+      const finals = tpl.flowData.nodes.filter(
+        (n) => (n.data as { finalOutput?: unknown }).finalOutput === true,
+      )
+      expect(finals.length, tpl.id).toBe(1)
+      const finalName = nodeName(finals[0]!)
+      expect(['platformAgentAgentflow', 'llmAgentflow'], `${tpl.id}: ${finalName}`).toContain(
+        finalName,
+      )
+    }
+  })
+
+  it('并行结构保留：startup-mvp 头部两路并行；product-discovery 四路扇出 + LLM 汇总', () => {
+    const startup = byIdHelper('builtin/team-startup-mvp')
+    const heads = startup.flowData.edges.filter((e) => e.source === 'node_1')
+    expect(heads.length).toBe(2)
+    const headIds = heads.map((e) => e.target)
+    // 两个头部汇入同一个顺序节点
+    const joinTargets = new Set(
+      startup.flowData.edges.filter((e) => headIds.includes(e.source)).map((e) => e.target),
+    )
+    expect(joinTargets.size).toBe(1)
+
+    const discovery = byIdHelper('builtin/team-product-discovery')
+    const branches = discovery.flowData.edges.filter((e) => e.source === 'node_1')
+    expect(branches.length).toBe(4)
+    const synthesis = discovery.flowData.nodes.find((n) => nodeName(n) === 'llmAgentflow')
+    expect(synthesis).toBeTruthy()
+    const intoSynthesis = discovery.flowData.edges.filter((e) => e.target === synthesis!.id)
+    expect(intoSynthesis.length).toBe(4)
+  })
+
+  it('坐标经自动布局：并行节点互不重叠', () => {
+    for (const tpl of team()) {
+      const positions = tpl.flowData.nodes.map((n) => {
+        const p = n.position as { x: number; y: number }
+        return `${p.x},${p.y}`
+      })
+      expect(new Set(positions).size, tpl.id).toBe(positions.length)
+    }
+  })
+})
+
 function byIdHelper(id: string) {
   const tpl = BUILTIN_FLOW_TEMPLATES.find((t) => t.id === id)
   if (!tpl) throw new Error(`template not found: ${id}`)

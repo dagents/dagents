@@ -37,7 +37,7 @@ describe('scripts/scan-template-permissions.mjs（R4 清点仪器）', () => {
   it('内置模板全量扫描 → 零缺席 → exit 0（AC-R4-6 内置半边的仪器可用性）', async () => {
     const { stdout, code } = await runScript()
     expect(code, `stderr/stdout 见下:\n${stdout}`).toBe(0)
-    expect(stdout).toContain('内置模板：扫描 10 个文件')
+    expect(stdout).toContain('内置模板：扫描 19 个文件')
     expect(stdout).toContain('flow_templates 表：跳过')
     expect(stdout).toContain('零缺席')
   })

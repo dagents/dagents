@@ -13,6 +13,12 @@ export const agentFactory: Record<string, string> = {
   '一句话描述任务：目标是什么、要哪些方面的工作（调研 / 文案 / 审查…）':
     'One sentence: the goal and the kinds of work involved (research / copy / review…)',
   试试这些: 'Try one of these',
+  '为一款新 SaaS 产品做发布策划：市场调研、文案与发布计划':
+    'Plan the launch of a new SaaS product: market research, copy and a release plan',
+  '深度调研一个行业机会，输出一份有证据的研究报告':
+    'Research an industry opportunity in depth and deliver an evidence-backed report',
+  '把一份粗糙的产品想法打磨成可执行的 MVP 方案':
+    'Turn a rough product idea into an actionable MVP plan',
   'AI 点将': 'AI draft picks',
   '点将中…': 'Drafting…',
   按任务从全库点一批干将: 'Draft a squad from the whole library for this mission',

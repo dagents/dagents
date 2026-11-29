@@ -15,6 +15,7 @@ import {
   instantiateFlowTemplate,
   scanTemplateParams,
   type AgentRef,
+  TEMPLATE_CATEGORIES,
   type FlowTemplateSpec,
 } from '../flow-template-pipeline.js'
 import {
@@ -154,7 +155,7 @@ const fromFlowSchema = z.object({
   name: z.string().min(1).max(128).optional(),
   description: z.string().max(2000).optional(),
   icon: z.string().max(8).optional(),
-  category: z.enum(['dev', 'research', 'content', 'ops', 'custom']).optional(),
+  category: z.enum(TEMPLATE_CATEGORIES).optional(),
   /** 参数默认值（PX-CV04 画布另存为模板的 chip 网格输入）：按名合并进
    *  服务端扫描结果 —— 名单仍以扫描为准，客户端只补 defaultValue。 */
   params: z

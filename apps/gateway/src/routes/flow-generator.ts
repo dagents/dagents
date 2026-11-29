@@ -19,8 +19,7 @@
  *
  * 每次生成写一条 generator_attempts 埋点（AD-4：遥测与 audit 分表）。
  */
-import { Hono, type Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { runQuery } from '@dagents/db'
@@ -31,6 +30,7 @@ import {
   isPrivateHttpHost,
   applyAutoLayout,
   readNodePermission,
+  readNodeAgentId,
   isDomainAllowed,
   PERMISSION_FIELDS,
   type FlowData,
@@ -40,6 +40,7 @@ import {
 import { createCliLlmClient, createLlmClient } from './workflow-clients.js'
 import { skillsRegistry } from '../skills-registry.js'
 import { ok, fail } from '../lib/http.js'
+import { buildStructuredRepairInstruction, runStructuredLlm } from '../lib/structured-llm.js'
 
 export const flowGeneratorRoutes = new Hono()
 
@@ -125,14 +126,9 @@ Example structure:
 {"nodes":[{"id":"node_1","type":"customNode","position":{"x":0,"y":200},"data":{"name":"startAgentflow","label":"Start"}},{"id":"node_2","type":"customNode","position":{"x":250,"y":200},"data":{"name":"platformAgentAgentflow","label":"规划","inputs":{"agentId":"<uuid from the list above>","systemPrompt":"你是需求规划角色。根据上游输入梳理目标与约束，产出结构化的需求规划（目标、范围、验收标准）。"}}},{"id":"node_3","type":"customNode","position":{"x":500,"y":200},"data":{"name":"directReplyAgentflow","label":"Direct Reply","content":"Done"}}],"edges":[{"id":"edge_1","source":"node_1","target":"node_2"},{"id":"edge_2","source":"node_2","target":"node_3"}]}`
 }
 
-/** 修复循环指令：把结构化错误清单喂回引擎（导出供单测）。 */
+/** 修复循环指令：把结构化错误清单喂回引擎（文案单源在 lib/structured-llm；导出供单测）。 */
 export function buildRepairInstruction(errors: string[]): string {
-  return [
-    '你刚才生成的工作流 JSON 未通过平台校验，问题清单：',
-    ...errors.map((e, i) => `${i + 1}. ${e}`),
-    '',
-    '请修复以上所有问题，重新输出完整的工作流 JSON。只输出 JSON 本体，不要 markdown 代码围栏，不要解释。',
-  ].join('\n')
+  return buildStructuredRepairInstruction(errors, '工作流')
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -466,7 +462,7 @@ export async function generateFlow(
 
   const [agents, skills] = await Promise.all([deps.loadAgents(), deps.loadSkills()])
   const systemPrompt = buildWorkflowGeneratorPrompt(opts.userDesc, agents, skills)
-  let messages: { role: string; content: string }[] = [
+  const messages: { role: string; content: string }[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: opts.userDesc },
   ]
@@ -491,44 +487,38 @@ export async function generateFlow(
       rawOutputPreview: rawText ? rawText.slice(0, 500) : null,
     })
 
-  // ── 引擎调用（含修复循环）──
+  // ── 引擎调用 + 修复循环（单源 lib/structured-llm）──
   try {
-    // 首轮引擎调用失败 = 修复轮也无引擎可用 —— 让外层 catch 直接显式失败
-    const gen = await deps.callEngine(engineChoice, messages)
-    engineUsed = gen.engineUsed
-    rawText = gen.text
+    // 首轮引擎调用失败 = 修复轮也无引擎可用 —— 让 catch 直接显式失败
+    const outcome = await runStructuredLlm({
+      callEngine: (msgs) => deps.callEngine(engineChoice, msgs),
+      messages,
+      repairInstruction: buildRepairInstruction,
+      maxRepairRounds: MAX_REPAIR_ROUNDS,
+      onRepair: ({ round, errors }) =>
+        log.info('generation repair round', { attemptId, round, errors }),
+      parse: (text) => {
+        const normalized = normalizeSafely(text)
+        const verdict = validate(normalized)
+        if (verdict.ok) {
+          return { ok: true, value: { normalized, warnings: verdict.warnings } }
+        }
+        return { ok: false, errors: errorStrings(verdict.errors) }
+      },
+    })
+    engineUsed = outcome.engineUsed
+    rawText = outcome.rawText
+    repairRounds = outcome.repairRounds
 
-    let normalized = normalizeSafely(rawText)
-    let verdict = validate(normalized)
-
-    while (!verdict.ok && repairRounds < MAX_REPAIR_ROUNDS) {
-      repairRounds++
-      validationErrors = verdict.ok ? [] : errorStrings(verdict.errors)
-      log.info('generation repair round', {
-        attemptId,
-        round: repairRounds,
-        errors: validationErrors,
-      })
-      messages = [
-        ...messages,
-        { role: 'assistant', content: rawText.slice(0, 8000) },
-        { role: 'user', content: buildRepairInstruction(validationErrors) },
-      ]
-      const repaired = await deps.callEngine(engineChoice, messages)
-      engineUsed = repaired.engineUsed
-      rawText = repaired.text
-      normalized = normalizeSafely(rawText)
-      verdict = validate(normalized)
-    }
-
-    if (verdict.ok) {
+    if (outcome.ok) {
+      const { normalized, warnings } = outcome.value
       const result: GenerateFlowResult = {
         status: 'success',
         // LLM 坐标不可信（分叉挤同 y / 直接叠放是常态）——成功产物一律按
         // 拓扑确定性重排（@dagents/workflow applyAutoLayout），chat 与
         // canvas 两个入口在此统一收口。
         flowData: applyAutoLayout(normalized.flowData),
-        warnings: verdict.warnings,
+        warnings,
         droppedNodes: normalized.droppedNodes,
         engineUsed: engineUsed ?? 'n/a',
         repairRounds,
@@ -539,7 +529,7 @@ export async function generateFlow(
       return result
     }
 
-    validationErrors = verdict.ok ? [] : errorStrings(verdict.errors)
+    validationErrors = outcome.errors
     await persistAttempt('failed_validation', null)
     return {
       status: 'failed',
@@ -739,10 +729,7 @@ flowGeneratorRoutes.post('/generate', async (c) => {
       attemptId: result.attemptId,
       bindings: {
         agentNodeCount: agentNodes.length,
-        unboundAgentNodeCount: agentNodes.filter(
-          (n) =>
-            !(n.data?.agentId ?? (n.data?.inputs as Record<string, unknown> | undefined)?.agentId),
-        ).length,
+        unboundAgentNodeCount: agentNodes.filter((n) => !readNodeAgentId(n)).length,
         note:
           agentNodes.length === 0
             ? '纯 LLM 节点：CLI 文本档执行（无工具）'

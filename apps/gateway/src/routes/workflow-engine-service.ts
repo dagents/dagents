@@ -5,6 +5,7 @@ import {
   type IExecutionContext,
   type PlatformAgentConfig,
   resolveNodeType,
+  readNodeAgentId,
 } from '@dagents/workflow'
 import { NodeRegistry } from '@dagents/workflow'
 import type { Logger } from '@dagents/shared'
@@ -404,12 +405,7 @@ export async function snapshotFlowAgents(
   const agentIds = [
     ...new Set(
       flowData.nodes
-        .map((n) => {
-          const flat = (n.data ?? {}) as Record<string, unknown>
-          const nested = flat.inputs as Record<string, unknown> | undefined
-          const id = nested?.agentId ?? flat.agentId
-          return typeof id === 'string' && id.length > 0 ? id : null
-        })
+        .map((n) => readNodeAgentId(n) ?? null)
         .filter((id): id is string => id != null),
     ),
   ]

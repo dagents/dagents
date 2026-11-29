@@ -1,0 +1,185 @@
+{
+  "name": "产品发现（并行）",
+  "description": "趋势研究 / 用户研究 / 技术可行 / 品牌定位 四路并行，LLM 汇总为统一产品计划。",
+  "icon": "🔍",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述要评估的产品机会：一句话概念、目标人群、你已有的判断或疑虑",
+          "inputExample": "机会：AI Agent 编排 × 空间计算的交叉点——为多 Agent 系统做空间化指挥中心（3D 关系图谱 + 实时监控）。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -225
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "趋势研究",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：市场与竞品情报（机会评估、趋势信号），独立产出一份研究简报。"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "用户研究",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：用户洞察（目标人群、核心痛点、既有替代方案），独立产出一份研究简报。"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "技术可行",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：技术可行性初判（架构路线、成本量级、主要技术风险），独立产出一份评估简报。"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 225
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "品牌定位",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：品牌与定位角度的评估（差异化叙事、语气边界），独立产出一份简报。"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "llmAgentflow",
+          "label": "汇总",
+          "model": "",
+          "systemPrompt": "你收到四份来自不同职能的产品发现简报（趋势 / 用户研究 / 技术可行 / 品牌）。请把它们整合为一份统一的产品计划：机会陈述、目标用户、差异化定位、技术路线要点、首要验证假设与下一步行动。用简报作者的语言（如有中文则中文）输出，保留各简报的关键证据，标注冲突之处。",
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「产品发现（并行）」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_1_node_3",
+        "source": "node_1",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_1_node_4",
+        "source": "node_1",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_1_node_5",
+        "source": "node_1",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_2_node_6",
+        "source": "node_2",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_3_node_6",
+        "source": "node_3",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_4_node_6",
+        "source": "node_4",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_5_node_6",
+        "source": "node_5",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_6_node_7",
+        "source": "node_6",
+        "target": "node_7"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Trend Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：市场与竞品情报（机会评估、趋势信号），独立产出一份研究简报。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "UX Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：用户洞察（目标人群、核心痛点、既有替代方案），独立产出一份研究简报。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Backend Architect",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：技术可行性初判（架构路线、成本量级、主要技术风险），独立产出一份评估简报。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "Brand Guardian",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：品牌与定位角度的评估（差异化叙事、语气边界），独立产出一份简报。"
+    }
+  ]
+}

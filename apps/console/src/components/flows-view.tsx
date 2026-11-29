@@ -45,7 +45,10 @@ import { useRouter } from 'next/navigation'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
 import { CreateFlowDialog } from '@/components/create-flow-dialog'
-import { FlowTemplateGallery } from '@/components/flow-template-gallery'
+import {
+  FlowTemplateGallery,
+  type FlowTemplateGalleryEntry,
+} from '@/components/flow-template-gallery'
 import { GenerateFlowDialog } from '@/components/generate-flow-dialog'
 import { FlowsEmptyHero } from '@/components/flows-empty-hero'
 import { FlowRunDialog } from '@/components/flow-run-dialog'
@@ -146,9 +149,14 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   const [loadingList, setLoadingList] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
-  // 画廊入口 tab：空态 Hero「从团队场景开始」→ teams（按钮卖点即团队场景，
-  // 此前默认落 builtin 名不副实）；工具栏「从模板创建」→ builtin。
-  const [templateTab, setTemplateTab] = useState<'builtin' | 'teams'>('builtin')
+  // 画廊入口语义（每次打开都由这里指定，画廊不记忆上次停留位）：
+  // 工具栏「从模板创建」→ 模板库·全部；空态 Hero「从模板开始」→ 模板库·团队
+  // 分类（按钮卖点即多人格协作）；Hero 模板卡 → 直达该模板的确认步。
+  const [templateEntry, setTemplateEntry] = useState<FlowTemplateGalleryEntry>({})
+  const openTemplates = useCallback((entry: FlowTemplateGalleryEntry = {}) => {
+    setTemplateEntry(entry)
+    setTemplateOpen(true)
+  }, [])
   const [generateOpen, setGenerateOpen] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   // 运行输入对话框（对齐画布运行面板）：点「运行」先收集输入 + 项目目录，
@@ -452,10 +460,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setTemplateTab('builtin')
-                setTemplateOpen(true)
-              }}
+              onClick={() => openTemplates()}
             >
               <Icon name="zap" style={{ width: 14, height: 14 }} />
               {t('从模板创建')}
@@ -515,13 +520,13 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             </div>
           ) : visibleFlows.length === 0 ? (
             home && flows.length === 0 ? (
-              /* Workflow-First 首页空态（PRD F1）：三入口 + 模板横滑卡。
-               * 仅「真没有任何 Flow」时展示；筛选无结果仍走旧空态。 */
+              /* Workflow-First 首页空态（PRD F1）：四入口（AI 组队 / 从模板
+               * 开始 / 一句话生成 / 空白画布）+ 模板横滑卡。仅「真没有任何
+               * Flow」时展示；筛选无结果仍走旧空态。 */
               <FlowsEmptyHero
-                onTemplate={() => {
-                  setTemplateTab('teams')
-                  setTemplateOpen(true)
-                }}
+                onFactory={() => router.push('/factory')}
+                onTemplate={() => openTemplates({ initialCategory: 'team' })}
+                onTemplateCard={(templateId) => openTemplates({ initialTemplateId: templateId })}
                 onGenerate={() => setGenerateOpen(true)}
                 onCreate={() => setCreateOpen(true)}
               />
@@ -735,10 +740,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         onCreated={handleFlowCreated}
       />
 
-      {/* 流程模板中心（docs/flow-templates.md）：内置 / 团队场景 / 我的模板 */}
+      {/* 流程模板中心（docs/flow-templates.md）：模板库（含团队分类）/ 我的模板 */}
       <FlowTemplateGallery
         open={templateOpen}
-        initialTab={templateTab}
+        initialTab={templateEntry.initialTab}
+        initialCategory={templateEntry.initialCategory}
+        initialTemplateId={templateEntry.initialTemplateId}
         onClose={() => setTemplateOpen(false)}
       />
       <GenerateFlowDialog
@@ -746,7 +753,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         onClose={() => setGenerateOpen(false)}
         onCreated={(flowId) => {
           setReloadListTick((n) => n + 1)
-          router.push(`/workflows/${flowId}/canvas`)
+          // 与模板库 / 工厂同一落点：带首跑提示标记
+          router.push(`/workflows/${flowId}/canvas?created=1`)
         }}
       />
 

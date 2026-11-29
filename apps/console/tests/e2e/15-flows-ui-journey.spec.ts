@@ -13,7 +13,13 @@ import {
   DISPATCH_BASE,
   type SeedContext,
 } from './helpers/seed'
-import { linearFlow, parallelFlow, llmNode, platformAgentNode } from './helpers/flow-builder'
+import {
+  linearFlow,
+  parallelFlow,
+  llmNode,
+  platformAgentNode,
+  directReplyNode,
+} from './helpers/flow-builder'
 
 /**
  * 15 — 浏览器 UI 旅程（Tier C，docs/e2e-test-plan.md §5.4 UI-01~08）。
@@ -42,7 +48,8 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     // 最长 UI 旅程（新建→画布→返回→运行→旁观跳转），dev 负载下全程可超
     // 默认 30s 整测预算（UC-FLW-02 同款放宽先例）
     test.setTimeout(90_000)
-    await page.goto('/flows')
+    // 2026-11：`/flows` 已是 `/`（Flows 工作台）的别名重定向 —— 直接走 `/`。
+    await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
 
     // 新建 Flow 对话框 → 命名创建
@@ -54,13 +61,23 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
 
     // 创建成功 → 自动跳画布编辑器
     await page.waitForURL(/\/workflows\/[0-9a-f-]+\/canvas/, { timeout: 15_000 })
+    const flowId = page.url().match(/\/workflows\/([0-9a-f-]+)\/canvas/)![1]!
     // 画布编辑器外壳渲染（自研 Canvas Kit 根节点）
     await expect(page.locator('.fc-root')).toBeVisible({ timeout: 15_000 })
+
+    // 2026-11：运行前拓扑预检上线——空画布（刚新建、零节点）不再能「跑」出
+    // 一个空运行（POST /run → 422 flow has no nodes）。旅程的运行段需要
+    // 一个合法结构：经 API 写入最小流程（start → directReply），等价于用户
+    // 在画布上摆好节点保存。
+    const saved = await request.put(`/api/workflows/${flowId}`, {
+      data: { flowData: linearFlow([directReplyNode('reply', { text: 'UI01-DONE' })]) },
+    })
+    expect(saved.status()).toBe(200)
 
     // 回 flows 列表 → 卡片出现 → 运行（先开输入对话框，2026-08-29 起
     // 输入/目录在这里收集）→ 开始运行 → 异步立即跳画布旁观（2026-08-30
     // 三方协商：详情页退役，run 的家 = 画布旁观）
-    await page.goto('/flows')
+    await page.goto('/')
     const card = page.locator('.flow-card').filter({ hasText: 'e2e-ui01-journey' }).first()
     await expect(card).toBeVisible({ timeout: 15_000 })
     await card.getByTitle('运行此 flow').click()

@@ -182,18 +182,19 @@ describe('flow-templates routes（dev Postgres）', () => {
     return id
   }
 
-  it('GET / lists the builtin templates (10 since 2026-08-22) with member availability', async () => {
+  it('GET / lists the builtin templates (10 + 9 team since 2026-11) with member availability', async () => {
     process.env.DAGENTS_AGENT_LIBRARY_DIRS = fixtureRoot
     const res = await app.request('/api/v1/flow-templates')
     expect(res.status).toBe(200)
     const json = await res.json() as {
-      data: { templates: { id: string; source: string; nodeCount: number; agentRefs: { personaName: string | null; available: boolean }[] }[] }
+      data: { templates: { id: string; source: string; category: string; nodeCount: number; agentRefs: { personaName: string | null; available: boolean }[] }[] }
     }
     const ids = json.data.templates.filter((t) => t.source === 'builtin').map((t) => t.id)
-    // 首三批保持顺序；2026-08-22 批次追加在后（共 10 个）。
-    expect(ids).toHaveLength(10)
+    // 首三批保持顺序；2026-08-22 批次追加在后（共 10 个）；团队剧本（原团队
+    // 场景模板，2026-11 并入模板中心）排在最后 9 个。
+    expect(ids).toHaveLength(19)
     expect(ids.slice(0, 3)).toEqual(['builtin/dev-three-step', 'builtin/research-fanout', 'builtin/content-pipeline'])
-    expect(ids.slice(3)).toEqual([
+    expect(ids.slice(3, 10)).toEqual([
       'builtin/code-review-chain',
       'builtin/refactor-plan',
       'builtin/bug-triage',
@@ -202,6 +203,8 @@ describe('flow-templates routes（dev Postgres）', () => {
       'builtin/translate-localize',
       'builtin/release-checklist',
     ])
+    expect(ids.slice(10).every((id) => id.startsWith('builtin/team-'))).toBe(true)
+    expect(json.data.templates.filter((t) => t.category === 'team')).toHaveLength(9)
     const dev = json.data.templates.find((t) => t.id === 'builtin/dev-three-step')!
     expect(dev.nodeCount).toBe(5)
     expect(dev.agentRefs.map((r) => r.personaName)).toEqual(['Software Architect', 'Senior Developer', 'Code Reviewer'])
@@ -472,5 +475,70 @@ describe('flow-templates routes — 4xx 边界（测试工程师补口）', () =
     } finally {
       await runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [id])
     }
+  })
+})
+
+// ── 团队剧本实例化（2026-11 协作收敛：原团队场景模板迁入内置模板管线）──────
+
+describe('team 模板实例化（原 /agent-library/team-templates/:id/instantiate 的管线保真，dev Postgres）', () => {
+  beforeAll(async () => {
+    process.env.POSTGRES_URL ??= PG_URL
+    if (!AppDataSource.isInitialized) await AppDataSource.initialize()
+    // 上一轮中断可能残留同名人格的已启用行（测试库专用）——先清，保证首实例化
+    // 走的是「自动启用」分支。
+    await runQuery(`DELETE FROM agents WHERE name = 'Book Co-Author'`)
+    await runQuery(`DELETE FROM flows WHERE name = '书籍章节起草'`)
+  })
+  afterAll(async () => {
+    await runQuery(`DELETE FROM agents WHERE name = 'Book Co-Author'`)
+    await runQuery(`DELETE FROM flows WHERE name = '书籍章节起草'`)
+    if (AppDataSource.isInitialized) await AppDataSource.destroy()
+    delete process.env.DAGENTS_AGENT_LIBRARY_DIRS
+  })
+
+  it('成员自动启用并绑回 agentId；再次实例化复用已启用成员（幂等，不重复启用）', async () => {
+    // book-chapter 是最小团队剧本（单成员 Book Co-Author）。fixture 用同名人格
+    //（env 根 rank 300 覆盖内置库的 rank 900 条目）。
+    const dir = mkdtempSync(join(tmpdir(), 'dagents-ftpl-team-'))
+    tmpRoots.push(dir)
+    mkdirSync(join(dir, 'eng'), { recursive: true })
+    writeFileSync(join(dir, 'eng', 'book-co-author.md'), PERSONA('Book Co-Author'))
+    process.env.DAGENTS_AGENT_LIBRARY_DIRS = dir
+
+    type Members = { flowId: string; members: { persona: string; agentId: string | null; degraded: boolean; enabled: boolean }[] }
+    const instantiate = () =>
+      app.request('/api/v1/flow-templates/builtin/team-book-chapter/instantiate', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+      })
+
+    const first = await instantiate()
+    expect(first.status).toBe(201)
+    const firstJson = (await first.json()) as { data: Members }
+    expect(firstJson.data.members).toHaveLength(1)
+    const member = firstJson.data.members[0]!
+    expect(member).toMatchObject({ persona: 'Book Co-Author', degraded: false, enabled: false })
+    expect(member.agentId).toBeTruthy()
+
+    // 落库的 flow：platformAgent 节点绑回 agentId，输入引导与末阶段 finalOutput 保留。
+    const { records } = await runQuery<{ flow_data: { nodes: { id: string; data: Record<string, unknown> }[] } }>(
+      `SELECT flow_data FROM flows WHERE id = $1::uuid`,
+      [firstJson.data.flowId],
+    )
+    const nodes = records[0]!.flow_data.nodes
+    const agentNode = nodes.find((n) => n.data.name === 'platformAgentAgentflow')!
+    expect((agentNode.data.inputs as { agentId: string }).agentId).toBe(member.agentId)
+    expect(agentNode.data.finalOutput).toBe(true)
+    expect(String((nodes[0]!.data as { inputHint?: string }).inputHint).length).toBeGreaterThan(8)
+
+    // 第二次实例化：复用已启用行（enabled=true），不新建 agent。
+    const second = await instantiate()
+    expect(second.status).toBe(201)
+    const secondJson = (await second.json()) as { data: Members }
+    expect(secondJson.data.members[0]).toMatchObject({
+      persona: 'Book Co-Author',
+      agentId: member.agentId,
+      degraded: false,
+      enabled: true,
+    })
   })
 })

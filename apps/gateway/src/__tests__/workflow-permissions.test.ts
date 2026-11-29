@@ -160,6 +160,44 @@ describe('workflow 路由权限门（R4）', () => {
     expect(res.status).toBe(200)
   })
 
+  it('运行门：带环 flow → 422 + 节点/边定位（不再进执行器以零 span 失败）', async () => {
+    const id = await seedFlow(
+      makeFlow({ edges: [{ id: 'e_cycle', source: 'reply', target: 'reply' }] }),
+      'run-gate-cycle',
+    )
+    const runsBefore = async () =>
+      (await runQuery<{ n: string }>(`SELECT COUNT(*)::text AS n FROM runs`)).records[0]!.n
+    const before = await runsBefore()
+    const res = await app.request(`/api/v1/workflows/${id}/run`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(res.status).toBe(422)
+    const json = (await res.json()) as {
+      error?: string
+      errors?: { message: string; node?: string; edge?: string }[]
+    }
+    expect(json.error).toContain('拓扑非法')
+    expect(json.errors?.length).toBeGreaterThan(0)
+    // 错误带定位（节点或边），画布可直接高亮
+    expect(json.errors!.some((e) => e.node || e.edge)).toBe(true)
+    // 提前失败：不落 run 行
+    expect(await runsBefore()).toBe(before)
+  })
+
+  it('运行门：合法 flow 不受拓扑预检影响（照常进入执行）', async () => {
+    const id = await seedFlow(makeFlow({}), 'run-gate-ok')
+    const res = await app.request(`/api/v1/workflows/${id}/run?async=1`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input: 'x' }),
+    })
+    expect(res.status).toBe(200)
+    const runId = ((await res.json()) as { data: { runId: string } }).data.runId
+    seededRuns.push(runId)
+  })
+
   it('运行门：invalid 声明 → 422（提前失败，不进执行）', async () => {
     const id = await seedFlow(
       makeFlow({

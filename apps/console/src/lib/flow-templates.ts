@@ -8,6 +8,29 @@
 
 import { apiFetch } from '@/lib/api'
 
+/**
+ * 模板分类。`team` 是多人格协作剧本（原「团队场景」独立入口，2026-11 协作
+ * 收敛后并入内置模板库）；`custom` 只出现在用户另存的模板上。
+ */
+export type FlowTemplateCategory = 'dev' | 'research' | 'content' | 'ops' | 'team' | 'custom'
+
+/** 模板库分类筛选项（展示顺序 = chip 顺序；`custom` 不进筛选行）。 */
+export const FLOW_TEMPLATE_CATEGORIES: ReadonlyArray<{
+  key: Exclude<FlowTemplateCategory, 'custom'>
+  label: string
+}> = [
+  { key: 'dev', label: '开发' },
+  { key: 'research', label: '调研' },
+  { key: 'content', label: '内容' },
+  { key: 'ops', label: '运维' },
+  { key: 'team', label: '团队' },
+]
+
+/** 分类 → 中文标签（i18n 键；未知分类原样返回）。 */
+export function flowTemplateCategoryLabel(category: string): string {
+  return FLOW_TEMPLATE_CATEGORIES.find((c) => c.key === category)?.label ?? category
+}
+
 export interface FlowTemplateMemberSummary {
   personaName: string | null
   nodeId: string
@@ -20,7 +43,7 @@ export interface FlowTemplateSummary {
   name: string
   description: string
   icon: string
-  category: 'dev' | 'research' | 'content' | 'ops' | 'custom'
+  category: FlowTemplateCategory
   source: 'builtin' | 'user'
   nodeCount: number
   agentRefs: FlowTemplateMemberSummary[]

@@ -10,7 +10,8 @@ import { createSeedContext, seedDirectory, type SeedContext } from './helpers/se
  * =off` 回滚通道不单独维护 e2e，flag 存续期 ≤1 迭代）。
  *
  *   UC-CHAT-01  首页 = 工作流工作台（导航 + 工具栏 + FAB 可见）
- *   UC-CHAT-01b 零 Flow 时展示 Hero 三入口（拦截 /api/workflows 模拟）
+ *   UC-CHAT-01b 零 Flow 时展示 Hero 四入口（拦截 /api/workflows 模拟；2026-11
+ *              协作收敛：AI 组队 / 从模板开始 / 一句话生成 / 空白画布）
  *   UC-CHAT-02  FAB 副驾：目录选择器渲染 + 切换生效
  *   UC-CHAT-03  FAB 打开 → 空会话引导态 + Agent 选择器在位
  *   UC-CHAT-04  FAB 发送消息 → 会话/消息落库 → 「在详情页打开」导航
@@ -44,17 +45,18 @@ test.describe('Home — Workflow-First IA (UC-CHAT-01 ~ 06)', () => {
       'aria-current',
       'page',
     )
-    // 工具栏三入口（模板 / 一句话生成 / 新建）
+    // 工具栏三入口（模板 / 一句话生成 / 新建）。一句话生成取 first：零 Flow
+    // 机器上空态 Hero 也有同名入口（可访问名带副标题），两个按钮会撞 strict。
     await expect(page.getByRole('button', { name: '从模板创建' })).toBeVisible()
-    await expect(page.getByRole('button', { name: '一句话生成' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '一句话生成' }).first()).toBeVisible()
     await expect(page.getByRole('button', { name: '新建 Flow' })).toBeVisible()
     // 悬浮副驾 FAB 常驻（除 /chats/[id] 外全路由）
     await expect(page.getByRole('button', { name: '打开聊天' })).toBeVisible()
   })
 
-  // ── UC-CHAT-01b: 零 Flow → Hero 三入口（新用户首屏）────────────────────
+  // ── UC-CHAT-01b: 零 Flow → Hero 四入口（新用户首屏）────────────────────
 
-  test('UC-CHAT-01b: zero-flow home shows the hero with three entry points', async ({ page }) => {
+  test('UC-CHAT-01b: zero-flow home shows the hero with four entry points', async ({ page }) => {
     // 拦截 workflows 列表为空 —— 模拟新用户（dev 库有存量 Flow）。
     await page.route(/\/api\/workflows(\?.*)?$/, async (route) => {
       await route.fulfill({
@@ -69,10 +71,13 @@ test.describe('Home — Workflow-First IA (UC-CHAT-01 ~ 06)', () => {
     await expect(page.locator('.flows-hero')).toBeVisible({ timeout: 10_000 })
     await expect(page.locator('.flows-hero-title')).toContainText('把你的 Agent 团队编成一条流程')
     const hero = page.locator('.flows-hero')
-    // 入口按钮的可访问名含副标题（title+desc 拼接）—— 作用域已消歧，不做 exact
-    for (const label of ['从团队场景开始', '一句话生成', '空白画布']) {
+    // 入口按钮的可访问名含副标题（title+desc 拼接）—— 作用域已消歧，不做 exact。
+    // 2026-11 协作收敛：四入口 = AI 组队 / 从模板开始 / 一句话生成 / 空白画布
+    // （原「从团队场景开始」入口退役；接线细节见 19-workflow-first-ia IA-05）。
+    for (const label of ['AI 组队', '从模板开始', '一句话生成', '空白画布']) {
       await expect(hero.getByRole('button', { name: label })).toBeVisible()
     }
+    await expect(hero.getByRole('button', { name: '从团队场景开始' })).toHaveCount(0)
   })
 
   // ── UC-CHAT-02: FAB 副驾目录选择器 ─────────────────────────────────────

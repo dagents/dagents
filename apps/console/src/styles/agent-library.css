@@ -313,17 +313,11 @@
   word-break: break-all;
 }
 
-/* ── 模式 tabs（人格 | 团队场景） ── */
+/* ── 模式 tabs（流程模板画廊复用：模板库 | 我的模板；广场自身已是单模式） ── */
 .alib-mode-tabs {
   display: flex;
   gap: 6px;
   margin-bottom: var(--space-3);
-}
-
-/* ── 团队场景卡片 ── */
-.alib-team-card {
-  grid-template-columns: 40px 1fr;
-  align-items: flex-start;
 }
 
 .alib-team-members {

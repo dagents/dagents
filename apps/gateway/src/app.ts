@@ -5,7 +5,6 @@ import { directoryRoutes } from './routes/directories.js'
 import { chatRoutes } from './routes/chats.js'
 import { agentsRoutes } from './routes/agents.js'
 import { agentInvokeRoutes } from './routes/agent-invoke.js'
-import { agentLibraryTeamRoutes } from './routes/agent-library-teams.js'
 import { agentLibraryRoutes } from './routes/agent-library.js'
 import { flowTemplateRoutes } from './routes/flow-templates.js'
 import { flowGeneratorRoutes } from './routes/flow-generator.js'
@@ -197,11 +196,7 @@ app.route('/api/v1/agents', agentInvokeRoutes)
  * instantiate（启用 = fork 成 agents 行）+ drift/reimport（上游同步三态）。
  * 与 agent-templates 相邻：同一「一键创建 Agent」UX 家族，只是真相源从
  * in-repo 静态目录换成挂载的文件系统库（如 agency-agents 的 git clone）。
- *
- * teams 子路由必须先挂：`/team-templates/:id/instantiate` 与本组的
- * `/:division/:slug/instantiate` 同形，Hono 按注册顺序匹配。
  */
-app.route('/api/v1/agent-library', agentLibraryTeamRoutes)
 app.route('/api/v1/agent-library', agentLibraryRoutes)
 
 /**

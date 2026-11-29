@@ -185,6 +185,8 @@
   }
   .af-command-actions {
     flex-direction: row;
+    /* 窄屏（≤390px）顶栏按钮换行，不横向溢出 */
+    flex-wrap: wrap;
   }
 }
 

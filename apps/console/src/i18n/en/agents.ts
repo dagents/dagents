@@ -210,32 +210,15 @@ export const agents: Record<string, string> = {
   内置: 'Built-in',
   人格文件体积: 'Persona file size',
   返回广场: 'Back to plaza',
-  广场模式: 'Plaza mode',
   '想要完整库（282+ 人格）？': 'Want the full library (282+ personas)?',
   复制命令: 'Copy command',
   已复制: 'Copied',
   '复制失败，请手动复制': 'Copy failed — please copy manually',
 
-  // ── agent-plaza（团队场景） ──
-  人格: 'Personas',
-  团队场景: 'Team scenarios',
-  '加载团队场景失败：{error}': 'Failed to load team scenarios: {error}',
-  '查看团队场景 {name}': 'View team scenario {name}',
-  库中缺失: 'missing upstream',
-  可解析: 'resolvable',
-  '成员并行执行，最终由 LLM 节点汇总。':
-    'Members run in parallel; an LLM node synthesises the results.',
-  '成员按顺序执行，上游产出作为下游输入。':
-    'Members run sequentially; each step receives its predecessor’s output.',
-  '缺失的成员将自动启用为 claude Agent（slim 档）；已启用的直接复用。':
-    'Missing members are auto-enabled as claude agents (slim); enabled ones are reused.',
-  '已创建工作流「{name}」（{n} 个成员 Agent）': 'Workflow “{name}” created ({n} member agents)',
+  // 共用键：流程模板画廊（确认步「创建工作流」）/ 运行对话框与画布运行面板（「示例」）。
+  // 原「团队场景」tab 的词条已随协作入口收敛退役（2026-11）。
   创建工作流: 'Create workflow',
-  // 共用键：流程模板画廊 / 运行对话框也在用（原本寄居在 gallery 词条区）。
-  运行时需要输入: 'Input needed at run time',
   示例: 'Example',
-  '前几个成员并行启动，产出汇合后按顺序执行。':
-    'The first few members start in parallel; their outputs merge, then the rest run in sequence.',
 
   // ── 人格库运行时选择（模板体系退役后） ──
   模型档位: 'Model tier',

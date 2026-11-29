@@ -1,8 +1,8 @@
 # Chat-First E2E Test Harness
 
 > **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 全局 FAB 副驾）.
-> **Coverage:** UC 用户用例套件（01~10，源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（11~23：工作流执行契约 / 多 Agent 协作 / 聊天触发 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端）+ 视口矩阵.
-> **Status（2026-09-17 重数）:** 23 个编号 spec 共 **123 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **29 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **90 个用例**（10 屏 × 9 视口）.
+> **Coverage:** UC 用户用例套件（01~10，源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（11~28：工作流执行契约 / 多 Agent 协作 / 聊天触发 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 视口矩阵.
+> **Status（2026-11-29 重数）:** 29 个编号 spec 共 **146 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **29 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **90 个用例**（10 屏 × 9 视口）.
 
 This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the Chat-First UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
@@ -123,7 +123,7 @@ Login was removed — the stack runs **auth-free** by design (本机模式). No 
 ## Running the Suite
 
 ```bash
-# Full suite (all 24 spec files, serial — workers:1 in config)
+# Full suite (all 30 spec files, serial — workers:1 in config)
 pnpm --filter @dagents/console test:e2e
 
 # Single spec file
@@ -151,7 +151,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 
 ## Test Inventory
 
-24 spec files（23 个编号 spec + viewport-matrix；18 号编号已退役不再复用）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-09-17 grep 核实）。
+30 spec files（29 个编号 spec + viewport-matrix；18 号编号已退役不再复用，24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位）。
 
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
@@ -159,7 +159,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`02-chat-detail.spec.ts`](02-chat-detail.spec.ts) | Chat Detail (`/chats/{id}`) | UC-CHAT-07~13 | 4 | 9 | 0 |
 | [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 侧栏分组） | UC-DIR-01~05 | 5 | 1 | 0 |
 | [`04-agents.spec.ts`](04-agents.spec.ts) | Agents (`/agents`, `/agents/{id}`) | UC-AGT-01~04 | 2 | 3 | 0 |
-| [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态 | UC-FLW-01~07 | 4 | 5 | 0 |
+| [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态（`/flows` = `/` 别名） | UC-FLW-01~07 | 4 | 5 | 0 |
 | [`06-daemons.spec.ts`](06-daemons.spec.ts) | Daemons (`/daemons`) | UC-DAE-01~06 | 3 | 3 | 0 |
 | [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`) | UC-SET-01~05 | 5 | 0 | 0 |
 | [`08-sidebar-nav.spec.ts`](08-sidebar-nav.spec.ts) | 主导航 + 项目维度会话树 | UC-NAV-01~07 | 7 | 0 | 0 |
@@ -170,15 +170,22 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`13-chat-flow-trigger.spec.ts`](13-chat-flow-trigger.spec.ts) | 聊天触发 / SSE（Tier B） | TR-01~08 | 8 | 0 | 0 |
 | [`14-workflow-edge.spec.ts`](14-workflow-edge.spec.ts) | 失败与边界（Tier D） | ED-01~07 + CLI-SMOKE | 7 | 0 | 2 |
 | [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/04/05/08 | 5 | 0 | 0 |
-| [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移/团队场景） | — | 6 | 0 | 0 |
-| [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（内置/团队/我的） | — | 6 | 0 | 0 |
-| [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟 | IA-01~03 | 3 | 0 | 0 |
+| [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移） | — | 4 | 0 | 0 |
+| [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（模板库含团队分类 / 我的） | — | 6 | 0 | 0 |
+| [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟（含零 Flow Hero 四入口接线） | IA-01~03, IA-05 | 4 | 0 | 0 |
 | [`20-canvas-layout-autosave.spec.ts`](20-canvas-layout-autosave.spec.ts) | 画布布局自动保存（CDP 真实拖拽） | CV-LAY-01~03 | 2 | 0 | 0 |
 | [`21-canvas-direct-url.spec.ts`](21-canvas-direct-url.spec.ts) | 画布直链 / 旁观渲染 | CV-01~02 | 2 | 0 | 0 |
 | [`22-run-terminal-view.spec.ts`](22-run-terminal-view.spec.ts) | 运行终端视图（全量事件流） | RT-01~03 | 2 | 0 | 0 |
 | [`23-operable-terminal.spec.ts`](23-operable-terminal.spec.ts) | 可操作终端（重跑/插话/stdin） | OT-01~04 | 4 | 0 | 0 |
-| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成） | 10 屏 × 9 视口 | 90* | 0 | 0 |
-| **Total** | | | **123 + 90\* = 213** | **29** | **2** |
+| [`24-run-resume.spec.ts`](24-run-resume.spec.ts) | 断点续跑（失败 resume / 拓扑护栏 / HumanInput 持久挂起） | RM-01~03 | 3 | 0 | 0 |
+| [`24-run-trace-view.spec.ts`](24-run-trace-view.spec.ts) | 运行结果「轨迹」视图（泳道时间线 / 事件台账 / Inspector） | TC-01~04 | 4 | 0 | 0 |
+| [`25-agent-verdict.spec.ts`](25-agent-verdict.spec.ts) | 结构化提交裁决（R5） | AC-R5-1/4/5/6 | 2 | 0 | 0 |
+| [`26-canvas-trial-run.spec.ts`](26-canvas-trial-run.spec.ts) | 画布试运行隔离口径（R10，直连网关 API） | AC-R10-1/3~7 | 3 | 0 | 0 |
+| [`26-run-deliverables.spec.ts`](26-run-deliverables.spec.ts) | 渐进产物与失败抢救（R6） | DL-01~04 | 4 | 0 | 0 |
+| [`27-agent-factory.spec.ts`](27-agent-factory.spec.ts) | 智能体工厂 UI 外壳（`/factory`：侧栏可达 / 名单池 / 点选 / 阵容记忆 / 生成闸门） | AF-01~05 | 5 | 0 | 0 |
+| [`28-permission-guard.spec.ts`](28-permission-guard.spec.ts) | 声明式权限闭环（R4） | PG-01~03 | 3 | 0 | 0 |
+| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；`/factory` 取代别名 `/flows`） | 10 屏 × 9 视口 | 90* | 0 | 0 |
+| **Total** | | | **146 + 90\* = 236** | **29** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 90 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 

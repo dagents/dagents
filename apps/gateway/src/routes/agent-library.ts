@@ -22,7 +22,7 @@ import {
   type LibraryAgentRow,
 } from '../agent-library-instantiate.js'
 import { listLibraryAgentRows, updateAgentReimport } from '../repositories/agents.repo.js'
-import { INLINE_SUPPORTED_KINDS } from '../inline-executor.js'
+import { INLINE_SUPPORTED_KINDS } from '../lib/agent-kinds.js'
 import {
   PERSONA_PROFILES,
   buildPersonaInstructions,

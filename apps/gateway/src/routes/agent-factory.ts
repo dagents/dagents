@@ -1,9 +1,8 @@
 /**
  * `/api/v1/agent-factory/*` — 智能体工厂：圈选一批智能体，自由组织成专属协作工作流。
  *
- * 与既有两条「多人格 → 工作流」路径的分工：
- *   - 团队模板（agent-library-teams.ts）：静态 9 条固定剧本，成员与步骤写死；
- *   - 一句话生成（flow-generator.ts）：自由描述，但智能体 roster 不可圈定；
+ * 智能体协作的两条静态/动态路径（2026-11 协作收敛）：
+ *   - 模板中心（flow-templates，含「团队」分类）：成熟剧本开箱即用，成员与步骤写死；
  *   - 智能体工厂（本路由）：用户**圈批**智能体（人格库未启用的自动启用）+ 任务
  *     描述 → LLM 产出**结构化协作方案**（分工策略 / 阶段 / 并行分组 / 人工验收
  *     关 / 优化建议）→ 方案**确定性编译**为 FlowData（不靠 LLM 画图，结构零失效）
@@ -12,10 +11,10 @@
  * 设计要点：
  *   1. plan-first：LLM 只产出方案 JSON（stages 引用 roster 短键 a1..aN，不可编造），
  *      图结构由 compilePlanToFlow 机械编译 —— LLM 不擅长的拓扑合法性由构造保证。
- *   2. 引擎与修复循环复用 flow-generator 的模式：CLI 优先 / HTTP 兜底、一轮修复、
- *      显式失败不静默降级。
- *   3. 幂等 roster：库成员按 library_meta 稳定键复用已启用行（与团队模板同机制），
- *      优化多轮不会重复启用。
+ *   2. 引擎调用 + 修复循环走单源 lib/structured-llm（与 flow-generator 同一份）：
+ *      一轮修复、显式失败不静默降级。
+ *   3. 幂等 roster：成员解析走单源 lib/persona-roster（与模板实例化同一机制），
+ *      库成员按 library_meta 稳定键复用已启用行，优化多轮不会重复启用。
  *   4. compose 不落库：优化循环不产生垃圾 flow；落库由控制台在用户满意后显式发起。
  */
 import { Hono } from 'hono'
@@ -29,7 +28,13 @@ import {
 } from '@dagents/workflow'
 import { agentLibraryRegistry, type AgentLibraryEntry } from '../agent-library-registry.js'
 import { findInstantiatedRow, insertLibraryAgent } from '../agent-library-instantiate.js'
-import { INLINE_SUPPORTED_KINDS } from '../inline-executor.js'
+import { personaHostKind } from '../lib/agent-kinds.js'
+import { buildStructuredRepairInstruction, runStructuredLlm } from '../lib/structured-llm.js'
+import {
+  PersonaEnableError,
+  ensurePersonasEnabled,
+  type EnabledPersona,
+} from '../lib/persona-roster.js'
 import { runQuery } from '@dagents/db'
 import {
   extractJson,
@@ -176,14 +181,9 @@ ${rosterLines}
   return { system, user }
 }
 
-/** 修复轮指令（对齐 flow-generator 的 buildRepairInstruction 语义）。 */
+/** 修复轮指令（文案单源在 lib/structured-llm；导出供单测）。 */
 export function buildPlanRepairInstruction(errors: string[]): string {
-  return [
-    '你刚才生成的协作方案 JSON 未通过平台校验，问题清单：',
-    ...errors.map((e, i) => `${i + 1}. ${e}`),
-    '',
-    '请修复以上所有问题，重新输出完整的方案 JSON。只输出 JSON 本体，不要 markdown 围栏，不要解释。',
-  ].join('\n')
+  return buildStructuredRepairInstruction(errors, '协作方案')
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -239,6 +239,9 @@ export function compilePlanToFlow(
       },
     },
   })
+  /** 最后一个 agent 阶段：标 finalOutput——run.output / 产出清单拿到真实产出，
+   *  而不是末端 DirectReply 的固定完成文案（后台运行按 output 取交付物）。 */
+  let lastAgentNodeId: string | null = null
 
   // 按「相邻且同 parallelGroup」切段
   const groups: FactoryStage[][] = []
@@ -256,6 +259,7 @@ export function compilePlanToFlow(
     if (group.length === 1) {
       const id = nextId()
       nodes.push(agentNode(group[0]!, id))
+      lastAgentNodeId = id
       // 上游可能是并行组（多前沿）——全部汇入本节点（多入边自动合并）
       for (const src of frontier) {
         edges.push({ id: `edge_${edges.length + 1}`, source: src, target: id })
@@ -266,6 +270,7 @@ export function compilePlanToFlow(
       for (const stage of group) {
         const id = nextId()
         nodes.push(agentNode(stage, id))
+        lastAgentNodeId = id
         branchIds.push(id)
       }
       for (const id of branchIds) {
@@ -308,6 +313,11 @@ export function compilePlanToFlow(
     edges.push({ id: `edge_${edges.length + 1}`, source: src, target: replyId })
   }
 
+  if (lastAgentNodeId) {
+    const lastAgent = nodes.find((n) => n.id === lastAgentNodeId)
+    if (lastAgent) lastAgent.data.finalOutput = true
+  }
+
   return applyAutoLayout({ nodes, edges })
 }
 
@@ -335,15 +345,6 @@ export function checkPlanAgainstRoster(
 // ─────────────────────────────────────────────────────────────────────────
 // 编排（依赖可注入，供单测）
 // ─────────────────────────────────────────────────────────────────────────
-
-/** 人格宿主 kind：frontmatter 建议值若在 CLI 白名单内则采纳，否则 claude。 */
-function libraryEntryKind(entry: { suggestedKind: string | null }): string {
-  const suggested = entry.suggestedKind
-  if (suggested && (INLINE_SUPPORTED_KINDS as readonly string[]).includes(suggested)) {
-    return suggested
-  }
-  return INLINE_SUPPORTED_KINDS[0]
-}
 
 export interface FactoryDeps {
   callEngine(
@@ -412,7 +413,7 @@ export async function composeAgentPlan(
   opts: ComposeOptions,
   deps: FactoryDeps = defaultFactoryDeps,
 ): Promise<ComposeResult> {
-  // ── 1. roster 解析（去重 by agentId；库成员复用已启用行）──
+  // ── 1. roster 解析（去重 by agentId；库成员经单源 ensurePersonasEnabled）──
   const roster: FactoryMember[] = []
   const seenAgentIds = new Set<string>()
   let n = 0
@@ -422,96 +423,94 @@ export async function composeAgentPlan(
     n += 1
     roster.push({ ...m, key: `a${n}` })
   }
+  const rosterFailed = (error: string): ComposeResult => ({
+    status: 'failed',
+    stage: 'roster',
+    error,
+    engineUsed: null,
+    repairRounds: 0,
+  })
 
-  for (const sel of opts.selections) {
+  // 第一遍：校验每个圈选并收集库条目（保持圈选顺序，roster 短键按此编号）。
+  const selections = opts.selections
+  const agentRowByIndex = new Map<
+    number,
+    { id: string; name: string; kind: string; summary: string | null }
+  >()
+  const libraryEntryByIndex = new Map<number, AgentLibraryEntry>()
+  for (let i = 0; i < selections.length; i++) {
+    const sel = selections[i]!
     if ('agentId' in sel) {
-      const rows = await deps.loadAgentsByIds([sel.agentId])
-      const row = rows[0]
-      if (!row) {
-        return {
-          status: 'failed',
-          stage: 'roster',
-          error: `圈选的 agent 不存在或已删除：${sel.agentId}`,
-          engineUsed: null,
-          repairRounds: 0,
+      const row = (await deps.loadAgentsByIds([sel.agentId]))[0]
+      if (!row) return rosterFailed(`圈选的 agent 不存在或已删除：${sel.agentId}`)
+      agentRowByIndex.set(i, row)
+      continue
+    }
+    const entry = deps.getLibraryEntry(sel.libraryId)
+    if (!entry) return rosterFailed(`库中未找到圈选的人格：${sel.libraryId}`)
+    libraryEntryByIndex.set(i, entry)
+  }
+
+  // 库成员批量走成员解析单源：复用已启用行，未启用则自动 slim 启用
+  //（宿主 kind 由 personaHostKind 单点决定——上报值即实际落库值）。
+  const uniqueEntries = [
+    ...new Map([...libraryEntryByIndex.values()].map((e) => [e.id, e])).values(),
+  ]
+  let enabledPersonas: Map<string, EnabledPersona>
+  try {
+    enabledPersonas = await ensurePersonasEnabled(uniqueEntries, {
+      findInstantiatedRows: async (ids) => {
+        const rows = new Map<string, { id: string }>()
+        for (const id of ids) {
+          const row = await deps.findInstantiatedRow(id)
+          if (row) rows.set(id, row)
         }
-      }
+        return rows
+      },
+      insertLibraryAgent: deps.insertLibraryAgent,
+    })
+  } catch (err) {
+    if (err instanceof PersonaEnableError) {
+      log.error('factory: member instantiate failed', {
+        libraryId: err.entry.id,
+        error: String(err.cause),
+      })
+      return rosterFailed(`人格「${err.entry.name}」自动启用失败`)
+    }
+    throw err
+  }
+
+  // 第二遍：按圈选顺序写入 roster。
+  for (let i = 0; i < selections.length; i++) {
+    const agentRow = agentRowByIndex.get(i)
+    if (agentRow) {
       pushMember({
-        agentId: row.id,
-        name: row.name,
-        kind: row.kind,
+        agentId: agentRow.id,
+        name: agentRow.name,
+        kind: agentRow.kind,
         emoji: null,
-        summary: row.summary ?? '',
+        summary: agentRow.summary ?? '',
         origin: 'agents',
         libraryId: null,
         enabledBefore: true,
       })
       continue
     }
-    const entry = deps.getLibraryEntry(sel.libraryId)
-    if (!entry) {
-      return {
-        status: 'failed',
-        stage: 'roster',
-        error: `库中未找到圈选的人格：${sel.libraryId}`,
-        engineUsed: null,
-        repairRounds: 0,
-      }
-    }
-    const existing = await deps.findInstantiatedRow(sel.libraryId)
-    if (existing) {
-      pushMember({
-        agentId: existing.id,
-        name: entry.name,
-        kind: entry.suggestedKind ?? INLINE_SUPPORTED_KINDS[0],
-        emoji: entry.emoji,
-        summary: entry.description,
-        origin: 'library',
-        libraryId: entry.id,
-        enabledBefore: true,
-      })
-      continue
-    }
-    try {
-      const agentId = await deps.insertLibraryAgent(entry, {
-        profile: 'slim',
-        // D2：人格宿主必须是 CLI 类型（团队模板同款默认）
-        kind: libraryEntryKind(entry),
-      })
-      pushMember({
-        agentId,
-        name: entry.name,
-        kind: entry.suggestedKind ?? INLINE_SUPPORTED_KINDS[0],
-        emoji: entry.emoji,
-        summary: entry.description,
-        origin: 'library',
-        libraryId: entry.id,
-        enabledBefore: false,
-      })
-    } catch (err) {
-      log.error('factory: member instantiate failed', {
-        libraryId: sel.libraryId,
-        error: String(err),
-      })
-      return {
-        status: 'failed',
-        stage: 'roster',
-        error: `人格「${entry.name}」自动启用失败`,
-        engineUsed: null,
-        repairRounds: 0,
-      }
-    }
+    const entry = libraryEntryByIndex.get(i)!
+    const resolved = enabledPersonas.get(entry.id)!
+    pushMember({
+      agentId: resolved.agentId,
+      name: entry.name,
+      kind: personaHostKind(entry),
+      emoji: entry.emoji,
+      summary: entry.description,
+      origin: 'library',
+      libraryId: entry.id,
+      enabledBefore: resolved.enabledBefore,
+    })
   }
 
-  if (roster.length === 0) {
-    return {
-      status: 'failed',
-      stage: 'roster',
-      error: '圈选结果为空',
-      engineUsed: null,
-      repairRounds: 0,
-    }
-  }
+  if (roster.length === 0) return rosterFailed('圈选结果为空')
 
   // ── 2. 优化轮回传校验：给了反馈就必须带上一轮合法方案 ──
   let previousPlan: FactoryPlan | undefined
@@ -529,59 +528,53 @@ export async function composeAgentPlan(
     previousPlan = verdict.plan
   }
 
-  // ── 3. 方案生成（zod 校验 + 名单检查 + 一轮修复，全失败显式返回）──
+  // ── 3. 方案生成（zod 校验 + 名单检查 + 一轮修复，全失败显式返回；
+  //       引擎调用与修复循环走单源 lib/structured-llm）──
   const engineChoice = parseSelectedModel(opts.selectedChatModel)
   const prompt = buildFactoryPlanPrompt(opts.task, roster, {
     feedback: opts.feedback,
     previousPlan,
   })
-  let messages: { role: string; content: string }[] = [
-    { role: 'system', content: prompt.system },
-    { role: 'user', content: prompt.user },
-  ]
+
   let engineUsed: string | null = null
   let repairRounds = 0
 
   try {
-    const gen = await deps.callEngine(engineChoice, messages)
-    engineUsed = gen.engineUsed
+    const outcome = await runStructuredLlm({
+      callEngine: (messages) => deps.callEngine(engineChoice, messages),
+      messages: [
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: prompt.user },
+      ],
+      repairInstruction: buildPlanRepairInstruction,
+      maxRepairRounds: MAX_PLAN_REPAIR_ROUNDS,
+      onRepair: ({ round, errors }) => log.info('factory plan repair round', { round, errors }),
+      parse: (text) => {
+        const parsed = parseFactoryPlanSafely(text)
+        if (!parsed.plan) return { ok: false, errors: parsed.errors }
+        const rosterCheck = checkPlanAgainstRoster(parsed.plan, roster)
+        if (rosterCheck.errors.length > 0) {
+          return { ok: false, errors: [...parsed.errors, ...rosterCheck.errors] }
+        }
+        return { ok: true, value: { plan: parsed.plan, unusedAgents: rosterCheck.unusedAgents } }
+      },
+    })
+    engineUsed = outcome.engineUsed
+    repairRounds = outcome.repairRounds
 
-    let parsed = parseFactoryPlanSafely(gen.text)
-    let rosterCheck = parsed.plan ? checkPlanAgainstRoster(parsed.plan, roster) : null
-    while (
-      (!parsed.plan || (rosterCheck && rosterCheck.errors.length > 0)) &&
-      repairRounds < MAX_PLAN_REPAIR_ROUNDS
-    ) {
-      repairRounds++
-      const errors =
-        parsed.plan && rosterCheck ? [...parsed.errors, ...rosterCheck.errors] : parsed.errors
-      log.info('factory plan repair round', { round: repairRounds, errors })
-      messages = [
-        ...messages,
-        { role: 'assistant', content: gen.text.slice(0, 8000) },
-        { role: 'user', content: buildPlanRepairInstruction(errors) },
-      ]
-      const repaired = await deps.callEngine(engineChoice, messages)
-      engineUsed = repaired.engineUsed
-      parsed = parseFactoryPlanSafely(repaired.text)
-      rosterCheck = parsed.plan ? checkPlanAgainstRoster(parsed.plan, roster) : null
-    }
-
-    if (!parsed.plan || (rosterCheck && rosterCheck.errors.length > 0)) {
-      const validationErrors =
-        parsed.plan && rosterCheck ? [...parsed.errors, ...rosterCheck.errors] : parsed.errors
+    if (!outcome.ok) {
       return {
         status: 'failed',
         stage: 'validation',
         error: `协作方案未通过校验（已尝试 ${repairRounds} 轮自动修复）`,
-        validationErrors,
+        validationErrors: outcome.errors,
         engineUsed,
         repairRounds,
       }
     }
 
-    const plan = parsed.plan
-    const unusedAgents = rosterCheck!.unusedAgents
+    const plan = outcome.value.plan
+    const unusedAgents = outcome.value.unusedAgents
 
     // 超大并行组提示：≥4 个阶段同组大概率是把依赖链误标成了并行——
     // 结构上无法判定语义依赖，给用户一个看得见的复查信号（非错误）。
@@ -632,7 +625,7 @@ export async function composeAgentPlan(
       members: roster,
       unusedAgents,
       warnings: [...verdict.warnings, ...planWarnings],
-      engineUsed,
+      engineUsed: engineUsed ?? 'n/a',
       repairRounds,
     }
   } catch (err) {
@@ -816,49 +809,46 @@ export async function suggestRosterAgents(
 
   const engineChoice = parseSelectedModel(opts.selectedChatModel)
   const prompt = buildSuggestPrompt(opts.task, pool, count)
-  let messages: { role: string; content: string }[] = [
-    { role: 'system', content: prompt.system },
-    { role: 'user', content: prompt.user },
-  ]
+  /** 解析点将结果；不合格抛错（错误文案进修复轮）。 */
+  const parsePicks = (text: string): { key: string; reason: string }[] => {
+    const verdict = suggestOutputSchema.safeParse(extractJson(text))
+    if (!verdict.success) {
+      throw new Error(
+        verdict.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; '),
+      )
+    }
+    return verdict.data.picks
+  }
+
   let engineUsed: string | null = null
   let repairRounds = 0
 
-  const parseSafely = (
-    text: string,
-  ): { picks: { key: string; reason: string }[] | null; errors: string[] } => {
-    try {
-      const verdict = suggestOutputSchema.safeParse(extractJson(text))
-      if (verdict.success) return { picks: verdict.data.picks, errors: [] }
-      return {
-        picks: null,
-        errors: verdict.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`),
-      }
-    } catch (err) {
-      return { picks: null, errors: [`LLM 输出中找不到可解析的 JSON：${String(err)}`] }
-    }
-  }
-
   try {
-    const gen = await deps.callEngine(engineChoice, messages)
-    engineUsed = gen.engineUsed
-    let parsed = parseSafely(gen.text)
-    while (!parsed.picks && repairRounds < MAX_PLAN_REPAIR_ROUNDS) {
-      repairRounds++
-      messages = [
-        ...messages,
-        { role: 'assistant', content: gen.text.slice(0, 8000) },
-        { role: 'user', content: buildPlanRepairInstruction(parsed.errors) },
-      ]
-      const repaired = await deps.callEngine(engineChoice, messages)
-      engineUsed = repaired.engineUsed
-      parsed = parseSafely(repaired.text)
-    }
-    if (!parsed.picks) {
+    const outcome = await runStructuredLlm({
+      callEngine: (messages) => deps.callEngine(engineChoice, messages),
+      messages: [
+        { role: 'system', content: prompt.system },
+        { role: 'user', content: prompt.user },
+      ],
+      repairInstruction: (errors) => buildStructuredRepairInstruction(errors, '点将结果'),
+      maxRepairRounds: MAX_PLAN_REPAIR_ROUNDS,
+      onRepair: ({ round, errors }) => log.info('factory suggest repair round', { round, errors }),
+      parse: (text) => {
+        try {
+          return { ok: true, value: parsePicks(text) }
+        } catch (err) {
+          return { ok: false, errors: [err instanceof Error ? err.message : String(err)] }
+        }
+      },
+    })
+    engineUsed = outcome.engineUsed
+    repairRounds = outcome.repairRounds
+    if (!outcome.ok) {
       return {
         status: 'failed',
         stage: 'validation',
         error: `点将结果未通过校验（已尝试 ${repairRounds} 轮自动修复）`,
-        validationErrors: parsed.errors,
+        validationErrors: outcome.errors,
         engineUsed,
         repairRounds,
       }
@@ -867,7 +857,7 @@ export async function suggestRosterAgents(
     const byKey = new Map(pool.map((p) => [p.key, p]))
     const picks: SuggestPick[] = []
     const droppedKeys: string[] = []
-    for (const p of parsed.picks) {
+    for (const p of outcome.value) {
       const item = byKey.get(p.key)
       if (!item) {
         droppedKeys.push(p.key)
@@ -899,7 +889,7 @@ export async function suggestRosterAgents(
       engine: engineUsed,
       repairRounds,
     })
-    return { status: 'success', picks, droppedKeys, engineUsed, repairRounds }
+    return { status: 'success', picks, droppedKeys, engineUsed: engineUsed ?? 'n/a', repairRounds }
   } catch (err) {
     const message = String(err)
     log.warn('factory suggest engine failed', { engineUsed, error: message })

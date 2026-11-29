@@ -77,7 +77,7 @@ export { resolveVariables } from './utils/variables.js'
 // resume 校验共用，不得出现第二套 hash——PRD R2 风险条款）
 export { canonicalJson, computeInputHash, NON_DETERMINISTIC_KEYS } from './utils/input-hash.js'
 export { parseFlowData, flowDataSchema } from './utils/flow-data.js'
-export { findAgentReferences } from './utils/agent-refs.js'
+export { findAgentReferences, isPlatformAgentNode, readNodeAgentId } from './utils/agent-refs.js'
 export { validateFlowTopology, resolveNodeType } from './utils/validate-topology.js'
 export type { TopologyError, TopologyWarning, TopologyResult } from './utils/validate-topology.js'
 // R4 声明式权限闭环（2026-10-07）：读/验/判/投影唯一实现——引擎守卫 /

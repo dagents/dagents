@@ -6,6 +6,8 @@ import { flow, startNode, directReplyNode, edge } from './helpers/flow-builder'
  * AgentFlows module e2e — UC-FLW-01 ~ UC-FLW-07.
  *
  * Module: AgentFlows (`/flows`, `/flows/{id}/edit`).
+ * 2026-11：`/flows` 已降为 `/`（Flows 工作台）的别名重定向 —— 列表断言落在
+ * 工作台路由 `/` 上，UC-FLW-01 顺带钉住别名契约。
  *
  * UC range covered: UC-FLW-01 ~ 07.
  *
@@ -103,7 +105,10 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     const res = await request.get('/api/workflows')
     expect([200, 502, 503]).toContain(res.status())
 
+    // 2026-11：`/flows` 降为 `/`（Flows 工作台）的别名重定向 —— 旧链接/书签
+    // 仍可达，但落点是 `/`。本用例顺带钉住这条别名契约。
     await page.goto('/flows')
+    await expect(page).toHaveURL(/\/$/)
 
     // Scope tabs (全部 / 已归档) — 「我的」已按产品裁决删除（单机无账户
     // 体系，flows-view 内注释），断言与 UI 对齐。
@@ -145,7 +150,7 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
         [edge('start', 'reply')],
       ),
     })
-    await page.goto('/flows')
+    await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
     const card = page.locator('.flow-card', { hasText: 'e2e-flw02-run-jump' }).first()
     await card.getByTitle('运行此 flow').click()
@@ -225,7 +230,8 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
   test('UC-FLW-06 (partial): /flows run-button affordance renders on flow cards', async ({
     page,
   }) => {
-    await page.goto('/flows')
+    // `/flows` 已是 `/` 的别名重定向（2026-11）—— 直接走工作台路由。
+    await page.goto('/')
 
     // The run button (运行) is part of each flow card's action row
     // (flows-view.tsx:469-482, data-action="run"). When the workflow engine has

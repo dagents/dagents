@@ -10,10 +10,14 @@
  * clientWidth <= 0` (the plan M10.2 assertion, verbatim).
  *
  * Matrix (plan §10.2 Task M10.2):
- *   screens  : /, /dashboard, /agents, /agents/agent-01, /flows,
+ *   screens  : /, /dashboard, /agents, /agents/agent-01, /factory,
  *              /flows/flow-1/edit, /lab, /workspace, /tasks/new, /settings
  *   viewports: 360×800, 390×844, 430×932, 600×960, 820×1180,
  *              1024×768, 1366×768, 1440×900, 1920×1080
+ *
+ * 2026-11：`/flows` 降为 `/` 的别名重定向后，原 `/flows` 格与 `/` 格测的是
+ * 同一屏 —— 换成 `/factory`（智能体工厂，产品屏但此前不在矩阵里），屏数
+ * 不变（10 屏 × 9 视口 = 90 格）。
  *
  * Test shape: one `test.describe` per viewport (9), each containing one test
  * per screen (10) → 90 cells. (The plan's prose says "9 屏"; the SCREENS list
@@ -51,13 +55,14 @@ import { resolve } from 'node:path'
  * The 10 routes covered. The plan's SCREENS literal (§10.2 Step 1) lists
  * these 10 paths; the 9 exported design screens are the first 9 minus
  * `/tasks/new` (a console-native route), and `/` is the launcher/overview.
+ * `/flows`（现为 `/` 的别名重定向）的位置由 `/factory` 顶替，见头注释。
  */
 const SCREENS = [
   '/',
   '/dashboard',
   '/agents',
   '/agents/agent-01',
-  '/flows',
+  '/factory',
   '/flows/flow-1/edit',
   '/lab',
   '/workspace',
