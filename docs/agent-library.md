@@ -5,6 +5,14 @@
 > （276 个 Markdown 人格专家、17 个 division、MIT）作为「Agent 资产库」接入 dagents，
 > 并在架构层面消解接入评估中识别的四个风险。
 > 姊妹篇：`docs/skills-registry.md`（本设计大量复用其模式）。
+>
+> **2026-11-29 更新**：
+> ① **团队场景不再是独立路由 / 编译器**（原 `routes/agent-library-teams.ts` 已删除）——9 条团队剧本改写为模板中心的内置流程模板
+> （`category: 'team'`，`apps/gateway/src/flow-templates/builtin/team-*.json`），与通用模板走同一条实例化管线，见 [`flow-templates.md`](flow-templates.md)。
+> ② 消费侧只剩工作流 platformAgent 节点、模板成员解析与画布「一句话生成」的 agent 清单（上限 80，现位于 `routes/flow-generator.ts`）——
+> 聊天 AgentSelector、`@workflow` 聊天命令、`inline-executor` 均已随聊天面删除，下文涉及 `chat-execute.ts` / `INLINE_SUPPORTED_KINDS` / 聊天召唤的表述为当时记录。
+> ③ 受支持 kind 收敛为 `claude` / `openclaw`（白名单单源 `apps/gateway/src/lib/agent-kinds.ts`）。
+> ④ 人格库浏览面是 `/agents?tab=plaza`（Agent 广场，`agent-plaza.tsx`），原 `agent-library-gallery.tsx` modal 已删除；e2e 文件名为 `16-agent-library.spec.ts`。
 
 ## 0. 背景与风险清单
 
@@ -37,14 +45,14 @@ agency-agents repo (git pull 即同步)
   ▼
 AgentLibraryRegistry（fs 扫描 + frontmatter 解析 + TTL 60s 缓存，不落库）
   │                    + divisions.json → division 元数据（label/icon/color）
-  ▼  console /agents「库」tab：division 分组浏览、搜索、瘦身预览
+  ▼  console /agents「Agent 广场」tab（?tab=plaza）：division 分组浏览、搜索、瘦身预览
   ▼  「启用」= POST /api/v1/agent-library/:name/instantiate
   ▼  persona-compiler：compilePersonaBody(profile) + 语言包络 + sha256 溯源
   ▼
 agents 表（kind='claude'，library_meta 记 provenance；只含用户激活的）
   ▼
-聊天 AgentSelector / 工作流 platformAgent 节点 / @workflow 生成
-（@workflow 的 SELECT 只看到已激活项 → 清单天然可控）
+工作流 platformAgent 节点 / 模板成员解析（personaName 重绑）/ 画布「一句话生成」
+（生成器的 SELECT 只看到已激活项 → 清单天然可控）
 ```
 
 ## 2. 决策详解
@@ -53,7 +61,7 @@ agents 表（kind='claude'，library_meta 记 provenance；只含用户激活的
 
 照抄 `skills-registry.ts` 骨架（roots 排序去重、TTL 缓存、warn-and-skip）：
 文件系统即真相源，agents 表只是「激活视图」。**316 个人格永不批量入库**，
-于是 `routeWorkflowCommand` 的全量 SELECT 天然保持小规模——R1 的结构性解法，
+于是生成器的全量 SELECT 天然保持小规模——R1 的结构性解法，
 零 schema 变更、零生成器语义变更。
 
 防御性补强：`buildWorkflowGeneratorPrompt` 的 agentLines 加上限
@@ -66,12 +74,13 @@ agents 表（kind='claude'，library_meta 记 provenance；只含用户激活的
 
 ### D2 宿主 kind='claude'
 
-- `INLINE_SUPPORTED_KINDS` 不含 `prompt` —— prompt 类型在聊天里直接报「无法本机执行」。
+- kind 白名单 = `claude` / `openclaw`（`apps/gateway/src/lib/agent-kinds.ts` 单源，2026-11 收敛）。instantiate 的
+  `kind` 取值优先级：请求体 > 人格 frontmatter 建议 > 默认 `claude`；白名单外 400（`prompt` 等旧 kind 不再接受实例化）。
 - 实例化默认 `kind='claude'`，人格正文经既有链路
   `instructions → composeSystemPrompt → ExecOptions.systemPrompt → CLI`
-  （inline chat 与 workflow platformAgent 两条路都已打通）。
+  （工作流 platformAgent 节点路径；原 inline chat 路径已随聊天面移除）。
 - CLI agent 有真实工具调用，正好满足人格的 `tools:` 假设；也符合「CLI 第一性」哲学。
-- 实例化时可改 kind（codex 等其余 CLI 类型）。
+- 实例化时可改 kind（`openclaw`；其余 15 个未真机验证的适配器已移除）。
 
 ### D3 编译式导入（persona-compiler.ts，纯函数）
 
@@ -114,21 +123,32 @@ Keep your persona, voice, and domain expertise unchanged.
 
 库页 division 标签走现有自然键 i18n（中文即 key，`en/agents.ts` 加词条）。
 
-### D6 团队场景工作流模板（Phase 3，不阻塞；2026-08-31 扩至全量）
+### D6 团队场景工作流模板（Phase 3，不阻塞；2026-08-31 扩至全量；2026-11 并入模板中心）
 
-agency-agents 的 10 条文档化工作流收敛为 9 个静态 flows 模板：README Scenario 1~6 的 6 个团队组合
+agency-agents 的 10 条文档化工作流收敛为 9 条**内置流程模板**（`category: 'team'`，文件
+`apps/gateway/src/flow-templates/builtin/team-*.json`）：README Scenario 1~6 的 6 个团队组合
 （MVP 构建 / 产品发现 / 营销发布 / 付费媒体接管 / 智慧校园数字孪生 / 企业功能开发）
-+ `examples/` 的 3 个新模板（落地页冲刺 `workflow-landing-page`、全机构并行发现
-`nexus-spatial-discovery`、书籍章节起草 `workflow-book-chapter`）；`workflow-startup-mvp`
-用于增强同名模板为 7 人格并行发现头。platformAgent 节点按
-**人格 name** 引用，模板实例化时批量解析 name → agentId（缺哪个就先 instantiate 哪个）。
-每个模板带 `inputHint`/`inputExample` 运行输入引导：实例化时写进 start 节点 data，
-画布/列表运行面板据此把引擎术语 placeholder 换成人话引导（+示例行），画廊确认步创建前即可预览。
++ `examples/` 的 3 个新模板（落地页冲刺 `team-landing-page-sprint`、全机构并行发现
+`team-full-agency-discovery`、书籍章节起草 `team-book-chapter`）；`team-startup-mvp`
+是 7 人格剧本（2 路并行发现头汇入顺序链），全机构并行发现是 8 路 platformAgent 扇出 + 1 个 LLM 汇总。
 
-形态（shape）三选：`linear`（顺序链）/ `fan-out`（并行成员 + LLM 汇总）/
-`parallel-head`（前 `parallelCount` 步从 Start 并行扇出，汇入首个顺序节点后顺序执行
-——依赖 2026-08-27 的 N 进 1 合并契约：`mergeInputs` 拼接 content，下游优先取 content）。
-`examples/workflow-with-memory` 不单独立模板：它解决的 copy-paste 交接痛点在
+**2026-11 协作收敛**：这 9 条此前是独立路由 `routes/agent-library-teams.ts` + 独立编译器
+（steps → DAG，`GET/POST /api/v1/agent-library/team-templates…`）；现为普通内置模板数据，与通用模板
+同一条实例化管线（`flow-template-pipeline.ts` 的 `instantiateFlowTemplate`）：
+
+- platformAgent 节点按**人格 name** 引用（`agentRefs[].personaName`，不写死 id，division 重组不失效）；
+  实例化时批量解析 name → agentId——已启用则复用、未启用则自动 slim 启用、库里缺失则**该节点降级为 LLM 节点**
+  （原独立路由的「缺失成员 422」不再发生）。成员解析单源 `lib/persona-roster.ts`（模板实例化与工厂 roster 共用）。
+- 末阶段节点标 `finalOutput: true`——`run.output` / 产出清单拿到的是真实产出，而不是末端 DirectReply 的固定完成文案。
+- 每个模板带 `inputHint`/`inputExample` 运行输入引导：实例化时写进 start 节点 data，
+  画布/列表运行面板据此把引擎术语 placeholder 换成人话引导（+示例行），画廊确认步创建前即可预览。
+- 入口：流程页工具栏「从模板创建」→ 模板库的「团队」分类；空态 Hero「从模板开始」直达该分类。
+- 格式与 PR 指南见 `apps/gateway/src/flow-templates/builtin/README.md`，契约见 [`flow-templates.md`](flow-templates.md)。
+
+原编译器的三种形态（shape）——`linear`（顺序链）/ `fan-out`（并行成员 + LLM 汇总）/
+`parallel-head`（前 `parallelCount` 步从 Start 并行扇出，汇入首个顺序节点后顺序执行，
+依赖 2026-08-27 的 N 进 1 合并契约：`mergeInputs` 拼接 content，下游优先取 content）——如今直接体现在
+各模板 JSON 的连线上。`examples/workflow-with-memory` 不单独立模板：它解决的 copy-paste 交接痛点在
 dagents 引擎里天然不存在（边数据流自动把上游产出递给下游节点）。
 
 ## 3. API 设计
@@ -154,8 +174,8 @@ apps/gateway/src/
   managed-agent-library-dirs.ts   # 新：照抄 managed-skill-dirs.ts
   persona-compiler.ts             # 新：compilePersonaBody + sha256（纯函数）
   routes/agent-library.ts         # 新：上述 API
-  routes/chat-execute.ts          # 改：buildWorkflowGeneratorPrompt 加防御性 cap（约 5 行）
-apps/console/（agents 域）         # Agents 页「库」tab：division 分组 + 启用 + drift 角标
+  routes/flow-generator.ts        # 改：buildWorkflowGeneratorPrompt agent 清单 80 条防御上限（该 prompt 构建器后自 chat-execute.ts 迁入此处）
+apps/console/（agents 域）         # Agents 页「Agent 广场」tab（?tab=plaza，agent-plaza.tsx）：division 分组 + 启用 + drift 角标
 packages/db/src/migrations/1720000015000-add-agents-library-meta.ts
 scripts/import-agency-agents.ts   # 可选：Phase 1 直接用 instantiate API 即可，CLI 非必需
 ```
@@ -165,8 +185,8 @@ scripts/import-agency-agents.ts   # 可选：Phase 1 直接用 instantiate API �
 - `persona-compiler` 单测：frontmatter 解析 / 三档瘦身断言（用真实样例文件夹具）/ 32k 截断 / sha256 稳定性
 - registry 单测：warn-and-skip（缺 frontmatter、空 description）/ rank 去重 / TTL（对齐 skills-registry 测试写法）
 - drift 单测：三态构造
-- e2e（`apps/console/tests/e2e/spec-16-agent-library.spec.ts`，复用 mock-llm webServer 地基）：
-  浏览 → 启用 → 聊天召唤（mock provider 返回固定内容）→ agents 表断言 library_meta
+- e2e（`apps/console/tests/e2e/16-agent-library.spec.ts`，复用 mock-llm webServer 地基）：
+  浏览 → 启用 → 落在新 agent 详情页 → agents 表断言 library_meta（原「聊天召唤」一步已随聊天面删除）
 
 ## 6. 分期
 
@@ -174,13 +194,13 @@ scripts/import-agency-agents.ts   # 可选：Phase 1 直接用 instantiate API �
 |----|------|------|
 | Phase 1 | registry + compiler + 只读 API + 实例化「架构师/PM/Reality Checker」 | ✅ 完成（见 §8） |
 | Phase 2 | console 库页 + drift + migration + 单测/e2e（spec-16） | ✅ 完成 |
-| Phase 3 | 团队场景 flows 模板 + 双语人格衍生目录 | ✅ 完成（见 §8.1） |
-| Phase 4 | **Agent 广场**：内置精选库（rank 900 兜底）+ `/agents?tab=plaza` 一等页面 + 聊天/画布入口 | ✅ 完成（2026-10-01，设计真相源 `docs/agent-plaza.md`） |
+| Phase 3 | 团队场景 flows 模板 + 双语人格衍生目录 | ✅ 完成（见 §8.1；2026-11 团队模板并入模板中心，独立路由已删） |
+| Phase 4 | **Agent 广场**：内置精选库（rank 900 兜底）+ `/agents?tab=plaza` 一等页面 + 画布入口（聊天入口已随聊天面移除） | ✅ 完成（2026-10-01，设计真相源 `docs/agent-plaza.md`） |
 
 ## 7. 明确不做（Non-Goals）
 
 - 不做 agent 全量入库 / 不做人格自动翻译 / 不把 `tools:` 声明映射成任何执行时工具配置
-- 不改 `@workflow` 生成器语义（只加防御性上限）
+- 不改工作流生成器语义（只加防御性上限；原 `@workflow` 聊天命令已随聊天面移除）
 - 不引入 agency-agents 的 convert.sh / install.sh（其面向 CLI 工具的安装格式与 dagents 无关）
 
 ## 8. 实现清单（2026-08-19，Phase 1+2）
@@ -193,14 +213,14 @@ scripts/import-agency-agents.ts   # 可选：Phase 1 直接用 instantiate API �
 | `apps/gateway/src/managed-agent-library-dirs.ts` | `~/.agents/agent-library-dirs.json`（UI 挂载目录，同构 managed-skill-dirs） |
 | `apps/gateway/src/agent-library-registry.ts` | fs 注册表：divisions.json 门控 + 嵌套扫描（≤3 层）+ rank 去重 + TTL 60s |
 | `apps/gateway/src/routes/agent-library.ts` | 7 端点（list/detail/roots×2/drift/instantiate/reimport），挂载 `/api/v1/agent-library` |
-| `apps/gateway/src/routes/chat-execute.ts` | `buildWorkflowGeneratorPrompt` agent 清单 80 条防御上限 |
+| `apps/gateway/src/routes/flow-generator.ts`（原 `chat-execute.ts`，已删除） | `buildWorkflowGeneratorPrompt` agent 清单 80 条防御上限 |
 | `packages/db/src/migrations/1720000015000-add-agents-library-meta.ts` | `agents.library_meta JSONB`（唯一 schema 变更） |
 
 **Console**（typecheck/lint 通过）
 
 - 代理路由 ×6：`src/app/api/agent-library/**`（gatewayProxy 一行式）
 - `src/lib/agent-library.ts`：API client（unwrap 模式）
-- `src/components/agent-library-gallery.tsx` + `src/styles/agent-library.css`：/agents 页「从人格库启用」modal（部门 chips / 搜索 / drift 角标 / 三档确认步 / 空态挂载表单）
+- `src/components/agent-library-gallery.tsx` + `src/styles/agent-library.css`：/agents 页「从人格库启用」modal（部门 chips / 搜索 / drift 角标 / 三档确认步 / 空态挂载表单）——**modal 已于 2026-10-01 退役**，浏览 / 启用 / 重新导入迁入 `/agents?tab=plaza` 的 `agent-plaza.tsx`（卡片语言仍复用 `agent-library.css`），见 [`agent-plaza.md`](agent-plaza.md)
 - i18n：`src/i18n/en/agents.ts` 新增词条（自然键中文即 key）
 
 **E2E**：`apps/console/tests/e2e/16-agent-library.spec.ts`（fixture 挂载经 roots API，afterAll FK-safe 清理）
@@ -218,12 +238,12 @@ scripts/import-agency-agents.ts   # 可选：Phase 1 直接用 instantiate API �
 
 ### 8.1 Phase 3 实现清单
 
-**团队场景工作流模板（D6）**
+**团队场景工作流模板（D6）—— 2026-11-29 更新：已并入模板中心，独立路由与编译器删除**
 
-- `apps/gateway/src/routes/agent-library-teams.ts`：9 个静态模板（覆盖 agency-agents 全部 10 条文档化工作流）—— README Scenario 1~6（创业 MVP 构建 · 7 人格并行发现头 / 企业功能开发 / 营销活动发布 / 付费媒体接管 / 产品发现·并行 / 智慧校园数字孪生）+ examples 三条新模板（落地页冲刺 · 文案∥设计并行头 / 全机构并行发现 · 8 路 fan-out + 交叉综合 / 书籍章节起草 · 单人格五段式产出契约）。步骤按 **frontmatter name** 引用（不写死 id，division 重组不失效；真库 270 条已验证无重名；nexus 文档的「Product Trend Researcher」以库内实名「Trend Researcher」为准）。`GET /team-templates`（含成员解析状态 + parallel-head 的 parallelCount）+ `POST /team-templates/:id/instantiate`（缺失人格 422 显式列出；成员复用 `library_meta` 稳定键 / 缺的自动 slim 启用；组装 FlowData 落 draft flow）。**路由必须在 `/:division/:slug/instantiate` 之前注册**（Hono 同形按序匹配）——app.ts 已按此挂载并注释。
-- 共享落库助手 `agent-library-instantiate.ts`（单人格/团队共用 INSERT + 批量复用查询）+ registry 新增 `getAll()`（团队批量解析只付一次扫描）。
-- Console：画廊新增「人格 | 团队场景」模式 tab，团队卡片（成员 chips + 库中缺失标注）→ 确认步（成员清单 + 形状说明 + 创建按钮，有成员不可解析时禁用）→ 创建后跳 `/workflows/{id}/canvas`。代理路由 ×2。
-- 测试：gateway 3 用例（目录解析 / 实例化+幂等复用+flow 结构断言 / 缺失 422 —— fixture 用与真库相同 division/slug，env 根 rank 300 覆盖默认根保证确定性）；e2e spec-16 第 4 用例（团队 tab UI 渲染，断言环境无关）。
+- 现行实现：9 条团队剧本是内置流程模板 `apps/gateway/src/flow-templates/builtin/team-*.json`（`category: 'team'`，id `builtin/team-*`；覆盖 agency-agents 全部 10 条文档化工作流）—— README Scenario 1~6（创业 MVP 构建 / 企业功能开发 / 营销活动发布 / 付费媒体接管 / 产品发现（并行）/ 智慧校园数字孪生）+ examples 三条新模板（落地页冲刺 / 全机构并行发现 / 书籍章节起草）。步骤按 **frontmatter name** 引用（不写死 id，division 重组不失效；真库 270 条已验证无重名；nexus 文档的「Product Trend Researcher」以库内实名「Trend Researcher」为准）。实例化走通用模板管线（见上文 D6）；原 `routes/agent-library-teams.ts`（`GET /team-templates` + `POST /team-templates/:id/instantiate`，缺失人格 422）已删除，其成员解析 / 自动启用逻辑收编进 `lib/persona-roster.ts`。
+- 共享落库助手 `agent-library-instantiate.ts`（单人格 INSERT `insertLibraryAgent` + 批量复用查询 `findInstantiatedRows`）+ registry 的 `getAll()`（模板成员解析只付一次扫描）。
+- Console：团队模板在「从模板创建」画廊的模板库「团队」分类里以模板卡呈现（成员 chips + 库中缺失标注）→ 确认步（成员清单「将绑定 Agent / 将降级为 LLM」+ 创建按钮）→ 创建后跳 `/workflows/{id}/canvas?created=1`。原画廊「团队场景」tab 与其 2 个代理路由已删除。
+- 测试：`apps/gateway/src/__tests__/builtin-templates.test.ts`（9 条 `category=team`、id `builtin/team-*`、每条带运行输入引导 + 逐节点 personaName/task 一致）与 `flow-templates.test.ts`（列表含 9 条 team）；e2e `17-flow-templates.spec.ts`（目录断言 10 通用 + 9 团队；模板库 tab 分类 chip 行筛出「团队」）。spec-16 的团队用例已随该 tab 删除。
 
 **双语人格衍生目录（D5 延伸）**
 

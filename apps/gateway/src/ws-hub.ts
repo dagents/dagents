@@ -11,7 +11,8 @@
  *     lib/run-notify.ts（幂等 claim + superseded 抑制），本模块只负责定向投递
  *
  * 每个 frame 是 JSON 字符串：{ type: 'run-updated', runId, status, flowId?, stopReason? }
- * 客户端可发 { type: 'subscribe'|'unsubscribe', runId } 动态切换订阅。
+ * 客户端可发 { type: 'subscribe'|'unsubscribe', runId } 动态切换订阅；
+ * `runId: '*'`（或 `?run=*`）为通配订阅——全局运行页收任意 run 的帧。
  * （2026-11：chat 维度的事件与订阅随聊天面移除一并删除。）
  */
 import { WebSocketServer, WebSocket } from 'ws'
@@ -30,6 +31,12 @@ export interface RunUpdatedFrame {
   flowId?: string
   stopReason?: string
 }
+
+/**
+ * 通配订阅：全局运行页订阅 `*`，收到任意 run 的 run-updated 帧（据此即时刷新
+ * 列表与「运行中」角标）。按 runId 的定向订阅（画布旁观）不受影响。
+ */
+export const WILDCARD_RUN_SUBSCRIPTION = '*'
 
 interface ClientConn {
   ws: WebSocket
@@ -135,7 +142,10 @@ class WsHub {
     const payload = JSON.stringify(frame)
     let delivered = 0
     for (const conn of this.clients) {
-      if (conn.subscribedRuns.has(runId) && conn.ws.readyState === WebSocket.OPEN) {
+      if (
+        (conn.subscribedRuns.has(runId) || conn.subscribedRuns.has(WILDCARD_RUN_SUBSCRIPTION)) &&
+        conn.ws.readyState === WebSocket.OPEN
+      ) {
         try {
           conn.ws.send(payload)
           delivered += 1

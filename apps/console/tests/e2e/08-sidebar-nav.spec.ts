@@ -6,15 +6,16 @@ import { test, expect, type Page } from '@playwright/test'
  *
  * 侧栏（app-nav-sidebar.tsx）= 三段：主导航（工作流 / 智能体 / 工厂 / 技能）+
  * 全局命令面板入口（⌘K）+ 设置页脚。模板不占导航位（入口在工作流工具栏
- * 「从模板创建」）；运行历史同理（/runs 页已删，历史在 flow 卡片展开区
- * FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」tab
+ * 「从模板创建」）；单流程的运行历史同理（在 flow 卡片展开区 FlowRunsPanel）
+ * ——全局运行页 `/runs` 于 2026-11 随「后台工作流」回归主导航（标签「运行」，
+ * 见 18-runs-page RN-03）；项目目录的增删改在 /settings「项目目录」tab
  * （03-directories）。会话历史树与 FAB 副驾已随 Chat 会话面退役 —— 原
  * UC-NAV-05（项目分组会话树）/ UC-NAV-06（FAB 历史抽屉）删除，编号由下面的
  * 主导航项 / ⌘K 入口两个用例接替。2026-11：浏览器终端（/terminal）与
  * 守护进程（/daemons）两个导航项随功能下线 —— UC-NAV-05 同时钉住它们的缺席。
  *
  *   UC-NAV-01  折叠/展开侧栏（跨刷新持久化）；页脚始终钉在侧栏底部
- *   UC-NAV-02  主导航切换（工作流 → 技能 → 智能体；运行历史不占导航位）
+ *   UC-NAV-02  主导航切换（工作流 → 技能 → 智能体；「运行历史」不是导航项）
  *   UC-NAV-03  模板入口 = 工作流工具栏「从模板创建」按钮（无 /templates 路由）
  *   UC-NAV-04  当前页 aria-current 标记
  *   UC-NAV-05  主导航渲染工作流主场的一级入口；侧栏无会话树
@@ -70,7 +71,8 @@ test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () =>
   test('UC-NAV-02: switch primary nav (workflows → skills → agents)', async ({ page }) => {
     await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible({ timeout: 10_000 })
 
-    // 运行历史不再占导航位（2026-08-30：/runs 页删除，历史进 flow 卡片）
+    // 「运行历史」不是导航项（全局运行页 2026-11 回归后的标签是「运行」，
+    // 由 18-runs-page RN-03 覆盖；这里只钉旧名不复活）
     await expect(page.locator('.app-nav-item', { hasText: '运行历史' })).toHaveCount(0)
 
     await page.getByRole('link', { name: '技能', exact: true }).click()

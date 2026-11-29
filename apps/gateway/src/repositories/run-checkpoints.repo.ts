@@ -85,10 +85,10 @@ export async function listExpiredAwaiting(): Promise<Array<{ run_id: string; flo
 }
 
 /**
- * 持久挂起轨（画布/answer）的应答窗毫秒数。缺省 24h——与聊天内存轨的
- * HUMAN_INPUT_TIMEOUT_MS（5min，挂的是进程内 Promise，必须短）不同，
- * 持久轨状态在 DB，红线 ADR 的短超时理由不适用；人工验收本就该给人
- * 充分时间。坏值/非正数回退缺省（deadline 为 NaN 会让 answer 永不过期）。
+ * HumanInput 挂起的应答窗毫秒数（唯一的挂起轨：状态在 DB 的 checkpoint 轨，
+ * 直跑与续跑/应答回流同源）。缺省 24h——人工验收本就该给人充分时间；
+ * 过期由 answer 端点自愈收敛为 failed + boot sweep 兜底。坏值/非正数回退
+ * 缺省（deadline 为 NaN 会让 answer 永不过期）。
  */
 export function checkpointAwaitingWindowMs(): number {
   const raw = Number(process.env.HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS ?? 86_400_000)

@@ -8,6 +8,24 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **后台工作流（2026-11-29，真相源 `docs/background-workflows.md`）** — 让流程在没人盯着时也能起跑，并回答「现在有什么在跑」：
+  - **定时触发**：流程级 cron 调度（新表 `flow_schedules`；游标 `next_run_at` 由 `croner` 推算）。
+    调度器 `lib/scheduler.ts` 每 30s tick，读到 → 原子认领（`UPDATE … WHERE next_run_at = $expected`）→ 起跑 → 记结果；
+    重启不丢游标，停机期间错过的不补跑，被运行门拒绝的如实记 `failed`。API：`GET/POST /workflows/:id/schedules`、
+    `PATCH/DELETE /schedules/:id`、`POST /schedules/preview`。画布工具栏「定时」对话框（实时预览未来 5 次触发）。
+  - **Webhook 触发**：每流程一个入站钩子（新表 `flow_webhooks`，只存 token 的 sha-256，明文仅创建/轮换时返回一次）。
+    `POST /api/v1/hooks/<token>` → 202 `{ runId }`；未知 token 404、停用 409、请求体 >64KB 413，运行门裁决原样透传。
+    画布工具栏「Webhook」对话框（启停 / 轮换 / 复制 curl 示例）。
+  - **全局运行页 `/runs`**（回归主导航「运行」，带运行中角标）：跨流程运行列表——状态分组 / 来源 / 流程筛选、
+    「加载更多」分页、行内 打开·去应答·续跑·重跑·取消；WS 通配订阅（`runId: '*'`）实时刷新 + 10s 轮询兜底。
+  - **触发源与手动运行同一道门**：调度 / Webhook 经进程内 `app.request()` 打到 `POST /workflows/:id/run?async=1`，
+    请求头带本进程随机口令（`lib/run-triggers.ts`）——运行入口据此把 `runs.source` 记为 `schedule` / `webhook`，
+    外部伪造同样的头一律按手动运行处理。
+  - `GET /api/v1/runs` 扩展：`status` 支持逗号分隔的九态、`source` 词表加 `schedule` / `webhook`（`source=all` 不过滤）、
+    `offset` 分页 + 信封 `hasMore`、行内透出 `stopReason`；新增 `GET /api/v1/runs/stats`（运行中 / 待输入水位）。
+  - WS：起跑与挂起也发 `run-updated` 帧（不进完成 claim）；网关优雅停机前发 `gateway-shutdown` 关门帧。
+  - 指标 `dagents_scheduler_fires_total{outcome}` / `dagents_webhook_requests_total{status}`；
+    环境变量 `DAGENTS_SCHEDULER_DISABLED` / `DAGENTS_SCHEDULER_TICK_MS`。迁移 `1720000112000-flow-schedules-and-webhooks.ts`。
 - **zcode-borrow 验收遗留项清偿（2026-10-08，验收报告「建议后续」#2–#6）** —
   - AC-R2-3 端到端复验通过并固化为常驻测试 `gateway __tests__/warm-cache-lineage-tokens.test.ts`
     （断言经 `@dagents/workflow` dist 引擎消费段，兼作 src↔dist 漂移门禁）——R2 升级整体通过，十项全过。
@@ -207,7 +225,7 @@ All notable changes to Dagents are documented here. The format follows
     Inspector/无时间戳降级四景）；顺手修正存量过期用例 OT-02a（`.rti-done` 已于 2026-09-20 裁决移除，
     spec 未同步——改为断言结束态无底栏 + 标题行重跑）。
 
-- **终端双锚点全家桶（P0/P1/P2/P4）** — 设计 `docs/design-terminal-anchors.md` 剩余四项落地：
+- **终端双锚点全家桶（P0/P1/P2/P4）** — 设计 `docs/design-terminal-anchors.md`（已归档至 `docs/archive/removed-2026-11/`） 剩余四项落地：
   - **P0 运行→目录数据链**：runs 表新增 `directory_id`（迁移 1720000097000），四个写入点
     （画布直跑/异步先行行/chat 继承/续跑回流）与两个读点（GET /runs、node-spans）全线打通；
     断点续跑的 `originalDirectoryId()` 收口改读列（原 envelope 读取是无写入方的假设）。
@@ -228,7 +246,7 @@ All notable changes to Dagents are documented here. The format follows
   （三入口显式 finish，清扫器对漏报/网关重启兜底收敛）。断点续跑/HumanInput
   应答同 runId 重开条目，replay 里的 runEnd 成为阶段边界。协议契约
   `@dagents/contracts/run-live.ts`（shell.ts 姊妹篇）；404 时 console 诚实回退
-  node-spans 轮询渲染（DB 路径永远在）。设计：`docs/design-terminal-anchors.md` P3。
+  node-spans 轮询渲染（DB 路径永远在）。设计：`docs/design-terminal-anchors.md`（已归档至 `docs/archive/removed-2026-11/`） P3。
 
 - **Browser terminal (`/terminal`)** — a real shell in the console, not an
   agent relaying commands: the gateway spawns the user's `$SHELL` on a true
@@ -259,6 +277,14 @@ All notable changes to Dagents are documented here. The format follows
   BFS 序 + 垂直居中对齐父节点均值，步长 360×150 与节点物理尺寸匹配，环输入不悬挂），
   `generateFlow` 成功出口统一收口（chat 与 canvas 两入口同时生效）；验收不变量
   「任意两节点横向 ≥360 或纵向 ≥150 错开」进单测。prompt 措辞同步改为「坐标仅占位」。
+- **续跑路径的人工输入应答窗用错了超时（2026-11-29）** — 直跑路径已改用 24h 的持久轨窗口，但 `resume-execution.ts`
+  的挂起仍取聊天内存轨的 5 分钟：一个续跑后再次遇到 HumanInput 的运行只拿到 5 分钟应答窗。现与直跑同源
+  （`checkpointAwaitingWindowMs()`），补回归测试 `awaiting-window-resume.test.ts`。
+- **删除智能体时的引用保护认不出画布标准形态** — `findAgentReferences` 只认旧 vendor 形态的节点，`type: 'customNode'` +
+  `data.name` 的节点被整段跳过，被流程引用的智能体实际删得掉。现认三种存储形态，并抽出单源读取器 `readNodeAgentId`。
+- **`GET /api/v1/runs` 的状态白名单只有四值** — `partial_success` / `budget_exceeded` / `stopped` / `awaiting_input`
+  被静默过滤成「不过滤」。现覆盖九态。
+- **另存模板的分类校验放行 `team`** — 库表 CHECK 只认原五类，带 `team` 另存会在 INSERT 时 502；现入口 400。
 - **断点续跑认领互斥三处漏洞**（架构审计轮）：① resume 路由认领后、起跑前的
   失败路径（flow 404 / 拓扑 422 / 种子组装抛错）泄漏进程内认领 —— 该 checkpoint
   从此 409 直到网关重启；修复为只读校验前置到认领之前 + 失败显式释放。
@@ -281,6 +307,28 @@ All notable changes to Dagents are documented here. The format follows
   ② 加载骨架屏（agents 列表）与 flows 居中错误态 + 重试钮实测质量良好，
   无需改动。③ 新增 2 个 api 契约测试钉住人话化格式。
 
+- **聚焦「后台工作流 + 可视化编排」的简化重构（2026-11-29）** — 产品从「聊天副驾 + 智能体舰队 + 工作流平台」
+  四种身份收敛为一条主线：后台工作流（定时 / Webhook / 运行中心）+ 可视化画布。移除项见下方 Removed；协作入口收敛如下：
+  - **智能体协作：6 条入口 → 3 条**（模板中心 / 智能体工厂 / 画布），一套共用件。此前工作流生成、协作方案、AI 点将
+    三处各手写一份「调用引擎 → 解析 → 校验 → 修复一轮」循环，成员解析也各写一份——收敛为单源：
+    `lib/structured-llm.ts`（结构化 LLM 调用 + 修复循环）、`lib/persona-roster.ts`（成员解析：复用已启用 → 自动 slim 启用）、
+    `lib/agent-kinds.ts`（kind 白名单与人格宿主策略）。
+  - **团队模板数据化**：9 条团队场景模板（原独立路由 + 独立编译器 `agent-library-teams.ts`，手算坐标、不过拓扑校验）
+    改写为普通内置流程模板 JSON（`category: 'team'`，`flow-templates/builtin/team-*.json`），与其余内置模板同一实例化管线；
+    模板库三 tab → 「模板库（分类筛选含团队）/ 我的模板」，广场去掉「团队场景」模式，首页空态入口改为
+    AI 组队 / 从模板开始 / 一句话生成 / 空白画布。
+  - **生成的协作流程末阶段标 `finalOutput`**（工厂 `compilePlanToFlow` 与团队模板）：`run.output` 是真实产出，
+    而不是末端 DirectReply 的固定完成文案。
+  - **运行前拓扑预检**：`POST /workflows/:id/run` 提前拦截执行必然失败的结构错误（环 / 悬空边 / 节点类型缺失或未知），
+    422 带节点/边定位——此前要进执行器才以「零 span 失败」收场。`TopologyError` 新增机器可读 `code` 与
+    `isExecutionFatalError`；编辑约定类诊断（空流程 / 缺 start / 多个 start）保存面照常标红、运行面照常起跑（既有契约）。
+  - **智能体模型**：agent = `agents` 表一行、按 kind 在本机经 CLI 执行；`availability` 读侧由 kind 推导（受支持 = online）。
+  - **智能体工厂拆分**：919 行单组件 → `components/agent-factory/`（`use-agent-factory.ts` 编排 hook + 四个面板），
+    纯逻辑下沉 `lib/agent-factory-plan.ts` 并单测；样式移到组件旁；创建后跳转带 `?created=1`。
+  - **导航单一真相源**：`components/nav.ts`（`NAV_ITEMS`）同时驱动侧栏与 ⌘K 面板（此前各维护一份，已漂移）；
+    `/flows` 改为重定向到 `/`。视口矩阵 e2e 改为覆盖真实页面（此前 10 屏里 5 个是 404 死路由）。
+  - **文档**：`docs/ARCHITECTURE.md` 按现状重写；README（中英）修正过期描述（vendor/agentflow 画布、14 节点、SSO、daemon）；
+    新增 `docs/background-workflows.md`、`docs/agent-factory.md`；终端设计文档归档至 `docs/archive/removed-2026-11/`。
 - **设计走查轮四**（令牌对比度审计 / 品牌细节）：① WCAG 对比度全量审计 ——
   解析浅/深两套令牌、按实际使用配对（含半透明 soft 底合成）计算对比度：
   新增状态色「文字档」`--success-text` / `--warn-text` / `--danger-text`
@@ -349,6 +397,32 @@ All notable changes to Dagents are documented here. The format follows
   JSONB 包含查询）；同时删除被同列唯一索引完全遮蔽的
   `idx_run_node_spans_run_node` —— span-writer 每秒级 upsert 的最热写表
   停付双倍索引维护。
+
+
+### Removed
+
+聚焦「后台工作流 + 可视化编排」的简化重构（2026-11-29）。移除的都是与主线无关或没有消费者的面；数据库表与数据一律保留，不写破坏性迁移。
+
+- **聊天面** — 悬浮副驾、`/chats` 页、侧栏会话历史树、`@flow/@workflow/@daemon/@agent` 命令、网关 `/api/v1/chats/*`、
+  WS `chat:*` 帧、聊天内存轨的 HumanInput 挂起、`agent-invoke` 与 `internal-runs` 回调（无调用方）。
+  引擎移除 LLM 节点的聊天历史注入（`includeChatHistory` / `historyRetriever`，上下文预算不再有历史层）与 SSE 令牌流
+  （`sse-streamer`）。项目目录管理迁到「设置 → 项目目录」。`chat-layout.tsx` 更名 `app-shell.tsx`。
+- **Daemon 机动队** — `packages/daemon`、网关 dispatch 协议路由、离线 reaper、守护进程页与舰队统计、
+  `daemonId` / `executablePath`（运行时从未使用）、`GET /agents/:id/logs`、`agent-updated` WS 帧。inline 执行器本就是默认路径，
+  这套在 inline 模式下没有消费者。
+- **浏览器终端** — `/terminal` 页、`/api/v1/shell/*`、交互式 agent 会话、xterm 依赖。连带移除 `node-pty`：
+  Dockerfile 与 CI 不再需要 C++ 编译工具链，`onlyBuiltDependencies` 清空（没有任何依赖需要构建脚本）。
+- **15 个从未真机验证的 CLI 适配器**（codex / qwen / copilot / opencode / codebuddy / cursor / deveco / antigravity / pi /
+  hermes / kimi / kiro / grok / qoder / traecli）与 ACP 后端、tiers、codex 抓取脚本/夹具。`AgentType` 收敛为 `claude | openclaw`；
+  存量 agents 行里的旧 kind 不迁移，读侧显示「不支持的类型」，创建入口拒绝。
+- **团队模板独立路由与编译器** `routes/agent-library-teams.ts`（见 Changed：已并入模板中心）。
+
+### Security
+
+- **入站 Webhook 入口 `/api/v1/hooks/<token>` 是公开路径**：配置了 `GATEWAY_API_KEY` 时也不要求网关 key——token 本身
+  是凭证（32 字节随机，库内只存 sha-256，明文仅创建/轮换时返回一次）。未知 token 404、停用 409；停用或删除钩子即吊销。
+  不做签名校验（HMAC / 防重放）：本机模式够用，对外暴露且载荷敏感时应在反向代理层加签。
+- 移除 `DAEMON_REGISTER_TOKEN` / `INTERNAL_CALLBACK_TOKEN` 两个环境变量（对应的协议入口已删除）。
 
 ## [0.2.0] - 2026-09-04
 

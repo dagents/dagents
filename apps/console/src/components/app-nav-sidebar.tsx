@@ -3,12 +3,14 @@
 /**
  * AppNavSidebar — Workflow-First IA 的主导航（PRD F2，docs/prd-workflow-first.md）。
  *
- * 侧栏 = 三段：主导航（NAV_ITEMS 单源：工作流 / 智能体 / 工厂 / 技能 / 终端 /
- * 守护进程）+ 全局命令面板入口（⌘K）+ 设置页脚。
- *   模板不占导航位（入口在工作流工具栏「从模板创建」）；运行历史同理
- *   （2026-08-30 用户裁决：/runs 页已删，历史在 flow 卡片展开区 ——
- *   FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」tab（会话树
- *   2026-11 随 Chat 会话面整体退役）。
+ * 侧栏 = 三段：主导航（NAV_ITEMS 单源：工作流 / 运行 / 智能体 / 工厂 / 技能）
+ * + 全局命令面板入口（⌘K）+ 设置页脚。
+ *   模板不占导航位（入口在工作流工具栏「从模板创建」）；单流程的运行历史
+ *   同理（flow 卡片展开区 —— FlowRunsPanel）。全局运行页 `/runs` 于 2026-11
+ *   随「后台工作流」回归主导航（2026-08-30 曾删除）：定时 / Webhook 起跑的
+ *   运行没有人盯着画布，需要一个不依赖具体流程的集中视图；「运行」项带
+ *   进行中角标（lib/use-run-activity 的页面级共享水位）。项目目录的增删改
+ *   在 /settings「项目目录」tab（会话树 2026-11 随 Chat 会话面整体退役）。
  *
  * DOM 类名沿用 chat-nav-* 体系 —— 类名不随 Chat 退役做机械改名：品牌行 /
  * 折叠钮 / 页脚的骨架规则在 chat-nav-sidebar.css（由本组件 import），
@@ -19,8 +21,12 @@ import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { NAV_ITEMS, isActive } from '@/components/nav'
 import { useI18n } from '@/i18n'
+import { useRunActivity } from '@/lib/use-run-activity'
 import '@/styles/chat-nav-sidebar.css'
 import '@/styles/app-nav.css'
+
+/** 主导航里带「进行中」角标的项（全局运行页）。 */
+const ACTIVE_BADGE_HREF = '/runs'
 
 export function AppNavSidebar({
   collapsed,
@@ -31,6 +37,9 @@ export function AppNavSidebar({
 }): React.ReactElement {
   const pathname = usePathname() ?? '/'
   const { t } = useI18n()
+  // 全局 run 活动水位（页面级单例：侧栏常驻，与 /runs 页共用一份轮询/通配订阅）
+  const activity = useRunActivity()
+  const activeRuns = activity.loaded ? activity.stats.active : 0
 
   return (
     <div className="chat-nav-sidebar">
@@ -88,20 +97,44 @@ export function AppNavSidebar({
 
       {/* 主导航 */}
       <nav className="app-nav-section" aria-label={t('主导航')}>
-        {NAV_ITEMS.map((item) => (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={`app-nav-item${isActive(pathname, item) ? ' active' : ''}`}
-            aria-current={isActive(pathname, item) ? 'page' : undefined}
-            title={collapsed ? t(item.label) : undefined}
-          >
-            <Icon name={item.icon} className="nav-icon" style={{ width: 16, height: 16 }} />
-            {!collapsed ? (
-              <span className="app-nav-item-label">{t(item.label)}</span>
-            ) : null}
-          </Link>
-        ))}
+        {NAV_ITEMS.map((item) => {
+          const active = isActive(pathname, item)
+          // 进行中角标：仅运行项、且水位 > 0 时渲染（视觉装饰，计数经 title 暴露给 AT）
+          const badge = item.href === ACTIVE_BADGE_HREF && activeRuns > 0 ? activeRuns : 0
+          const badgeText = badge > 99 ? '99+' : String(badge)
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`app-nav-item${active ? ' active' : ''}`}
+              aria-current={active ? 'page' : undefined}
+              title={
+                collapsed || badge > 0
+                  ? `${t(item.label)}${badge > 0 ? ` · ${t('{n} 个进行中', { n: badge })}` : ''}`
+                  : undefined
+              }
+            >
+              <Icon name={item.icon} className="nav-icon" style={{ width: 16, height: 16 }} />
+              {!collapsed ? (
+                <>
+                  <span className="app-nav-item-label">{t(item.label)}</span>
+                  {badge > 0 ? (
+                    <span
+                      className="app-nav-badge tnum"
+                      data-testid="nav-active-runs"
+                      aria-hidden="true"
+                    >
+                      {badgeText}
+                    </span>
+                  ) : null}
+                </>
+              ) : badge > 0 ? (
+                /* 折叠 rail：56px 列放不下计数，用角点提示 */
+                <span className="app-nav-badge-dot" aria-hidden="true" />
+              ) : null}
+            </Link>
+          )
+        })}
       </nav>
 
       {/* 全局命令面板入口（⌘K）—— 可发现性：快捷键已全局生效，但用户

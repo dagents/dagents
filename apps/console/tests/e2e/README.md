@@ -1,8 +1,8 @@
 # Console E2E Test Harness
 
 > **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 画布编辑器；Chat 会话面 —— FAB 副驾 / `/chats/[id]` / 侧栏会话树 / `@flow` 命令 —— 2026-11 整体退役，相关 spec 已删除或改走非聊天等价路径）.
-> **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 视口矩阵.
-> **Status（2026-11-29 重数）:** 25 个编号 spec 共 **124 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **90 个用例**（10 屏 × 9 视口）.
+> **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 后台工作流（全局运行页 / 画布「定时」/ 画布「Webhook」）+ 视口矩阵.
+> **Status（2026-11-29 重数）:** 28 个编号 spec 共 **132 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
 
 This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the console UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
@@ -123,7 +123,7 @@ Login was removed — the stack runs **auth-free** by design (本机模式). No 
 ## Running the Suite
 
 ```bash
-# Full suite (all 26 spec files, serial — workers:1 in config)
+# Full suite (all 29 spec files, serial — workers:1 in config)
 pnpm --filter @dagents/console test:e2e
 
 # Single spec file
@@ -151,7 +151,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 
 ## Test Inventory
 
-26 spec files（25 个编号 spec + viewport-matrix；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除，18 号编号已退役不再复用，24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
+29 spec files（28 个编号 spec + viewport-matrix；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
 
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
@@ -168,6 +168,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/05 | 3 | 0 | 0 |
 | [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移） | — | 4 | 0 | 0 |
 | [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（模板库含团队分类 / 我的） | — | 6 | 0 | 0 |
+| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新；2026-11 后台工作流，编号复用） | RN-01~04 | 4 | 0 | 0 |
 | [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟（含零 Flow Hero 四入口接线） | IA-01/03/05 | 3 | 0 | 0 |
 | [`20-canvas-layout-autosave.spec.ts`](20-canvas-layout-autosave.spec.ts) | 画布布局自动保存（CDP 真实拖拽） | CV-LAY-01~03 | 2 | 0 | 0 |
 | [`21-canvas-direct-url.spec.ts`](21-canvas-direct-url.spec.ts) | 画布直链 / 旁观渲染 | CV-01~02 | 2 | 0 | 0 |
@@ -180,27 +181,30 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`26-run-deliverables.spec.ts`](26-run-deliverables.spec.ts) | 渐进产物与失败抢救（R6） | DL-01~04 | 4 | 0 | 0 |
 | [`27-agent-factory.spec.ts`](27-agent-factory.spec.ts) | 智能体工厂 UI 外壳（`/factory`：侧栏可达 / 名单池 / 点选 / 阵容记忆 / 生成闸门） | AF-01~05 | 5 | 0 | 0 |
 | [`28-permission-guard.spec.ts`](28-permission-guard.spec.ts) | 声明式权限闭环（R4） | PG-01~03 | 3 | 0 | 0 |
-| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 10 个真实页面，见下表） | 10 屏 × 9 视口 | 90* | 0 | 0 |
-| **Total** | | | **124 + 90\* = 214** | **15** | **2** |
+| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除；2026-11 后台工作流） | SC-01~02 | 2 | 0 | 0 |
+| [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409） | WB-01~02 | 2 | 0 | 0 |
+| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
+| **Total** | | | **132 + 99\* = 231** | **15** | **2** |
 
-> **Note:** `viewport-matrix.spec.ts` 的 90 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
+> **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 
-#### 视口矩阵的 10 屏
+#### 视口矩阵的 11 屏
 
-2026-11：daemon 舰队 / 浏览器终端退役同批，矩阵从「5 个已不存在的路由反复量 404 页」改为 10 个真实页面 —— 应用现有的全部 8 个路由（画布 / Agent 详情 / 编辑跑在 `beforeAll` 种下的 flow + agent 上）+ 可深链的 Agent 广场页面态 + 404 页本身（一条显式未知路由）。矩阵因此依赖运行中的 e2e 栈。加一屏 = 往 `SCREENS` 追加一行（路径可带 `:flowId` / `:agentId` 占位符）。
+2026-11：daemon 舰队 / 浏览器终端退役同批，矩阵从「5 个已不存在的路由反复量 404 页」改为 10 个真实页面 —— 应用现有的全部 8 个路由（画布 / Agent 详情 / 编辑跑在 `beforeAll` 种下的 flow + agent 上）+ 可深链的 Agent 广场页面态 + 404 页本身（一条显式未知路由）。同月后台工作流落地后加第 11 屏 `/runs`（全局运行页；`beforeAll` 另插一条已完成的 run，量的才是最宽的行形态，<760px 时表格堆叠成卡片行）。矩阵因此依赖运行中的 e2e 栈。加一屏 = 往 `SCREENS` 追加一行（路径可带 `:flowId` / `:agentId` 占位符）。
 
 | # | Screen | Route | 说明 |
 |---|--------|-------|------|
 | 1 | Flows 工作台 | `/` | |
-| 2 | 画布编辑器 | `/workflows/:flowId/canvas` | seeded flow（start → directReply） |
-| 3 | 我的 Agents | `/agents` | |
-| 4 | Agent 广场 | `/agents?tab=plaza` | 深链 page state |
-| 5 | Agent 详情 | `/agents/:agentId` | seeded agent |
-| 6 | 编辑 Agent | `/agents/:agentId/edit` | seeded agent |
-| 7 | 智能体工厂 | `/factory` | |
-| 8 | 技能库 | `/skills` | |
-| 9 | 设置 | `/settings` | |
-| 10 | 404 页 | `/not-a-real-route` | `app/not-found.tsx` |
+| 2 | 全局运行页 | `/runs` | seeded run（2026-11 后台工作流） |
+| 3 | 画布编辑器 | `/workflows/:flowId/canvas` | seeded flow（start → directReply） |
+| 4 | 我的 Agents | `/agents` | |
+| 5 | Agent 广场 | `/agents?tab=plaza` | 深链 page state |
+| 6 | Agent 详情 | `/agents/:agentId` | seeded agent |
+| 7 | 编辑 Agent | `/agents/:agentId/edit` | seeded agent |
+| 8 | 智能体工厂 | `/factory` | |
+| 9 | 技能库 | `/skills` | |
+| 10 | 设置 | `/settings` | |
+| 11 | 404 页 | `/not-a-real-route` | `app/not-found.tsx` |
 
 ### Status legend
 

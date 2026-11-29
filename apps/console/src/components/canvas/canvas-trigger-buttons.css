@@ -1,0 +1,31 @@
+/* CanvasTriggerButtons —— 画布顶栏「定时 / Webhook」按钮（2026-11 后台工作流）。
+ * 被 canvas-trigger-buttons.tsx 显式 import（组件常驻顶栏，样式随之恒在）。
+ * 按钮本体沿用 canvas.css 的三级 ghost 款（.canvas-save-tpl-btn，inline-flex + 6px gap）。 */
+
+/* 启用指示点：该流程有启用中的调度 / Webhook 时亮 */
+.canvas-trigger-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+/* ── 顶栏按钮组横向可滚 ──────────────────────────────────────────────────
+ * 画布顶栏本就不响应式（标题 flex:1 先让位，按钮组溢出后被 .chat-layout-content
+ * 的 overflow-x:hidden 裁掉）。加入「定时 / Webhook」两钮后，约 770–960px 宽度下
+ * 按钮组超出可用宽度，末尾的「保存」会被裁得点不到 —— 让按钮组自己横向滚动
+ * 而不是溢出裁切：min-width:0 允许收缩，标题（flex-basis 0）让出全部剩余宽度。
+ * 上下各 4px 内边距 + 等量负外边距给 focus ring 留位置（overflow 容器会裁掉贴边
+ * 的 ring）；滚动条隐藏（触控板 / 触摸横扫、键盘聚焦自动滚入视口）。
+ * 宽度足够时无任何可见变化。 */
+.canvas-header .canvas-header-actions {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 0;
+  margin-block: -4px;
+}
+.canvas-header .canvas-header-actions::-webkit-scrollbar {
+  display: none;
+}

@@ -2,12 +2,11 @@
  * `/api/v1/flow-generator/*` — 统一 AI 工作流生成管线（docs/product-plan.md
  * 方案 A1/A2/A5，架构决策 AD-2/AD-4）。
  *
- * 此前 chat `@workflow` 与画布 GenerateFlowDialog 是两套平行实现（prompt、
- * 引擎选择、校验强度、超时防护全不一致），且 chat 路径解析失败会静默降级
- * 三节点兜底模板。本模块收敛为 gateway 单一服务，两个入口共用：
+ * 历史：chat `@workflow` 与画布 GenerateFlowDialog 曾是两套平行实现（prompt、
+ * 引擎选择、校验强度、超时防护全不一致）。本模块收敛为 gateway 单一服务；
+ * 聊天入口已于 2026-11 随聊天面移除，现在唯一入口是画布：
  *
- *   chat   → chat-execute.ts routeWorkflowCommand 直接调 generateFlow()
- *   canvas → console BFF（agentflowv2-generator/generate）薄代理本路由
+ *   canvas → console BFF（GenerateFlowDialog → /api/flow-generator）薄代理本路由
  *
  * 管线（三道防线取代静默兜底）：
  *   1. 引擎生成：CLI-first（claude）→ HTTP provider 兜底；canvas 可显式指定
@@ -47,7 +46,7 @@ export const flowGeneratorRoutes = new Hono()
 const log = createLogger({ svc: 'gateway:flow-generator' })
 
 // ─────────────────────────────────────────────────────────────────────────
-// Prompt（自 chat-execute 迁入，单一真相源）
+// Prompt（单一真相源）
 // ─────────────────────────────────────────────────────────────────────────
 
 /**

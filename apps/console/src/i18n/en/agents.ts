@@ -5,7 +5,7 @@
  */
 export const agents: Record<string, string> = {
   // ── agents-view（列表页） ──
-  运行: 'Running',
+  运行: 'Run',
   排队: 'Queued',
   空闲: 'Idle',
   失败: 'Failed',

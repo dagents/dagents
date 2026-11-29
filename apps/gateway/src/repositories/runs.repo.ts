@@ -191,8 +191,12 @@ export interface RunHistoryRow {
  */
 export async function listRunsHistory(opts: {
   status?: string
+  /** 多状态过滤（任一命中）；与 status 并存时取并集。2026-11 运行页的状态分组。 */
+  statuses?: string[]
   flowId?: string
   limit: number
+  /** 跳过前 offset 行（「加载更多」）。缺省 0。 */
+  offset?: number
   /** 显式正向过滤某个来源（'trial' 试运行历史显式查询用）。 */
   source?: string
   /** 缺省 false = 排除试运行行；true = 不过滤（管理/调试视图）。 */
@@ -200,9 +204,13 @@ export async function listRunsHistory(opts: {
 }): Promise<RunHistoryRow[]> {
   const where: string[] = []
   const params: unknown[] = []
-  if (opts.status) {
-    params.push(opts.status)
+  const statuses = [...new Set([...(opts.status ? [opts.status] : []), ...(opts.statuses ?? [])])]
+  if (statuses.length === 1) {
+    params.push(statuses[0]!)
     where.push(`r.status = $${params.length}`)
+  } else if (statuses.length > 1) {
+    params.push(statuses)
+    where.push(`r.status = ANY($${params.length}::text[])`)
   }
   if (opts.flowId) {
     params.push(opts.flowId)
@@ -218,6 +226,7 @@ export async function listRunsHistory(opts: {
 
   params.push(opts.limit)
   const limitIdx = params.length
+  params.push(Math.max(0, Math.trunc(opts.offset ?? 0)))
   const { records } = await runQuery<RunHistoryRow>(
     `SELECT r.id, r.pipeline_id AS flow_id, f.name AS flow_name,
             r.status, r.started_at, r.finished_at, r.duration_ms,
@@ -230,10 +239,28 @@ export async function listRunsHistory(opts: {
        LEFT JOIN flows f ON f.id::text = r.pipeline_id
        ${whereSql}
       ORDER BY r.created_at DESC
-      LIMIT $${limitIdx}`,
+      LIMIT $${limitIdx} OFFSET $${params.length}`,
     params,
   )
   return records
+}
+
+/**
+ * 运行页角标的水位（2026-11 全局运行页）：进行中（pending/running）与待输入的
+ * 数量。口径同正式历史——排除试运行。
+ */
+export async function countRunActivity(): Promise<{ active: number; awaiting: number }> {
+  const { records } = await runQuery<{ active: string; awaiting: string }>(
+    `SELECT
+       COUNT(*) FILTER (WHERE r.status IN ('pending', 'running'))::text AS active,
+       COUNT(*) FILTER (WHERE r.status = 'awaiting_input')::text AS awaiting
+     FROM runs r
+     WHERE r.source IS DISTINCT FROM 'trial' OR r.source IS NULL`,
+  )
+  return {
+    active: Number(records[0]?.active ?? 0),
+    awaiting: Number(records[0]?.awaiting ?? 0),
+  }
 }
 
 export interface RunFlowSummaryRow {

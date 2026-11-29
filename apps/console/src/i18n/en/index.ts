@@ -8,6 +8,7 @@ import { flows } from './flows'
 import { settings } from './settings'
 import { chat } from './chat'
 import { agentFactory } from './agent-factory'
+import { runs } from './runs'
 
 export const en: Record<string, string> = {
   ...common,
@@ -16,4 +17,5 @@ export const en: Record<string, string> = {
   ...settings,
   ...chat,
   ...agentFactory,
+  ...runs,
 }

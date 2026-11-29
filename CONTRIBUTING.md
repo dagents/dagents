@@ -26,9 +26,10 @@ cd dagents
 pnpm install
 ```
 
-> `.npmrc` sets `ignore-scripts=true` — this is intentional. The vendored
-> `vendor/agentflow` package has a `husky install` postinstall that would fail
-> (it has no `.git`); scripts are skipped globally.
+> `.npmrc` sets `ignore-scripts=true` — intentional supply-chain guard (it was
+> originally added for a vendored package's postinstall; the vendor tree is long
+> gone, the guard stayed). No dependency needs a build script today, so
+> `onlyBuiltDependencies` in `pnpm-workspace.yaml` is empty.
 
 ## Boot the dev stack
 
@@ -49,12 +50,8 @@ pnpm --filter @dagents/gateway dev
 pnpm --filter @dagents/console dev
 ```
 
-Open http://localhost:3000. To also run the daemon (only needed for `remote`
-agents — inline execution is the default path):
-
-```bash
-pnpm dev:daemon
-```
+Open http://localhost:3000. There is no separate daemon to run — agents are rows
+in the `agents` table and are executed locally by kind (`claude` / `openclaw`).
 
 ### Full stack via Docker (no dev servers)
 
@@ -70,7 +67,7 @@ docker compose up
 pnpm build          # turbo build (tsup → dist/, next build for console)
 pnpm test           # vitest run, per package
 pnpm typecheck      # tsc --noEmit
-pnpm lint           # eslint (vendored agentflow excluded)
+pnpm lint           # eslint
 
 # Single test file / single test
 pnpm --filter @dagents/gateway exec vitest run src/__tests__/cli-first.test.ts
@@ -103,20 +100,21 @@ commit. Every task lands with its test.
 ## Repository layout
 
 ```
-apps/console        Next.js App Router UI (chat-first, bilingual zh/en)
-apps/gateway        Hono API server (auth, workflows, dispatch, LLM proxy)
+apps/console        Next.js App Router UI (workflow-first, bilingual zh/en)
+apps/gateway        Hono API server (auth, workflows, schedules/webhooks, LLM proxy)
+apps/desktop        Electron shell that orchestrates gateway + console
 packages/contracts  Zero-dependency shared types (agent, protocol) — built first
-packages/agent-adapters  17 CLI agent adapters (claude, codex, …)
-packages/daemon     Pull-based daemon (register → heartbeat → claim → execute)
+packages/agent-adapters  2 CLI agent adapters (claude, openclaw) + backend factory
 packages/db         TypeORM entities + migrations
-packages/workflow   In-repo workflow engine (14 nodes, DAG executor, SSE)
+packages/workflow   In-repo workflow engine (10 node types, DB-free DAG executor)
 packages/shared     OTel, logging, Langfuse client
-vendor/agentflow    Vendored Flowise Agentflow canvas (Apache-2.0, see NOTICE)
 ```
 
-Dependency direction is acyclic and enforced by convention:
-`contracts ← {agent-adapters, daemon, db} ← gateway`; `workflow ← gateway`;
-`vendor/agentflow ← console`. See `CLAUDE.md` for the full contract.
+Dependency direction is acyclic and enforced by convention: `contracts` sits at
+the bottom (`db ← contracts`; `agent-adapters ← {contracts, shared}`); `workflow`
+is consumed by both `gateway` and `console` (the canvas uses its node registry
+and topology validator); `gateway` assembles everything. See `AGENTS.md` and
+`docs/ARCHITECTURE.md` for the full picture.
 
 ## Code style & commits
 

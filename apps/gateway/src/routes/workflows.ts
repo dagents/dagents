@@ -14,6 +14,8 @@ import {
   validateFlowTopology,
   isExecutionFatalError,
 } from '@dagents/workflow'
+import { trustedRunSource } from '../lib/run-triggers.js'
+import { notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
 // R4 指标（metrics.ts 统一声明；warn 过渡期缺席放行计数）
 import { permissionUndeclaredHttpRunsTotal } from '../lib/metrics.js'
 import { sendToRunNode, runHasLiveSinks } from './workflow-clients.js'
@@ -439,6 +441,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
     return fail(c, 400, 'invalid flow data', { id })
   }
 
+  // 触发来源（2026-11 后台工作流）：调度 / Webhook 经进程内请求携带内部口令
+  // （lib/run-triggers.ts）时记为对应来源；外部请求一律按手动运行 canvas。
+  const triggerSource = trustedRunSource(c.req) ?? 'canvas'
+
   // R4 运行门（2026-10-07）：① 声明非法 → 422（invalid = deny-all 的提前
   // 失败；节点层守卫是最终不变量，这里把「跑到才炸」提前到提交时）；
   // ② enforce 策略下存在未声明 allowedDomains 的 http 节点 → 400（缺席即拒
@@ -619,6 +625,8 @@ workflowsRoutes.post('/:id/run', async (c) => {
     done,
   }
   executionRegistry.register(execHandle)
+  // 运行页实时刷新：起跑即发一帧 run-updated（非终态，不触发完成通知）。
+  notifyRunStarted({ runId, flowId: id })
 
   /** 执行 + 全部落库（runs 终态行 / usage / 批量 spans / Langfuse）。
    *  同步路径 await 它；异步路径（?async=1）void 它 —— 客户端靠轮询
@@ -672,6 +680,8 @@ workflowsRoutes.post('/:id/run', async (c) => {
       const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
       checkpointHook.suspend({ ...result.awaiting, deadlineAt })
       runStatus = 'awaiting_input'
+      // 运行页即时翻「待输入」（终态完成通知不走这条：awaiting 不算完成）
+      notifyRunUpdated({ runId, flowId: id, status: 'awaiting_input' })
     }
 
     // 终态 checkpoint 收敛（经钩子串行链：快照 failedAt 与 status 合并一次写，
@@ -736,7 +746,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
         directoryId: data.directoryId ?? null,
         // 2026-10-07 R10：触发来源实写（此前读面按 chat_id 派生——迁移后
         // source 列成为真相源，读面派生退位为 COALESCE 兜底）。
-        source: 'canvas',
+        source: triggerSource,
         // 2026-10-07 R3（§3.3(c)）：stop_reason 落库（stopped: user/superseded）。
         stopReason: stopReason ?? null,
         // 2026-10-07 R2（§3.7(a)）：暖缓存重跑写谱系指向被重跑 run——
@@ -877,7 +887,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
             : JSON.stringify(data.input ?? null),
         startedAt,
         directoryId: data.directoryId ?? null,
-        source: 'canvas',
+        source: triggerSource,
       })
     } catch (err) {
       log.warn('async runs row init failed', { id, runId, error: String(err) })

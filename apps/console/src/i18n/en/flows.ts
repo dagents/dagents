@@ -56,7 +56,7 @@ export const flows: Record<string, string> = {
   'Flow 概览': 'Flow overview',
 
   // ── 状态标签（STATUS_CN / SPAN_STATUS_CN，渲染处 t(map[status])）──
-  '运行': 'Running',
+  '运行': 'Run',
   '完成': 'Done',
   '排队': 'Queued',
   // 与 agents.ts 同 key 同值（跨模块共享词条，保持一致避免合并顺序歧义）

@@ -161,7 +161,42 @@ function openSocket(url: string): void {
   }
   ws.onmessage = (ev: MessageEvent) => {
     const parsed = parseFrame(ev.data)
-    if (parsed != null) emitFrame(parsed)
+    if (parsed == null) return
+    // 关门帧（网关优雅停机前的最后一帧）：先重拨再转发 —— 转发时订阅方读到的
+    // `connected` 已是重连中的真实值，而不是旧连接遗留的 true。
+    if (parsed.type === 'gateway-shutdown') reconnectAfterShutdown(ws, url)
+    emitFrame(parsed)
+  }
+}
+
+/**
+ * 关门帧后的立即重连（2026-11 通配订阅）：网关发完 `{type:'gateway-shutdown'}`
+ * 随即 terminate 这条连接，等 onclose 的退避定时器（1s 起）只是白等。主动拆掉
+ * 当前 socket 并即刻重拨；网关若还没起来，新连接的 onclose 照走常规退避
+ * （1s → 2s → 4s 封顶）—— 最差情形与不处理时一致，快速重启时省掉一个周期。
+ * 幂等：只对「当前 socket」生效一次（被取代的旧连接迟到的帧直接忽略）。
+ */
+function reconnectAfterShutdown(closing: WebSocket, url: string): void {
+  if (socket !== closing) return
+  detachSocket(closing)
+  socket = null
+  connected = false
+  notifyStore()
+  // 竞态护栏同 ensureSocket：最后一个订阅者已离开就不拨号，避免悬挂连接
+  if (refCount <= 0) return
+  openSocket(url)
+}
+
+/** 拆掉一条 socket：先摘回调（close 不再触发 onclose 的重连排程），再关闭。 */
+function detachSocket(ws: WebSocket): void {
+  ws.onclose = null
+  ws.onopen = null
+  ws.onmessage = null
+  ws.onerror = null
+  try {
+    ws.close()
+  } catch {
+    // already closed
   }
 }
 
@@ -186,6 +221,14 @@ function sendControlFrame(msg: { type: 'subscribe' | 'unsubscribe'; runId: strin
  *  reconnects re-arm by iterating the map's keys. (The chat subscription
  *  registry that used to sit beside it retired with the chat surface.) */
 const runSubscriptionCounts = new Map<string, number>()
+
+/**
+ * 通配订阅键（与 gateway ws-hub 的 `WILDCARD_RUN_SUBSCRIPTION` 同值）：订阅它
+ * 即收到**任意** run 的 run-updated 帧 —— 全局运行页与侧栏「进行中」角标据此
+ * 即时刷新（2026-11）。对注册表而言它只是普通的一个键：refcount、断线重连
+ * 的 onopen re-arm 全部复用按 runId 订阅的既有路径。
+ */
+export const WILDCARD_RUN_ID = '*'
 
 /** Subscribe to run-updated frames for `runId`（R9b run 完成通知）。
  *  Idempotent + refcounted（design-sharp §2.2 console 侧第 1 条）。 */
@@ -258,18 +301,8 @@ export function useWsFrame(listener?: FrameListener): UseWsFrameResult {
       if (refCount <= 0) {
         refCount = 0
         clearReconnect()
-        if (socket != null) {
-          socket.onclose = null
-          socket.onopen = null
-          socket.onmessage = null
-          socket.onerror = null
-          try {
-            socket.close()
-          } catch {
-            // already closed
-          }
-          socket = null
-        }
+        if (socket != null) detachSocket(socket)
+        socket = null
         connected = false
         notifyStore()
       }

@@ -3,6 +3,10 @@
 - 日期：2026-09-06
 - 状态：已实施（P0 数据层 + P1 渲染层；三方讨论 + 用户四项裁决见 §3）
 - 关联：结果面板 v2（2026-08-23）、运行中活动流（2026-08-30）、节点产出流式展示（2026-08-30）
+- **2026-11-29 更新**：本 PRD 的「运行终端」视图（结果面板「终端」tab，`components/run-terminal.tsx`）仍然在用，e2e 为
+  `22-run-terminal-view.spec.ts`；但 P1 范围里的 chat 侧——ProcessFold 收敛与 `assistant-content.tsx`——已随聊天面删除，
+  `TerminalSurface` 现只在本组件内使用。chat 侧的代码块组件与 shiki 依赖也已移除（§4.2「代码高亮沿用
+  shiki」不再适用）。受支持 CLI 适配器收敛为 `claude` / `openclaw`（背景一节的「claude/codex CLI」）。
 
 ## 1. 背景与问题
 

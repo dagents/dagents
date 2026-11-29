@@ -15,6 +15,9 @@ import { runResumeRoutes } from './routes/execution-resume.js'
 import { workflowTrialRoutes, trialCallsRoutes } from './routes/workflow-trial.js'
 import { llmProviderRoutes } from './routes/llm-providers.js'
 import { workflowsRoutes } from './routes/workflows.js'
+// 后台工作流触发源（2026-11）：流程级 cron 调度 + 入站 Webhook
+import { flowScheduleRoutes, scheduleRoutes } from './routes/schedules.js'
+import { webhookRoutes, webhookIngestRoutes } from './routes/webhooks.js'
 import { runsRoutes } from './routes/runs.js'
 import { usageRoutes } from './routes/usage.js'
 import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
@@ -95,7 +98,13 @@ app.use('*', async (c, next) => {
 
   // API key gate is configured. Check public routes.
   const path = new URL(c.req.url).pathname
-  const isPublic = path === '/health' || path === '/livez' || path === '/metrics'
+  // `/api/v1/hooks/<token>` 是入站 Webhook 的入口：token 本身就是凭证（库内只存
+  // sha-256），外部系统调用时不该再要求网关 API key——按公开路径放行。
+  const isPublic =
+    path === '/health' ||
+    path === '/livez' ||
+    path === '/metrics' ||
+    path.startsWith('/api/v1/hooks/')
   if (isPublic) {
     await next()
     return
@@ -195,6 +204,23 @@ app.route('/api/v1/llm-providers', llmProviderRoutes)
 /**
  * Workflows CRUD API: workflow list + detail + create + update + delete.
  */
+/**
+ * 后台工作流触发源（docs/background-workflows.md）：
+ *   - 流程级 cron 调度：GET/POST /workflows/:id/schedules、PATCH/DELETE /schedules/:id、
+ *     POST /schedules/preview。游标由 lib/scheduler.ts 的 ticker 驱动起跑。
+ *   - 入站 Webhook：GET/PUT/DELETE /workflows/:id/webhook 管理；POST /hooks/:token
+ *     是外部系统入口（公开路径，token 即凭证）。
+ * 两者起跑都经进程内 app.request() 打到下面的 POST /workflows/:id/run——与手动
+ * 运行同一套门（权限预检 / 拓扑预检 / 并发闸）。先于 workflowsRoutes 挂载。
+ */
+// 只挂流程作用域的子路由：flowScheduleRoutes（/:id/schedules）与 webhookRoutes
+// （/:id/webhook）——路径与 workflowsRoutes 的 /:id、/:id/run|layout|versions|analytics
+// 不冲突。scheduleRoutes 自身的 PATCH/DELETE /:id 挂在独立前缀 /api/v1/schedules 下。
+app.route('/api/v1/workflows', flowScheduleRoutes)
+app.route('/api/v1/workflows', webhookRoutes)
+app.route('/api/v1/schedules', scheduleRoutes)
+app.route('/api/v1', webhookIngestRoutes)
+
 app.route('/api/v1/workflows', workflowsRoutes)
 
 /**

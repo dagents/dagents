@@ -722,6 +722,8 @@ CREATE INDEX idx_flows_status ON ("status");
 
 ### 已实现的关键代码
 
+> 2026-11-29 注：下列 chats / chat-execute / dispatch / chat-home / chat-detail / daemons-view / sse-streamer 已随「聚焦后台工作流 + 可视化编排」的简化重构删除，对应链接已失效；清单保留作历史记录，现行架构见 `docs/ARCHITECTURE.md`。
+
 - [apps/gateway/src/routes/chats.ts](../../../apps/gateway/src/routes/chats.ts) — Chats API + chat-execute 调度
 - [apps/gateway/src/routes/chat-execute.ts](../../../apps/gateway/src/routes/chat-execute.ts) — chat 消息执行（@ 命令 + agent 路由）
 - [apps/gateway/src/routes/directories.ts](../../../apps/gateway/src/routes/directories.ts) — Directories API

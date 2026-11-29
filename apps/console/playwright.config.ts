@@ -18,7 +18,7 @@ import { defineConfig, devices } from '@playwright/test'
  * Auth: none — login was removed (本机模式), the gateway runs open. No login
  * bootstrap is needed.
  *
- * Browsers: Chromium only（viewport-matrix 的 10 屏 × 9 视口矩阵是同目录的
+ * Browsers: Chromium only（viewport-matrix 的 11 屏 × 9 视口矩阵是同目录的
  * `viewport-matrix.spec.ts`，同一 config 覆盖）.
  */
 export default defineConfig({

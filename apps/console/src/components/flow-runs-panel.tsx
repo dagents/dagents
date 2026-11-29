@@ -3,10 +3,13 @@
 /**
  * FlowRunsPanel —— 单个 Flow 的运行历史（嵌在列表卡片的展开区）。
  *
- * 2026-08-30 用户裁决：运行历史不再单独占导航位（/runs 页已删），历史
+ * 2026-08-30 用户裁决：运行历史不再单独占导航位，历史
  * 回到 flow 自己的上下文里 —— 此前这里是永远「暂无运行记录」的静态
  * 提示行。数据源与原 /runs 页同一 BFF（/api/runs?flowId=…，gateway
  * GET /api/v1/runs），行元素压缩为卡片宽度的紧凑形态。
+ * （2026-11：全局运行页 /runs 随「后台工作流」回归主导航，这里是单流程视角；
+ * 触发源标签与它共用 lib/runs 的词表 —— 定时 / Webhook 起跑的行不再被
+ * 误标成「画布」。）
  *
  * 刷新契约：挂载拉一次 + `refreshTick` 变化重拉（父组件在发起运行后
  * bump）；存在 running 行时 3s 轻轮询到终态 —— 卡片展开着就能看到运行
@@ -24,10 +27,11 @@ interface RunRow {
   runId: string
   flowId: string | null
   status: string
-  /** 触发来源（R10 source 列）：chat/canvas/resume/answer/trial——暖缓存
-   *  lineage chip 的判据（resumedFromRunId 非空且 source 非 resume/answer
-   *  = 暖缓存重跑谱系，R2.5）；旧网关缺席按 chat_id 派生（gateway 侧兜底）。 */
-  source: 'chat' | 'canvas' | 'resume' | 'answer' | 'trial'
+  /** 触发来源（R10 source 列）：canvas/chat/resume/answer/trial/schedule/
+   *  webhook——暖缓存 lineage chip 的判据（resumedFromRunId 非空且 source 非
+   *  resume/answer = 暖缓存重跑谱系，R2.5）；旧网关缺席按 chat_id 派生（gateway
+   *  侧兜底）。显示标签走 lib/runs 的 runSourceLabel（与全局运行页同词表）。 */
+  source: string
   startedAt: string | null
   durationMs: number | null
   inputPreview: string | { input?: string } | null
@@ -43,6 +47,7 @@ interface RunRow {
 // 从 lib/run-status.ts 导入——九态 + stopped（写新）/cancelled（存量双读），
 // 四消费点同一批改齐，禁再回填本地清单。
 import { STATUS_LABEL } from '@/lib/run-status'
+import { runSourceLabel } from '@/lib/runs'
 
 /** 节点类型画像（/api/workflows/:id/analytics 的 nodeTypes 行）。 */
 interface NodeTypeStat {
@@ -214,7 +219,7 @@ export function FlowRunsPanel({
                   {t(STATUS_LABEL[r.status] ?? r.status)}
                 </span>
                 <span className="chip chip-outline flow-runs-source">
-                  {r.source === 'chat' ? t('聊天') : t('画布')}
+                  {t(runSourceLabel(r.source))}
                 </span>
                 {isResume && r.source !== 'resume' && r.source !== 'answer' ? (
                   // 暖缓存谱系（2026-10-07 R2.5，AC-R2-5）：暖缓存重跑写谱系指向

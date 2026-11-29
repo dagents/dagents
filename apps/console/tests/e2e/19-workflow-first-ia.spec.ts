@@ -6,9 +6,9 @@ import { linearFlow, llmNode, directReplyNode } from './helpers/flow-builder'
  * 19 — Workflow-First IA 冒烟（PRD docs/prd-workflow-first.md，2026-08-29）。
  *
  * 覆盖 PRD 验收标准里未落入既有 spec 的新表面：
- *   IA-01  flow 卡片展开区的运行历史（2026-08-30 用户裁决：/runs 页已
- *         删，历史进卡片 FlowRunsPanel）：种子 run 出现（状态/触发源/
- *         画布旁观入口）
+ *   IA-01  flow 卡片展开区的运行历史（2026-08-30 起 /runs 页删除、历史进
+ *         卡片 FlowRunsPanel；2026-11 全局运行页回归后卡片展开区保留为
+ *         单流程视角）：种子 run 出现（状态/触发源/画布旁观入口）
  *   IA-02  （已删）画布页 FAB 避让 minimap（D5）—— Chat 会话面 2026-11
  *         退役，悬浮副驾不复存在
  *   IA-03  画布顶栏「一句话生成」入口存在（F7 三入口之一，行为由

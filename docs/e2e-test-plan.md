@@ -3,6 +3,16 @@
 > **目标**：全面补齐 Dagents 的端到端测试，**重点覆盖工作流多 Agent 协作**。
 > **版本**：v1（2026-08）| **状态**：✅ Phase 0~4 已落地（2026-08-19，见 §8 勾选与 §12 执行记录）
 > **配套**：`apps/console/tests/e2e/`（Playwright）· `docs/test-cases.md`（手工用例 331 条）· `docs/workflow-engine.md`（引擎架构）
+>
+> **2026-11-29 更新（聊天面 / Daemon / 浏览器终端移除后）**：本计划与 §12 执行记录保留为历史，与现行套件的差异——
+> ① **已删除的 spec**：`01-chat-home`、`02-chat-detail`、`09-chat-trigger`、`13-chat-flow-trigger`（Tier B「聊天触发 SSE」整层，
+> TR-01~08）、`06-daemons`（UI-08）；`01` 号现为 `01-flows-home`，15 号现存 UI-01 / UI-02 / UI-05（UI-05 已改写为「浏览器旁观
+> 多 Agent flow」）。
+> ② **已随功能删除的用例 / 助手**：MA-09 的聊天路径、`seedChatBoundToFlow` 与 `chat_messages` / `chats` 的 seed·cleanup；
+> WF-05 Retriever、WF-06 Tool、ED-04 Loop、MA-07 / MA-12 等对应节点已随 D8 精简删除（见 `canvas-replacement-architecture.md`）。
+> ③ HumanInput 只剩持久 checkpoint 轨（见 `workflow-engine.md`）；`/runs` 作为全局运行中心重新落地，并新增定时 / Webhook
+> 触发源——见 `background-workflows.md`。
+> ④ 现行 spec 清单与运行方式以 `apps/console/tests/e2e/README.md` 为准；视口矩阵为 10 个真实页面 × 9 视口。
 
 ---
 

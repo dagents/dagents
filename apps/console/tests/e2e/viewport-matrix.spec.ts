@@ -1,5 +1,5 @@
 /**
- * Viewport matrix — 10 real screens × 9 viewports, no horizontal overflow.
+ * Viewport matrix — 11 real screens × 9 viewports, no horizontal overflow.
  *
  * Implements the DESIGN-HANDOFF responsive contract (design/DESIGN-HANDOFF.md
  * §"Responsive contract" + §"Implementation sequence" step 5/8): every product
@@ -10,8 +10,8 @@
  * clientWidth <= 0` (the plan M10.2 assertion, verbatim).
  *
  * Matrix:
- *   screens  : the 10 entries in SCREENS below — every route the app has
- *              (8; the canvas + agent detail/edit screens run on rows seeded
+ *   screens  : the 11 entries in SCREENS below — every route the app has
+ *              (9; the canvas + agent detail/edit screens run on rows seeded
  *              in `beforeAll`), the deep-linkable Agent 广场 page state, and
  *              the 404 page itself (one explicit unknown route).
  *   viewports: 360×800, 390×844, 430×932, 600×960, 820×1180,
@@ -24,15 +24,15 @@
  * the other five legacy paths had no route and only measured the 404 page
  * five times over. 2026-11（与 daemon 舰队 / 浏览器终端退役同批）它们被真实
  * 产品页面取代 —— 矩阵因此依赖运行中的 e2e 栈（`beforeAll` 种一个 flow +
- * 一个 agent）。
+ * 一个 agent + 一条 run）。
  *
  * Adding a screen = append one entry to SCREENS (a path, optionally carrying
  * `:flowId` / `:agentId`); the loops, the slug derivation and the screenshot
- * naming follow. The screen count lives in this one literal (10 屏 × 9 视口 =
- * 90 cells, the figure the README quotes).
+ * naming follow. The screen count lives in this one literal (11 屏 × 9 视口 =
+ * 99 cells, the figure the README quotes).
  *
  * Test shape: one `test.describe` per viewport (9), each containing one test
- * per screen (10) → 90 cells, generated from a single `test()` call site.
+ * per screen (11) → 99 cells, generated from a single `test()` call site.
  * Each cell also captures a full-page screenshot so the coverage doc can
  * list real artifact paths.
  *
@@ -51,7 +51,10 @@
  * when the dev stack is down (the matrix no longer runs stack-less); a route
  * whose data fetch then 4xx/5xx renders its error/loading shell, which still
  * uses the same `.app` grid + `.page` layout, so the no-overflow assertion is
- * valid against it — the contract is geometric. We `waitForLoadState
+ * valid against it — the contract is geometric. `/runs` (2026-11) measures the
+ * populated table too: the run it seeds is the newest row at measurement time,
+ * so the widest row shape (all columns + action cluster) is on screen; below
+ * 760px the table stacks into card rows (runs-view.css) instead of scrolling. We `waitForLoadState
  * ('networkidle')` so in-flight fetches settle before measuring.
  */
 
@@ -68,11 +71,12 @@ export interface Screen {
 }
 
 /**
- * The 10 screens covered — every route the app has, plus the Agent 广场 page
+ * The 11 screens covered — every route the app has, plus the Agent 广场 page
  * state and the 404 page. To add a screen, append one entry here.
  */
 const SCREENS: readonly Screen[] = [
   { path: '/' }, // Flows 工作台
+  { path: '/runs' }, // 全局运行页（seeded run = 最新的宽行）
   { path: '/workflows/:flowId/canvas' }, // 画布编辑器（seeded flow）
   { path: '/agents' }, // 我的 Agents
   { path: '/agents?tab=plaza' }, // Agent 广场（深链 page state）
@@ -120,6 +124,14 @@ test.beforeAll(async ({ request }) => {
     flowData: linearFlow([directReplyNode('reply', { text: 'viewport' })]),
   })
   seeded.agentId = await seedAgent(ctx, { name: 'e2e-viewport-agent' })
+  // /runs 量的是有数据的表：插一条已完成的 run（最新行 = 最宽的行形态：
+  // 全部列 + 动作簇）。dispose 按 flowId 兜底清掉它。
+  await ctx.db.runQuery(
+    `INSERT INTO runs (identifier, pipeline_id, status, input, output, started_at, finished_at, duration_ms, source)
+     VALUES ('e2e-viewport-run', $1::uuid, 'completed', '{"input":"viewport-matrix run with a reasonably long input preview"}',
+             '{"content":"ok"}', NOW() - INTERVAL '2 minutes', NOW() - INTERVAL '1 minute', 60000, 'canvas')`,
+    [seeded.flowId],
+  )
 })
 
 test.afterAll(async () => {
@@ -181,7 +193,7 @@ async function assertNoHorizontalOverflow(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
 
-  // Screenshot every cell — the coverage doc lists 9×10 paths, so we want the
+  // Screenshot every cell — the coverage doc lists 9×11 paths, so we want the
   // artifacts present even on green cells. Named by viewport + route slug.
   await page.screenshot({
     path: resolve(SHOT_DIR, `${width}x${height}--${slug}.png`),

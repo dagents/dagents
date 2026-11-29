@@ -1,6 +1,13 @@
 # 产品方案（2026-08-22 起）
 
 > 从 [product-review.md](product-review.md) 的推敲结论落下来的可执行方案。每个方案含：**现状锚点（代码事实）→ 设计 → 验收标准**。本文是产品层输入；工程落地仍走仓库的 brainstorm → spec → plan 流水线（见 `docs/README.md`），本文档随方案推进更新状态。架构层分析与决策（AD-1~AD-6）见 [product-architecture.md](product-architecture.md)。
+>
+> **2026-11-29 更新**：各方案的「现状锚点」是 2026-08-22 的代码事实，多处在后续重构中已变；状态标记保留为当时记录，现状以
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准。与最近一轮简化重构直接相关的：方案 A 的 `@workflow` 聊天命令与 console 侧生成路由
+> （`app/api/flowise/...`、`flowise-canvas.tsx`）已删除——生成入口现为流程页 / 画布的「一句话生成」，管线在
+> `apps/gateway/src/routes/flow-generator.ts`；方案 C（codex 回归）因 codex 适配器删除而失去对象（受支持适配器仅 `claude` / `openclaw`）；
+> 方案 E 已交付的 `tiers.ts` 与 daemons 页「核心」徽标已删除（只剩两个适配器，无分级）；方案 B 的 chat 取消链与 dispatch Deferred 项
+> 已随聊天面 / Daemon 移除。
 
 **状态标记**：`待启动` / `进行中` / `已交付`。
 

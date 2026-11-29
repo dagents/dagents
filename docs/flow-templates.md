@@ -5,21 +5,29 @@
 > 模板随开源仓库分发，与既有三层模板资产（agent 模板 / 人格库 / 团队场景）
 > 收拢为一个「模板中心」入口。姊妹篇：`docs/agent-library.md`（本设计大量
 > 复用其 instantiate 管道与按名解析模式）。
+>
+> **2026-11-29 更新**：① 内置模板现为 **19 个 = 10 个通用 + 9 个团队剧本**（`category: team`，`team-*.json`）——原独立的
+> 「团队场景」路由 / 编译器（`routes/agent-library-teams.ts`）已删除，团队剧本并入本设计的同一实例化管线；② 模板分类单源
+> `TEMPLATE_CATEGORIES`（`apps/gateway/src/flow-template-pipeline.ts`）= `dev / research / content / ops / team / custom`，
+> 校验器、列表行映射、内置目录共用；③ 画廊是**双 tab**（模板库 + 我的模板），「团队」是模板库内的分类筛选；④ 内置模板格式与
+> PR 指南见 `apps/gateway/src/flow-templates/builtin/README.md`。下文 §0 / §3 / §5 / §6 / §7 中「三 tab」「团队场景」「3 个首发
+> 模板」等表述为 2026-08-20 当时记录，已就地标注；§10 实现记录保留原文。
 
 ## 0. 背景与产品定位
 
 dagents 已有两层模板资产：~~agent-templates（静态 Agent 一键创建，2026-08-23 退役，5 个预设翻译为人格库「快速开始」分区）~~ 与团队场景
-（agency-agents README 的生成式 DAG 模板）。缺第三层——**具体流程模板**：
+（agency-agents README 的生成式 DAG 模板；2026-11 起也数据化为内置 JSON，见下）。缺第三层——**具体流程模板**：
 用户在画布跑通一条流程后「另存为模板」，一键复用；官方内置一组随仓库分发，
 新用户 clone 后 /flows 页开箱即用，社区可 PR 贡献。
 
 | 模板层 | 来源 | 存储 | 实例化产物 |
 |---|---|---|---|
 | 内置流程模板（本设计） | 仓库自带，社区 PR | in-repo JSON（import 内联） | draft flow |
-| 团队场景（已有） | README Scenario | 生成式（steps→DAG） | draft flow + 成员 Agent |
+| 团队剧本（2026-11 并入，原「团队场景」） | agency-agents README Scenario | 同为 in-repo JSON（`team-*.json`，`category: team`）；此前是独立路由的生成式 steps→DAG | draft flow + 成员 Agent |
 | 我的模板（本设计） | 画布「另存为模板」 | `flow_templates` 表 | draft flow |
 
-三层共用 /flows 页「从模板创建」画廊（三个 tab），instantiate 分流到各自端点。
+模板库与我的模板共用流程页「从模板创建」画廊（两个 tab）；团队剧本是模板库里的一个分类，与通用内置模板走**同一个**
+instantiate 端点。（2026-08-20 设计当时为三个 tab、按来源分流到各自端点。）
 
 ## 1. 核心决策
 
@@ -69,7 +77,7 @@ interface FlowTemplateSpec {
   name: string
   description: string
   icon: string          // emoji
-  category: 'dev' | 'research' | 'content' | 'ops' | 'custom'
+  category: 'dev' | 'research' | 'content' | 'ops' | 'team' | 'custom'   // 单源 TEMPLATE_CATEGORIES；team = 多人格协作剧本，custom 只用于用户模板
   source: 'builtin' | 'user'
   /** 画布 FlowData：platformAgent 节点 inputs.agentId 为空，由 agentRefs 重绑。 */
   flowData: { nodes: unknown[]; edges: unknown[] }
@@ -98,6 +106,9 @@ CREATE TABLE "flow_templates" (
 );
 ```
 
+> 2026-11-29 核对：`flow_templates` 表的 CHECK 约束（迁移 `1720000017000`）仍是上述五值，未随 `team` 扩展——`team` 目前只有
+> 内置模板在用（内置模板不入库）；console「另存为模板」对话框也只提供这五类。
+
 ## 3. 模块落点
 
 ```
@@ -107,7 +118,7 @@ apps/gateway/src/
   flow-templates/builtin/         # 新：*.json + index.ts（import 聚合）+ README.md（模板格式与 PR 指南）
 apps/console/src/
   lib/flow-templates.ts           # 新：API client（unwrap 模式）
-  components/flow-template-gallery.tsx  # 新：三 tab 画廊（内置/团队场景/我的模板）
+  components/flow-template-gallery.tsx  # 新：双 tab 画廊（模板库〔分类筛选含「团队」〕/ 我的模板；2026-11 前为三 tab）
   components/save-flow-template-dialog.tsx  # 新：画布「另存为模板」小 modal
   app/api/flow-templates/**       # 新：代理路由 ×4
 packages/db/src/migrations/1720000017000-create-flow-templates.ts
@@ -130,12 +141,16 @@ instantiate 返回 `{ flowId, members: [{persona, agentId?, degraded}] }`——
 
 ## 5. Console UI
 
-- **/flows 页**：「新建 Flow」旁加「从模板创建」→ FlowTemplateGallery modal：
-  - tab 内置模板（category 分组卡片，图标/名称/描述/节点数/所需人格提示）
-  - tab 团队场景（数据源 = 既有 `/api/agent-library/team-templates`，instantiate
-    分流到原端点——统一入口不合并实现）
+> 2026-11-29 更新：原「三 tab」收敛为双 tab——团队场景不再是独立 tab，改为模板库里的「团队」分类。
+
+- **流程页**：工具栏「从模板创建」→ FlowTemplateGallery（打开时落「模板库 · 全部」）；零流程空态 Hero 的
+  「从模板开始」打开同一画廊并直达「团队」分类（Hero 的模板横滑卡可直达该模板的确认步）：
+  - tab 模板库（内置模板：分类筛选 chip 行——全部 / 开发 / 调研 / 内容 / 运维 / 团队，带计数；卡片带
+    图标/名称/描述/节点数/成员 chips 与库中缺失标注）
   - tab 我的模板（卡片带删除按钮）
-  - 确认步：成员清单（可解析→将绑定 Agent / 不可解析→将降级 LLM）+ 创建按钮
+  - 确认步：成员清单（可解析→将绑定 Agent / 不可解析→将降级 LLM）+ 创建按钮 → 落
+    `/workflows/{id}/canvas?created=1`
+  - （2026-08-20 设计原稿：tab 内置模板 / tab 团队场景〔数据源 `/api/agent-library/team-templates`，instantiate 分流到原端点〕/ tab 我的模板）
 - **画布页顶栏**：「另存为模板」按钮 → SaveFlowTemplateDialog（名称/描述/图标/
   分类）→ POST from-flow → toast + 画廊「我的模板」立即可见
 - i18n：自然键中文 + `en/flows.ts` 词条
@@ -150,6 +165,13 @@ instantiate 返回 `{ flowId, members: [{persona, agentId?, degraded}] }`——
 
 每个内置模板同时是引擎能力的活文档；`builtin/README.md` 定义格式与 PR 规范。
 
+**现状（2026-11-29）**：通用内置模板已扩至 **10 个**——`dev` 4（dev-three-step / code-review-chain /
+refactor-plan / bug-triage）、`research` 2（research-fanout / tech-comparison）、`content` 3（content-pipeline /
+docs-readme / translate-localize）、`ops` 1（release-checklist）；另有 **9 个团队剧本**（`category: team`，id
+`builtin/team-*`：startup-mvp / enterprise-feature / marketing-launch / paid-media-takeover / product-discovery /
+campus-twin / landing-page-sprint / full-agency-discovery / book-chapter——末阶段节点标 `finalOutput: true`）。
+合计 **19 个**，清单以 `builtin/index.ts` 的 `FILES` 为准。团队剧本同样不依赖人格库：成员缺失的节点降级为 LLM。
+
 ## 7. 测试策略
 
 - `flow-template-pipeline` 纯函数单测：抽取（platformAgent 重写/运行态剥离/
@@ -157,7 +179,7 @@ instantiate 返回 `{ flowId, members: [{persona, agentId?, degraded}] }`——
   命中时 agentId 绑定）
 - 路由 DB 测试：from-flow 入库、instantiate 落 flow（降级与绑定两分支）、
   builtin 双寻址、DELETE 权限
-- e2e spec-17：画廊三 tab 渲染 → 内置模板实例化（降级路径，环境无关）→
+- e2e spec-17：画廊双 tab 渲染 + 模板库分类筛选（「团队」；2026-11 前为三 tab 渲染）→ 内置模板实例化（降级路径，环境无关）→
   画布；我的模板：抽取→列表→实例化→删除全链
 - 真库 curl 演示 + 内置模板在无人格库 CI 环境的降级断言
 
@@ -166,7 +188,7 @@ instantiate 返回 `{ flowId, members: [{persona, agentId?, degraded}] }`——
 - 模板变量/表单参数化（`{{input}}` 占位符）
 - 模板版本管理与升级提示
 - 模板导出/导入文件分享（依赖 D1 的 name 引用，后续做很容易）
-- 团队场景与流程模板的格式互转
+- 团队场景与流程模板的格式互转（2026-11：团队场景已数据化为内置流程模板，此项自然消解）
 
 ## 9. 分期
 

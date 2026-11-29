@@ -4,6 +4,11 @@
 > **上游**: PM 评估结论（2026-10-01 会话）——「Agents 广场」MVP = 内置精选内容 + 一等浏览页 + 消费侧入口补齐
 > **关联**: `docs/agent-library.md`（人格库 D1-D6 决策，广场是其 Phase 4）· `docs/flow-templates.md`（"内置内容 + 一等画廊"先例）
 > **内容源**: [agency-agents](https://github.com/msitarzewski/agency-agents)（"The Agency"，MIT）
+>
+> **2026-11-29 更新**：广场只做人格——浏览 / 启用 / 重新导入。原「团队场景」双模式 tab 已随协作入口收敛退役：9 条团队剧本
+> 改为内置流程模板并入模板中心的「团队」分类（见 [`flow-templates.md`](flow-templates.md)）；聊天 AgentSelector 入口随聊天面删除，
+> 消费侧入口只剩画布 platformAgent 检查器的「从广场启用 ↗」；确认步的运行时档位仅 `claude` / `openclaw` 两档。
+> 下文涉及团队场景模式、聊天入口、`@workflow` 的表述为 2026-10-01 实施当时的记录。
 
 ## 1. 问题
 
@@ -19,14 +24,14 @@ Agent 人格库的前端面（`agent-library-gallery.tsx` modal）存在三个�
 
 1. 开箱即用：全新安装（`~/.agents/agent-library` 为空）也能在广场浏览并启用精选人格。
 2. 广场升一等页面：`/agents?tab=plaza` 深链可达，替代原 modal。
-3. 消费侧入口补齐：聊天 AgentSelector 与画布 platformAgent 节点选择器可跳转广场。
-4. 团队模板 / 流程模板在新装环境零缺失成员（内置精选全覆盖其引用人格）。
+3. 消费侧入口补齐：聊天 AgentSelector 与画布 platformAgent 节点选择器可跳转广场。（聊天侧入口已随聊天面移除，2026-11-29）
+4. 团队模板（现为模板中心「团队」分类）/ 流程模板在新装环境零缺失成员（内置精选全覆盖其引用人格）。
 
 **非目标**（PM 结论明确的 Non-Goals）：
 
 - 在线市场（远端 registry、评分、安装量、账号体系）——单机模式产品撑不住，且偏离编排引擎主业。
 - 远程一键安装（git clone 引导即可，不做网关侧拉取）。
-- 团队模板数据源重构（常量 → JSON，P2 另行安排）。
+- 团队模板数据源重构（常量 → JSON，P2 另行安排）。（2026-11 已完成：团队模板数据化为内置 JSON 并入模板中心）
 
 ## 3. 核心设计决策
 
@@ -62,8 +67,8 @@ quickstart 是「产品定义的入口档位」要保证一致，内置精选只
 
 50 个精选的选择标准（按优先级）：
 
-1. **团队模板成员全覆盖（33 个）**：9 个团队场景模板引用的全部人格 name —— 内置后
-   新装环境团队模板零 422、全部成员可解析。
+1. **团队模板成员全覆盖（33 个）**：9 个团队场景模板（现为模板中心「团队」分类的内置模板）引用的全部人格 name —— 内置后
+   新装环境团队模板全部成员可解析、零降级。
 2. **流程模板 personaName 覆盖（+2）**：Code Reviewer、Senior Developer、Software Architect
    —— 内置后 10 个内置流程模板在新装环境自动从「降级 LLM 节点」升级为真 Agent 节点。
 3. **dagents 定位高价值（+15）**：dagents 是开发者本机工作流产品，精选工程侧
@@ -83,9 +88,10 @@ frontmatter name 若变化需同步检查团队模板引用（测试有守卫，
 ### D4 — 广场 = `/agents?tab=plaza` 页面级 tab，modal 退役
 
 `/agents` 顶部页级双 tab：「我的 Agents」（原列表）/「Agent 广场」。tab 状态同步到
-URL（`?tab=plaza` 可深链、可分享），聊天选择器与画布检查器入口直接指向该链接。
-原 `agent-library-gallery.tsx` modal 删除，浏览/确认/启用/团队场景逻辑迁入页面组件
-`agent-plaza.tsx`（复用既有 `agent-library.css` 卡片语言 + `atg-*` 模板卡体系）。
+URL（`?tab=plaza` 可深链、可分享），画布检查器入口直接指向该链接（聊天选择器入口已随聊天面移除）。
+原 `agent-library-gallery.tsx` modal 删除，浏览/确认/启用逻辑迁入页面组件
+`agent-plaza.tsx`（复用既有 `agent-library.css` 卡片语言 + `atg-*` 模板卡体系；上线时一并迁入的
+「团队场景」模式已于 2026-11 随协作入口收敛删除——多人格协作剧本改走模板库「团队」分类）。
 
 广场陈列升级：
 
@@ -112,27 +118,27 @@ console 归档 PATCH 发 `visibility: 'archived'`，但 `agents_visibility_chk` 
 
 **Console**：
 
-- `agent-plaza.tsx`（新）：广场页面组件（人格/团队场景双模式、搜索、分部筛选、
-  分区分组、确认步、drift 角标、内置角标、挂载引导）。
+- `agent-plaza.tsx`（新）：广场页面组件（搜索、分部筛选、分区分组、确认步、drift 角标、内置角标、挂载引导；
+  上线时的「人格 / 团队场景」双模式中的团队场景模式已于 2026-11 移除）。
 - `agents-view.tsx`：页级双 tab（`?tab=` 同步）+ 空态直达广场；删除 modal 挂载。
-- `agent-selector.tsx`（聊天）：尾部「从广场启用 →」链接。
+- ~~`agent-selector.tsx`（聊天）：尾部「从广场启用 →」链接。~~ 已随聊天面删除（2026-11-29）。
 - `flow-canvas/inspector/form-engine.tsx`（画布）：agentId 下拉下方「从广场启用」链接
   （新标签页打开，避免打断画布编辑态）。
 - 删除 `agent-library-gallery.tsx`。
 
 **测试**：`__tests__/agent-library.test.ts` 新增内置库守卫组（§6）。
 
-## 5. 用户路径（改造后）
+## 5. 用户路径（改造后；2026-11-29 校正）
 
 ```
 新装环境：
 /agents → 「Agent 广场」tab（空态 Hero 直达）→ 浏览 50 个内置精选（分区分组）
   → 点卡片确认步（三档瘦身 + 运行时/模型）→ 启用 → 跳转 /agents/<id>
-  → 聊天选择器选它 / 画布节点绑它 / 交互式会话
+  → 画布节点绑它（platformAgent 检查器的 agentId 下拉）
 
-聊天中缺 Agent：AgentSelector → 「从广场启用 →」→ /agents?tab=plaza
 画布绑节点缺 Agent：agentId 下拉 → 「从广场启用 ↗」（新标签页）
-团队场景：广场「团队场景」tab → 9 个模板全部成员可解析（内置兜底）→ 一键成团
+多人格协作剧本：不在广场——流程页「从模板开始」/ 工具栏「从模板创建」→ 模板库「团队」分类
+  （9 个剧本的成员全部可由内置库解析）→ 实例化成工作流
 ```
 
 ## 6. 测试守卫
@@ -141,8 +147,9 @@ console 归档 PATCH 发 `visibility: 'archived'`，但 `agents_visibility_chk` 
    每条目有 name/description（parse 成功即证）。
 2. **rank 900 兜底语义**：同 id 条目在用户根（任意 rank < 900）与内置根同时存在时，
    用户根胜出（description 断言）；仅内置存在时内置提供。
-3. **团队模板零缺失**：真实根集（含 builtin）下 9 个团队模板全部成员可解析
-   ——在新装环境（无用户库）等价成立，因为测试用 fixture 根 + builtin 根。
+3. **内置模板成员零缺失**：全部内置模板（含 9 个团队剧本）的 `personaName` 都能由内置库解析
+   ——在新装环境（无用户库）等价成立，因为测试用 fixture 根 + builtin 根。（2026-11：9 条团队剧本本身由
+   `builtin-templates.test.ts` 钉住 `category=team`。）
 4. **source 透出**：内置条目 `source === 'builtin'`。
 5. **visibility migration**：`archived` 通过 CHECK（migration 后 insert 断言）。
 

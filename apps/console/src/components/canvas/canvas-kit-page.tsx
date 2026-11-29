@@ -44,6 +44,7 @@ import {
 import { type TerminalSendResult } from '@/components/run-terminal'
 import { CanvasResultsPanel, type CanvasRunState } from '@/components/canvas/canvas-results-panel'
 import { TrialRunPanel } from '@/components/canvas/trial-run-panel'
+import { CanvasTriggerButtons } from '@/components/canvas/canvas-trigger-buttons'
 import { useTrialRun } from '@/lib/use-trial-run'
 import { useWsRun } from '@/lib/use-ws-run'
 import { useTaskNotification } from '@/lib/use-task-notification'
@@ -1120,6 +1121,9 @@ export function CanvasKitPage({
             >
               ⚡ {trial.selectedNodeId ? t('试运行此节点') : t('试运行')}
             </button>
+            {/* 后台触发入口（2026-11 后台工作流）：定时 / Webhook —— 无需开着
+                页面的两种起跑方式；按钮上的小点 = 该流程有启用中的配置 */}
+            <CanvasTriggerButtons flowId={flowId} flowName={flowName} />
             <button
               className="canvas-run-btn"
               onClick={() => {
@@ -1374,6 +1378,7 @@ export function CanvasKitPage({
       )
     },
     [
+      flowId,
       flowName,
       saveState,
       readOnly,

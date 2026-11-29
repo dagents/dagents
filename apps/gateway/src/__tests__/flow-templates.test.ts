@@ -449,6 +449,34 @@ describe('flow-templates routes — 4xx 边界（测试工程师补口）', () =
     expect(res.status).toBe(400)
   })
 
+  it('另存模板拒绝 team 分类（400）——team 只属于内置团队剧本，库表 CHECK 不认它', async () => {
+    const id = randomUUID()
+    await runQuery(
+      `INSERT INTO flows (id, name, description, flow_data, status) VALUES ($1, 'tpl-team-cat', '', $2::jsonb, 'draft')`,
+      [id, JSON.stringify({ nodes: [{ id: 'node_1', type: 'customNode', position: { x: 0, y: 0 }, data: { name: 'startAgentflow', label: 'Start' } }], edges: [] })],
+    )
+    let tplId: string | null = null
+    try {
+      const team = await app.request(`/api/v1/flow-templates/from-flow/${id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ category: 'team' }),
+      })
+      // 此前 schema 放行 team、INSERT 才撞 flow_templates_category_chk（502）
+      expect(team.status).toBe(400)
+
+      // 五个常规分类照常可存
+      const dev = await app.request(`/api/v1/flow-templates/from-flow/${id}`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ category: 'dev', name: 'team-cat-regression' }),
+      })
+      expect(dev.status).toBe(201)
+      tplId = ((await dev.json()) as { data: { id: string } }).data.id
+    } finally {
+      if (tplId) await runQuery(`DELETE FROM flow_templates WHERE id = $1::uuid`, [tplId])
+      await runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [id])
+    }
+  })
+
   it('404 for unknown builtin slug and non-uuid template id on instantiate', async () => {
     const unknownBuiltin = await app.request('/api/v1/flow-templates/builtin/nope/instantiate', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',

@@ -22,7 +22,7 @@ import { runLineageChain, lineageTokensSpent } from '../lineage.js'
 import { persistWorkflowRunRow } from '../repositories/runs.repo.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { tryAcquireRunSlot, recordRunFinished } from '../lib/run-gate.js'
-import { notifyRunFinished } from '../lib/run-notify.js'
+import { notifyRunFinished, notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
 import {
   assembleWorkflowEngine,
   toRunStatus,
@@ -169,10 +169,9 @@ export function makeCheckpointHook(ctx: CheckpointContext): CheckpointHook {
  * answer 回流注入），无则 reject HumanInputPendingError —— 引擎收敛为
  * awaiting，本函数不持有任何内存 Promise（重启安全）。
  *
- * 边界判据互引（2026-10-07 R9a）：本 resolver 是挂起双轨制的「持久
- * checkpoint 轨」（兑现者 = resume/应答回流的新执行，跨进程/跨时段可续）；
- * 与 chat SSE 内存 promise 轨（pendingByChat，同连接续流、重启即死）的
- * 选择规则见 ADR：
+ * 挂起态唯一落点（2026-11 起）：聊天面的内存 promise 轨已随聊天面移除，
+ * 所有 HumanInput 挂起都走这条持久 checkpoint 轨（兑现者 = resume/应答回流的
+ * 新执行，跨进程/跨时段可续；过期自愈收敛）。红线论证见 ADR：
  * docs/superpowers/specs/2026-10-07-pending-state-in-memory-red-line.md
  */
 export function makePersistentHumanInputResolver(
@@ -318,6 +317,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
     done,
   }
   executionRegistry.register(handle)
+  notifyRunStarted({ runId: req.runId, flowId: req.flowId })
 
   // runs 行落库收敛到 repo 单源（架构优化轮）：此前这里是裸 SQL 副本，
   // runs 表结构知识存在第二处漂移风险；upsert + COALESCE 语义由
@@ -439,6 +439,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         checkpointHook.suspend({ ...result.awaiting, deadlineAt })
         await persistRunRow('awaiting_input')
         finalStatus = 'awaiting_input'
+        notifyRunUpdated({ runId: req.runId, flowId: req.flowId, status: 'awaiting_input' })
         return
       }
 

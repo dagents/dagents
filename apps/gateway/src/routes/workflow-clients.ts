@@ -321,7 +321,7 @@ export function buildCliMessages(messages: { role: string; content: string }[]):
  * 决策：真实复跑中 3/4 并行 Agent 在 180s 墙被截断成「部分文本 + done」
  * 的假成功）。唯一保留的清理机制是静默看门狗：逐行输出即重置，活跃
  * 干活永不触发，真挂死 N 分钟后 SIGTERM→SIGKILL。显式取消走 signal。
- * 默认与 inline 执行路径（INLINE_INACTIVITY_TIMEOUT_MS）对齐。
+ * env: WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS（默认 300s）。
  */
 export const CLI_INACTIVITY_TIMEOUT_MS = Number(
   process.env.WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS ?? 300_000,

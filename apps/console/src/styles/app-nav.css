@@ -77,6 +77,37 @@
   text-overflow: ellipsis;
 }
 
+/* ── 「进行中」角标（全局运行页导航项，2026-11 后台工作流）──
+   数据 = lib/use-run-activity 的页面级共享水位（pending + running，不含试运行）。
+   紫只做指向（墨紫契约 PX-G04）：soft 底 + 深紫字，不做实心填充；>99 折成 99+。 */
+.app-nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 1;
+  flex-shrink: 0;
+}
+/* 折叠 rail：56px 列放不下计数，图标右上角一枚角点提示 */
+.app-nav-badge-dot {
+  position: absolute;
+  top: 6px;
+  right: 10px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface-warm);
+}
+
 /* 折叠态：只显示图标，居中（hover 全名提示走 title 属性，TSX 已带） */
 .chat-layout-sidebar.collapsed .app-nav-section {
   padding: 6px 6px;

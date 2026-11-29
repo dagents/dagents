@@ -6,6 +6,9 @@ import { app } from './app.js'
 import { wsHub } from './ws-hub.js'
 import { executionRegistry } from './execution-registry.js'
 import { startRetentionTimer } from './retention.js'
+// 后台工作流定时触发（2026-11）：DB 游标驱动的 cron 调度器，见 lib/scheduler.ts
+import { createScheduler, startScheduler } from './lib/scheduler.js'
+import { triggerRun } from './lib/run-trigger-fire.js'
 import { sweepDanglingExecutions } from './boot-sweep.js'
 import { reportErrorToSink } from './lib/error-sink.js'
 import { retryUntilDeadline, DB_INIT_RETRY_MS } from './lib/db-init-retry.js'
@@ -42,6 +45,30 @@ await sweepDanglingExecutions()
 // 执行轨迹保留清理（90 天默认，DAGENTS_RETENTION_DAYS 可调/关闭）
 startRetentionTimer()
 
+// 流程级 cron 调度器（docs/background-workflows.md）：启动即 tick 一次承接重启后
+// 的游标（停机期间错过的不补跑），之后每 DAGENTS_SCHEDULER_TICK_MS（默认 30s）。
+// DAGENTS_SCHEDULER_DISABLED=1 关闭——只想手动跑流程、或由外部调度器经
+// Webhook 触发的部署用它。单网关进程假设（本机模式）。
+let stopScheduler: (() => void) | undefined
+if (process.env.DAGENTS_SCHEDULER_DISABLED === '1') {
+  log.info('scheduler disabled by DAGENTS_SCHEDULER_DISABLED')
+} else {
+  stopScheduler = startScheduler(
+    createScheduler({
+      fire: (schedule) =>
+        triggerRun({
+          flowId: schedule.flow_id,
+          source: 'schedule',
+          input: schedule.input,
+          directoryId: schedule.directory_id,
+        }).then((result) => {
+          if (!result.ok) throw new Error(`${result.error} (HTTP ${result.status})`)
+          return result.runId
+        }),
+    }),
+  )
+}
+
 
 /**
  * Graceful shutdown（2026-09-17 补齐）：停机不再是 process.exit(0) 甩手 ——
@@ -55,6 +82,7 @@ let shuttingDown = false
 async function shutdown(signal: string, server: ServerType | undefined): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  stopScheduler?.()
   log.warn('gateway shutting down', { signal, activeExecutions: executionRegistry.activeCount() })
   // 硬退出看门狗：优雅路径任何一步（连接排空/trace flush/池销毁）挂起
   // 也不能让进程赖着不死 —— tsx watch/编排器的强杀窗口不等人

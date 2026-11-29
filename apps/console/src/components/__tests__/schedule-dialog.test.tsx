@@ -1,0 +1,396 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { ScheduleDialog } from '@/components/canvas/schedule-dialog'
+import type { FlowSchedule } from '@/lib/flow-triggers'
+
+/**
+ * ScheduleDialog（画布「定时」）组件测试：
+ *   §1 关着不渲染、不发请求
+ *   §2 空清单 → 自动摊开新建表单
+ *   §3 cron 即时预览：非法表达式内联报错 + 禁用提交；合法 → 未来 5 次
+ *   §4 新建 → POST 请求体 → 入清单（下次运行为时刻）
+ *   §5 清单行：上次触发三态（已起跑 / 已跳过 / 起跑失败 + 原因）
+ *   §6 启停开关 → PATCH { enabled } → 停用后「下次运行」清空
+ *   §7 删除（confirm → DELETE）
+ *   §8 网关 400 的 error + detail 两段内联展示
+ *
+ * useDirectories 用替身；fetch 桩是一只带状态的小网关（清单可增删改）。
+ */
+
+const FLOW = '11111111-1111-4111-8111-111111111111'
+const DIRS = [
+  { id: 'd1', path: '/p1', name: 'Dir One' },
+  { id: 'd2', path: '/p2', name: 'Dir Two' },
+]
+
+vi.mock('@/components/use-directories', () => ({
+  useDirectories: () => ({ directories: DIRS, loading: false, error: null, reload: vi.fn() }),
+}))
+
+interface Call {
+  url: URL
+  method: string
+  body: string
+}
+
+interface Gateway {
+  schedules: FlowSchedule[]
+  /** 新建时回的错误（status + 网关信封）；null = 正常 201。 */
+  createError: { status: number; error: string; detail?: string } | null
+  /** 预览端点直接失败（非 2xx）。 */
+  previewDown: boolean
+}
+
+function schedule(partial: Partial<FlowSchedule> & { id: string }): FlowSchedule {
+  return {
+    flowId: FLOW,
+    name: '',
+    cron: '0 9 * * *',
+    timezone: '',
+    input: null,
+    directoryId: null,
+    enabled: true,
+    nextRunAt: '2026-12-01T01:00:00.000Z',
+    lastRunAt: null,
+    lastRunId: null,
+    lastStatus: null,
+    lastError: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-01T00:00:00.000Z',
+    ...partial,
+  }
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+const PREVIEW_TIMES = [
+  '2026-12-01T01:00:00.000Z',
+  '2026-12-02T01:00:00.000Z',
+  '2026-12-03T01:00:00.000Z',
+  '2026-12-04T01:00:00.000Z',
+  '2026-12-05T01:00:00.000Z',
+]
+
+function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Call[] } {
+  const gw: Gateway = { schedules: initial, createError: null, previewDown: false }
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+      const method = init?.method ?? 'GET'
+      const body = typeof init?.body === 'string' ? init.body : ''
+      calls.push({ url, method, body })
+      const p = url.pathname
+      if (p === `/api/workflows/${FLOW}/schedules` && method === 'GET') {
+        return json({ success: true, data: { schedules: gw.schedules } })
+      }
+      if (p === `/api/workflows/${FLOW}/schedules` && method === 'POST') {
+        if (gw.createError)
+          return json({ success: false, ...gw.createError }, gw.createError.status)
+        const parsed = JSON.parse(body) as { cron: string; name: string; enabled: boolean }
+        const created = schedule({
+          id: `s-${gw.schedules.length + 1}`,
+          cron: parsed.cron,
+          name: parsed.name,
+          enabled: parsed.enabled,
+          nextRunAt: parsed.enabled ? '2026-12-01T01:00:00.000Z' : null,
+        })
+        gw.schedules = [...gw.schedules, created]
+        return json({ success: true, data: { schedule: created } }, 201)
+      }
+      if (p === '/api/schedules/preview') {
+        if (gw.previewDown) return json({ success: false, error: 'gateway unavailable' }, 502)
+        const { cron } = JSON.parse(body) as { cron: string }
+        const valid = /^\d{1,2} \d{1,2} \* \* \*$/.test(cron)
+        return json(
+          valid
+            ? { success: true, data: { valid: true, next: PREVIEW_TIMES, error: null } }
+            : { success: true, data: { valid: false, next: [], error: 'Unexpected character' } },
+        )
+      }
+      const sched = p.match(/^\/api\/schedules\/([^/]+)$/)
+      if (sched) {
+        const id = sched[1]!
+        if (method === 'PATCH') {
+          const patch = JSON.parse(body) as Partial<FlowSchedule>
+          gw.schedules = gw.schedules.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  ...patch,
+                  nextRunAt: patch.enabled === false ? null : s.nextRunAt,
+                }
+              : s,
+          )
+          const hit = gw.schedules.find((s) => s.id === id)
+          return hit
+            ? json({ success: true, data: { schedule: hit } })
+            : json({ success: false, error: 'schedule not found' }, 404)
+        }
+        if (method === 'DELETE') {
+          gw.schedules = gw.schedules.filter((s) => s.id !== id)
+          return json({ success: true, data: { id, deleted: true } })
+        }
+      }
+      return json({ success: false, error: `stub miss ${method} ${p}` }, 404)
+    }),
+  )
+  return { gw, calls }
+}
+
+const cronInput = (): HTMLElement => screen.getByLabelText('cron 表达式')
+
+beforeEach(() => {
+  localStorage.removeItem('dagents.canvas.runDir')
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+describe('ScheduleDialog — §1 开合', () => {
+  it('open=false：不渲染、不发请求', () => {
+    const { calls } = installGateway()
+    const { container } = render(
+      <ScheduleDialog open={false} onClose={() => {}} flowId={FLOW} flowName="F" />,
+    )
+    expect(container).toBeEmptyDOMElement()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('打开即拉清单；Esc / 关闭钮关闭', async () => {
+    installGateway([schedule({ id: 's-1', name: '晨报' })])
+    const onClose = vi.fn()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={onClose} flowId={FLOW} flowName="F" />)
+    await screen.findByText('晨报')
+    const keydown = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })
+    document.dispatchEvent(keydown)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    // 头部 × 与底部「关闭」同名 —— 点底部那枚
+    await user.click(screen.getAllByRole('button', { name: '关闭' })[1]!)
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('ScheduleDialog — §2 空清单', () => {
+  it('没有调度：提示语 + 自动摊开新建表单', async () => {
+    installGateway()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    expect(screen.getByTestId('schedule-form')).toBeInTheDocument()
+    expect(screen.getByText('新建定时', { selector: '.form-section-label' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('cron-preview')).getByText(/即时预览/)).toBeInTheDocument()
+  })
+})
+
+describe('ScheduleDialog — §3 cron 即时预览', () => {
+  it('非法表达式：防抖后内联报错（role=alert）+ 输入框标 invalid + 提交禁用', async () => {
+    const { calls } = installGateway()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), 'every tuesday')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Unexpected character')
+    expect(screen.getByTestId('cron-preview')).toHaveAttribute('data-state', 'invalid')
+    expect(cronInput()).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled()
+    // 防抖：连续击键只打一次预览
+    expect(calls.filter((c) => c.url.pathname === '/api/schedules/preview')).toHaveLength(1)
+  })
+
+  it('合法表达式：未来 5 次触发时刻 + 时区标注；提交可用', async () => {
+    installGateway()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), '0 9 * * *')
+    await waitFor(() =>
+      expect(screen.getByTestId('cron-preview')).toHaveAttribute('data-state', 'valid'),
+    )
+    expect(screen.getAllByTestId('cron-preview-list').length).toBe(1)
+    expect(within(screen.getByTestId('cron-preview-list')).getAllByRole('listitem')).toHaveLength(5)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '创建' })).toBeEnabled()
+  })
+
+  it('空表达式：不调预览，给填写提示', async () => {
+    const { calls } = installGateway()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    expect(within(screen.getByTestId('cron-preview')).getByText(/即时预览/)).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled()
+    expect(calls.filter((c) => c.url.pathname === '/api/schedules/preview')).toHaveLength(0)
+  })
+
+  it('预览端点失败：提示「不可用」但不拦提交（交给网关 400 兜底）', async () => {
+    const { gw } = installGateway()
+    gw.previewDown = true
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), '0 9 * * *')
+    await screen.findByText('预览不可用 —— 提交时由网关校验。')
+    expect(screen.getByRole('button', { name: '创建' })).toBeEnabled()
+  })
+})
+
+describe('ScheduleDialog — §4 新建', () => {
+  it('填名称 + cron + 输入 → 创建 → POST 新建体 → 入清单且带下次运行时刻；onChanged 被调', async () => {
+    const { gw, calls } = installGateway()
+    const onChanged = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" onChanged={onChanged} />,
+    )
+    await screen.findByText('还没有定时配置。')
+    await user.type(screen.getByLabelText('名称'), '晨报')
+    await user.type(cronInput(), '0 9 * * *')
+    await user.type(screen.getByLabelText('运行输入'), '今日简报')
+    await waitFor(() => expect(screen.getByRole('button', { name: '创建' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: '创建' }))
+
+    const item = await screen.findByTestId('sched-next')
+    // 时刻串随浏览器 locale 变（zh-CN「12/01 01:00」/ en-US「12/01, 01:00」）
+    expect(item).toHaveTextContent(/\d{2}\D\d{2}\D+\d{2}:\d{2}/)
+    expect(screen.getByText('晨报')).toBeInTheDocument()
+    const post = calls.find((c) => c.method === 'POST' && c.url.pathname.endsWith('/schedules'))!
+    expect(JSON.parse(post.body)).toEqual({
+      cron: '0 9 * * *',
+      name: '晨报',
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      input: '今日简报',
+      directoryId: null,
+      enabled: true,
+    })
+    expect(gw.schedules).toHaveLength(1)
+    expect(onChanged).toHaveBeenCalled()
+    // 建完表单收起，只剩清单
+    expect(screen.queryByTestId('schedule-form')).not.toBeInTheDocument()
+  })
+
+  it('目录缺省沿用画布记住的运行目录；新建体里带 directoryId', async () => {
+    localStorage.setItem('dagents.canvas.runDir', 'd2')
+    const { calls } = installGateway()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    expect(screen.getByLabelText('项目目录')).toHaveValue('d2')
+    await user.type(cronInput(), '0 9 * * *')
+    await waitFor(() => expect(screen.getByRole('button', { name: '创建' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    await screen.findByTestId('sched-next')
+    const post = calls.find((c) => c.method === 'POST' && c.url.pathname.endsWith('/schedules'))!
+    expect(JSON.parse(post.body).directoryId).toBe('d2')
+  })
+})
+
+describe('ScheduleDialog — §5 清单行', () => {
+  it('上次触发：起跑失败亮原因；已跳过带说明；从未触发如实', async () => {
+    installGateway([
+      schedule({
+        id: 's-1',
+        name: 'A',
+        lastStatus: 'failed',
+        lastError: '并发运行已达上限（8）',
+        lastRunAt: '2026-11-01T00:00:00.000Z',
+      }),
+      schedule({
+        id: 's-2',
+        name: 'B',
+        lastStatus: 'skipped',
+        lastRunAt: '2026-11-01T00:00:00.000Z',
+      }),
+      schedule({ id: 's-3', name: 'C' }),
+    ])
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    const a = document.querySelector('[data-schedule-id="s-1"]') as HTMLElement
+    expect(within(a).getByTestId('sched-last')).toHaveTextContent('起跑失败')
+    expect(within(a).getByText('并发运行已达上限（8）')).toBeInTheDocument()
+    const b = document.querySelector('[data-schedule-id="s-2"]') as HTMLElement
+    expect(within(b).getByTestId('sched-last')).toHaveTextContent('已跳过')
+    expect(within(b).getByTestId('sched-last')).toHaveTextContent('不补跑')
+    const c = document.querySelector('[data-schedule-id="s-3"]') as HTMLElement
+    expect(within(c).getByTestId('sched-last')).toHaveTextContent('从未触发')
+  })
+
+  it('已有调度时不自动开表单；「新建定时」按钮才开', async () => {
+    installGateway([schedule({ id: 's-1', name: 'A' })])
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    expect(screen.queryByTestId('schedule-form')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '新建定时' }))
+    expect(screen.getByTestId('schedule-form')).toBeInTheDocument()
+  })
+})
+
+describe('ScheduleDialog — §6 启停', () => {
+  it('关掉开关 → PATCH { enabled:false } →「下次运行」显示已停用；再开 → 恢复', async () => {
+    const { gw, calls } = installGateway([schedule({ id: 's-1', name: 'A' })])
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    await user.click(screen.getByTestId('sched-enabled'))
+    await waitFor(() => expect(screen.getByTestId('sched-next')).toHaveTextContent('已停用'))
+    const patch = calls.find((c) => c.method === 'PATCH')!
+    expect(JSON.parse(patch.body)).toEqual({ enabled: false })
+    expect(gw.schedules[0]!.enabled).toBe(false)
+    expect(document.querySelector('[data-schedule-id="s-1"]')).toHaveAttribute(
+      'data-enabled',
+      'false',
+    )
+
+    await user.click(screen.getByTestId('sched-enabled'))
+    await waitFor(() => expect(screen.getByTestId('sched-next')).not.toHaveTextContent('已停用'))
+    expect(gw.schedules[0]!.enabled).toBe(true)
+  })
+})
+
+describe('ScheduleDialog — §7 删除', () => {
+  it('confirm → DELETE → 行消失；confirm 里反悔则不发请求', async () => {
+    const { gw, calls } = installGateway([schedule({ id: 's-1', name: 'A' })])
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    await user.click(screen.getByRole('button', { name: '删除' }))
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+
+    await user.click(screen.getByRole('button', { name: '删除' }))
+    await screen.findByText('还没有定时配置。')
+    expect(
+      calls.some((c) => c.method === 'DELETE' && c.url.pathname === '/api/schedules/s-1'),
+    ).toBe(true)
+    expect(gw.schedules).toHaveLength(0)
+  })
+})
+
+describe('ScheduleDialog — §8 网关校验失败', () => {
+  it('400 的 error + detail 两段都内联展示，表单不关', async () => {
+    const { gw } = installGateway()
+    gw.createError = { status: 400, error: 'cron 表达式非法', detail: 'Unexpected descriptor' }
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), '0 9 * * *')
+    await waitFor(() => expect(screen.getByRole('button', { name: '创建' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: '创建' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('cron 表达式非法')
+    expect(alert).toHaveTextContent('Unexpected descriptor')
+    expect(screen.getByTestId('schedule-form')).toBeInTheDocument()
+  })
+})
