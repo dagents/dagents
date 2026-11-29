@@ -22,6 +22,7 @@
 | [`skills-registry.md`](skills-registry.md) | 技能运行时注册表：发现根/rank、API、Agent 挂载、system prompt 注入 |
 | [`agent-library.md`](agent-library.md) | Agent 人格库（2026-08-19）：registry-not-database 挂载 agency-agents 类人格库、启用/drift 同步、团队场景模板、中文衍生目录 |
 | [`flow-templates.md`](flow-templates.md) | 流程模板中心（2026-08-20）：内置/我的模板、画布「另存为模板」、personaName 重绑与 LLM 降级 |
+| [`agent-factory.md`](agent-factory.md) | 智能体工厂（2026-11-08）：/factory 圈批智能体 → LLM 协作方案 → 确定性编译 FlowData → 反馈优化 → 一键落库直达画布 |
 | [`test-cases.md`](test-cases.md) | 测试用例目录 v2.0（331 条，2026-08-11）+ 执行态增量索引；历史测试报告在 `archive/testing/` |
 | [`e2e-test-plan.md`](e2e-test-plan.md) | 执行态 e2e 测试计划：Mock LLM 地基、Tier A-D 分层、spec 11~17 执行记录 |
 | [`product-review.md`](product-review.md) | 产品推敲（2026-08-22 快照）：定位、四个核心张力、旅程漏洞、竞品坐标、优先级总览 |

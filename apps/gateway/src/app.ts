@@ -9,6 +9,7 @@ import { agentLibraryTeamRoutes } from './routes/agent-library-teams.js'
 import { agentLibraryRoutes } from './routes/agent-library.js'
 import { flowTemplateRoutes } from './routes/flow-templates.js'
 import { flowGeneratorRoutes } from './routes/flow-generator.js'
+import { agentFactoryRoutes } from './routes/agent-factory.js'
 import { chatCancelRoutes, runCancelRoutes } from './routes/execution-cancel.js'
 import { runLiveRoutes } from './routes/execution-live.js'
 import { runMessageRoutes } from './routes/execution-message.js'
@@ -177,9 +178,7 @@ app.route('/api/v1/chats', chatRoutes)
  * route maps the platform-owned `agents` table 1:1 onto that single-agent
  * object shape (id/name/kind/roles/instructions/skills/visibility/concurrency/
  * model/runtime/owner/activity[{total,ok,fail}]/status/availability/summary +
- * the design's run-context + derived fields). This is a *new* gateway-owned
- * read surface — distinct from the legacy dispatch `/api/v1/dispatch/agents/*`
- * proxy below, which returns the snake_case `agent_daemons` join.
+ * the design's run-context + derived fields).
  */
 app.route('/api/v1/agents', agentsRoutes)
 
@@ -191,13 +190,7 @@ app.route('/api/v1/agents', agentsRoutes)
  */
 app.route('/api/v1/agents', agentInvokeRoutes)
 
-/**
- * Agent Template Library (one-click agent creation): static catalogue of
- * pre-configured agent templates + an `instantiate` endpoint that writes a
- * real `agents` row from a template. Mounted alongside `/api/v1/agents` so
- * the console's template gallery proxy can sit next to the agents proxy.
- */
-  // agent-templates 已退役（2026-08-23）：5 个预设翻译为 quickstart-library 人格，见 routes/agent-library.ts
+// agent-templates 已退役（2026-08-23）：预设翻译为 quickstart-library 人格，见 routes/agent-library.ts
 
 /**
  * Agent Library (docs/agent-library.md): registry-not-database 人格库目录 +
@@ -225,6 +218,12 @@ app.route('/api/v1/flow-templates', flowTemplateRoutes)
  * (CLI-first + HTTP insurance), one validator — no second implementation.
  */
 app.route('/api/v1/flow-generator', flowGeneratorRoutes)
+
+/**
+ * Agent Factory（docs/agent-factory.md）：圈选智能体 → LLM 协作方案 →
+ * 确定性编译 FlowData（不落库，满意后由控制台走标准 workflows 创建）。
+ */
+app.route('/api/v1/agent-factory', agentFactoryRoutes)
 
 /**
  * Execution cancellation (spec D5): POST /chats/:id/cancel and

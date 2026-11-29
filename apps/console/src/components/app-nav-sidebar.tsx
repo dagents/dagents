@@ -52,6 +52,7 @@ export function AppNavSidebar({
   const navItems: NavItem[] = [
     { href: '/', label: t('工作流'), icon: 'flows', exact: true },
     { href: '/agents', label: t('智能体'), icon: 'agents' },
+    { href: '/factory', label: t('工厂'), icon: 'lab' },
     { href: '/skills', label: t('技能'), icon: 'zap' },
     { href: '/terminal', label: t('终端'), icon: 'terminal' },
     { href: '/daemons', label: t('守护进程'), icon: 'daemons' },
