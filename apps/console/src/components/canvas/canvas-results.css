@@ -391,9 +391,13 @@
   border-color: var(--accent);
 }
 
-/* 挂起应答条（HumanInput P2 §6.6）—— prompt + 受控输入 + 继续按钮 */
+/* 挂起应答条（HumanInput P2 §6.6）—— prompt + 受控输入 + 继续按钮。
+ * 2026-11-08 溢出修复：prompt 曾是 flex:none 单行不收缩，长问题把输入框
+ * 和按钮顶出面板外（用户看到「没有应答入口」）。现 prompt 独占首行任意
+ * 换行（overflow-wrap 兜底无空格长串），输入+按钮固定第二行永不挤出。 */
 .canvas-awaiting-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0 12px 8px;
@@ -402,8 +406,14 @@
   border-radius: var(--radius-md);
   background: var(--note-bg);
 }
-.canvas-awaiting-prompt { font-size: var(--text-sm); color: var(--note-text); flex: none; }
-.canvas-awaiting-input { flex: 1; min-width: 120px; }
+.canvas-awaiting-prompt {
+  font-size: var(--text-sm);
+  color: var(--note-text);
+  flex: 1 1 100%;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.canvas-awaiting-input { flex: 1; min-width: 160px; }
 
 /* 终端视图（2026-09-22 去框运动终局 + 密度重构，面板作用域覆盖 ——
  * run-terminal.css 全局皮肤被 chat ProcessFold 共用，不动它避免跨面

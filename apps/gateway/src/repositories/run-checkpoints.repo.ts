@@ -75,13 +75,41 @@ export async function updateCheckpointStatus(
 }
 
 /** boot sweep 用：超时的挂起 checkpoint（deadline 已过仍未应答）。 */
-export async function listExpiredAwaiting(): Promise<
-  Array<{ run_id: string; flow_id: string }>
-> {
+export async function listExpiredAwaiting(): Promise<Array<{ run_id: string; flow_id: string }>> {
   const { records } = await runQuery<{ run_id: string; flow_id: string }>(
     `SELECT run_id, flow_id FROM run_checkpoints
       WHERE status = 'awaiting_input'
         AND (awaiting->>'deadlineAt')::timestamptz < NOW()`,
   )
   return records
+}
+
+/**
+ * 持久挂起轨（画布/answer）的应答窗毫秒数。缺省 24h——与聊天内存轨的
+ * HUMAN_INPUT_TIMEOUT_MS（5min，挂的是进程内 Promise，必须短）不同，
+ * 持久轨状态在 DB，红线 ADR 的短超时理由不适用；人工验收本就该给人
+ * 充分时间。坏值/非正数回退缺省（deadline 为 NaN 会让 answer 永不过期）。
+ */
+export function checkpointAwaitingWindowMs(): number {
+  const raw = Number(process.env.HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS ?? 86_400_000)
+  return Number.isFinite(raw) && raw > 0 ? raw : 86_400_000
+}
+
+/**
+ * 运行期自愈：应答窗超时的挂起 run 收敛为 failed + checkpoint terminal
+ * （boot sweep 的运行期兄弟——此前只有网关重启才收敛，长活网关会让用户
+ * 无限期卡在「待输入」死胡同：应答 409、resume 又拒绝 awaiting 状态）。
+ * 幂等（WHERE 带旧状态），收敛后面板轮询到 failed 终态即翻红。
+ */
+export async function convergeExpiredAwaitingRun(runId: string): Promise<void> {
+  await runQuery(
+    `UPDATE runs SET status = 'failed', finished_at = NOW()
+      WHERE id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
+  )
+  await runQuery(
+    `UPDATE run_checkpoints SET status = 'terminal', updated_at = NOW()
+      WHERE run_id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
+  )
 }

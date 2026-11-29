@@ -25,6 +25,7 @@ import { buildWarmCacheSeed } from './warm-cache.js'
 import { runLineageChain, lineageTokensSpent } from '../lineage.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { makePersistentHumanInputResolver, makeCheckpointHook } from './resume-execution.js'
+import { checkpointAwaitingWindowMs } from '../repositories/run-checkpoints.repo.js'
 import { recordAudit } from '../audit.js'
 import { executionRegistry, type ExecutionHandle } from '../execution-registry.js'
 import {
@@ -638,19 +639,18 @@ workflowsRoutes.post('/:id/run', async (c) => {
       // 2026-10-07 R3：经 toRunStatus 单源（cancelled→stopped 写新，指标
       // 标签自动带新词——recordRunFinished 的 status 字符串透传）。
       recordRunFinished(
-        result.status === 'awaiting'
-          ? 'awaiting_input'
-          : toRunStatus(result.status).status,
+        result.status === 'awaiting' ? 'awaiting_input' : toRunStatus(result.status).status,
       )
       // journal 收口（R7）：flush delta 微批（write-behind 尾部落库）。
       journal.close()
     }
     // 持久挂起（P2 §6.3）：不判失败 —— checkpoint awaiting + runs awaiting_input
     if (result.status === 'awaiting' && result.awaiting) {
-      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖
-      const deadlineAt = new Date(
-        Date.now() + Number(process.env.HUMAN_INPUT_TIMEOUT_MS ?? 300_000),
-      ).toISOString()
+      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖。
+      // 应答窗用持久轨专属缺省 24h（checkpointAwaitingWindowMs）——此前的
+      // HUMAN_INPUT_TIMEOUT_MS(5min) 是聊天内存轨的值，人工验收等 6 分钟
+      // 就死胡同（answer 409 + resume 拒绝 awaiting 态）。
+      const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
       checkpointHook.suspend({ ...result.awaiting, deadlineAt })
       runStatus = 'awaiting_input'
     }
@@ -729,14 +729,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
           ? JSON.stringify({ ...frozenAgents, sessions: collectRunSessions(runId) })
           : null,
         // 2026-10-07 R8（§3.6(c)）：run 级模型快照 { [nodeId]: resolvedModel }。
-        modelsJson:
-          (() => {
-            const modelsMap: Record<string, string> = {}
-            for (const en of result.executedNodes) {
-              if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
-            }
-            return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
-          })(),
+        modelsJson: (() => {
+          const modelsMap: Record<string, string> = {}
+          for (const en of result.executedNodes) {
+            if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
+          }
+          return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
+        })(),
       })
     } catch (err) {
       log.warn('persist runs row failed, spans still written below', {
@@ -820,15 +819,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
         // Langfuse 导出器的 status 是四词联合（观测侧历史形状）：R3 新词
         // 就近归一（stopped→cancelled；awaiting_input→running；有产出的
         // 非纯成功→failed——Langfuse 只是观测投影，终态真相在 runs 行）。
-        status: (
-          runStatus === 'stopped'
-            ? 'cancelled'
-            : runStatus === 'awaiting_input'
-              ? 'running'
-              : runStatus === 'completed'
-                ? 'completed'
-                : 'failed'
-        ) as 'running' | 'completed' | 'failed' | 'cancelled',
+        status: (runStatus === 'stopped'
+          ? 'cancelled'
+          : runStatus === 'awaiting_input'
+            ? 'running'
+            : runStatus === 'completed'
+              ? 'completed'
+              : 'failed') as 'running' | 'completed' | 'failed' | 'cancelled',
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         input: data.input ?? null,
@@ -882,11 +879,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
   // 清单（含挂起分支——HumanInput 中断也交付已完成部分；R6 需求 3）。
   // 引擎视角投影（success 过滤、无 flow 语境 → subflowName 恒 null）；
   // 读面（node-spans 投影）与 runs.output 语义均不变（§①-5 / §⑤-6）。
-  const deliverables = buildRunDeliverables(
-    result.executedNodes,
-    nodeLabelById,
-    nodeTypeById,
-  )
+  const deliverables = buildRunDeliverables(result.executedNodes, nodeLabelById, nodeTypeById)
   deliverablesCounter.inc(deliverables.length, { source: 'response' })
 
   if (runStatus === 'awaiting_input' && result.awaiting) {
