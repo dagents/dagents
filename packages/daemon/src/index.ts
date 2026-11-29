@@ -4,7 +4,8 @@
  * Public surface:
  *   - `runDaemon(opts)`    start the register→heartbeat→claim→execute loop
  *   - `DispatchClient`     raw HTTP client for the dispatch protocol
- *   - `defaultBackendFactory`  claude-backed factory (the only MVP adapter)
+ *   - `defaultBackendFactory`  CLI backend factory shared with the inline path
+ *                              (all adapters from `@dagents/agent-adapters`)
  *
  * The CLI entrypoint lives in `cli.ts` (bin: `mil-daemon`).
  */

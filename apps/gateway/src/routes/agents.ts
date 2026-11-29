@@ -49,15 +49,6 @@ import { UUID_RE } from '../lib/http.js'
  * the raw `owner_id` text (never blank — the design's `负责人` prop-row
  * always renders a value).
  *
- * This is a *new* gateway-owned read surface — it is NOT the legacy dispatch
- * `/api/v1/dispatch/agents/*` proxy (which returns the snake_case
- * `agent_daemons` join). It currently has **no consumer**: the console's
- * agent-detail page still dials the dispatch proxy
- * (`/api/v1/dispatch/agents/:id`), and the agents list page still dials
- * `/api/v1/dispatch/agents`. The console will migrate to this route under
- * M5; until then these routes are read by the acceptance test only. (Consumer
- * migration tracked under M5.)
- *
  * All reads are parameterised raw SQL via the repositories layer, returning
  * the standard `{ success, data }` envelope. No filters are pushed into SQL —
  * the catalogue is small for MVP so kind/status/role filtering happens

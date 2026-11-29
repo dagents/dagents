@@ -16,9 +16,6 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/',
   useRouter: () => ({ push: vi.fn() }),
 }))
-vi.mock('@/components/chat-nav-sidebar', () => ({
-  ChatNavSidebar: () => <div data-testid="sidebar" />,
-}))
 vi.mock('@/components/app-nav-sidebar', () => ({
   AppNavSidebar: () => <div data-testid="app-sidebar" />,
 }))

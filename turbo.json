@@ -10,8 +10,8 @@
     "GATEWAY_PORT",
     "MIL_FAKE_CLAUDE_ARGV",
     "MIL_FAKE_CLAUDE_MODE",
-    "END_EVIDENCE_PATH",
-    "M67_EVIDENCE_PATH"
+    "MIL_FAKE_CODEX_MODE",
+    "MIL_FAKE_CODEX_FIXTURE"
   ],
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },

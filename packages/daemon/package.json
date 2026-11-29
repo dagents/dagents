@@ -22,7 +22,8 @@
   "dependencies": {
     "@dagents/contracts": "workspace:*",
     "@dagents/agent-adapters": "workspace:*",
-    "@dagents/shared": "workspace:*"
+    "@dagents/shared": "workspace:*",
+    "@opentelemetry/api": "^1.9.0"
   },
   "devDependencies": {
     "tsup": "^8.0.0",
