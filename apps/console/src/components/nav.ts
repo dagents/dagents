@@ -25,8 +25,6 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/agents', label: '智能体', icon: 'agents', keywords: 'agent agents' },
   { href: '/factory', label: '工厂', icon: 'lab', keywords: 'factory team' },
   { href: '/skills', label: '技能', icon: 'zap', keywords: 'skill skills' },
-  { href: '/terminal', label: '终端', icon: 'terminal', keywords: 'terminal shell' },
-  { href: '/daemons', label: '守护进程', icon: 'daemons', keywords: 'daemon daemons' },
 ]
 
 /**

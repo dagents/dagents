@@ -21,6 +21,7 @@ import { createSeedContext, type SeedContext } from './helpers/seed'
  *   UC-SET-03  用量与成本          ✅ implemented  (2026-08-22 方案 D 账单页，live /api/usage/summary)
  *   UC-SET-04  配置通知            ✅ implemented  (tab exposed, read-only shell)
  *   UC-SET-05  规划中              ✅ implemented  (2026-08-22 方案 F：原 预算配额/账户团队/危险区 三个占位 tab 收拢)
+ *   UC-SET-CLI CLI 运行时          ✅ implemented  (2026-11：kind 收敛到 claude / openclaw，表只剩两行)
  *
  * Tally: 6 ✅ / 0 ⚠️ / 0 ❌. All six cases are real `test()`s with assertions
  * on visible elements (tab labels, tab switching, section content).
@@ -141,6 +142,37 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     for (const header of ['名称', '类型', 'Base URL', '默认模型', '状态', '操作']) {
       await expect(section.locator('th').filter({ hasText: header })).toBeVisible()
     }
+  })
+
+  // ── CLI 运行时 tab (✅ implemented；2026-11 kind 收敛) ─────────────────────
+  test('UC-SET-CLI: CLI 运行时 tab lists exactly the two supported kinds with live install status', async ({
+    page,
+  }) => {
+    const tablist = page.getByRole('tablist', { name: '设置分组' })
+    const runtimesTab = tablist.getByRole('tab', { name: 'CLI 运行时', exact: true })
+
+    await runtimesTab.click()
+    await expect(runtimesTab).toHaveAttribute('aria-selected', 'true')
+
+    const section = page.getByRole('region', { name: 'CLI 运行时' })
+    await expect(section).toBeVisible()
+    await expect(section.getByText('CLI 运行时', { exact: true })).toBeVisible()
+    // 已安装计数胶囊只在检测回合（GET /api/v1/cli-runtimes）落地后渲染
+    await expect(section.getByText(/\d+ 个已安装/)).toBeVisible({ timeout: 15_000 })
+
+    // 表行 = 受支持的两类（claude / openclaw），不再罗列已退役的适配器 kind
+    const rows = section.locator('tbody tr')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.nth(0)).toContainText('Claude')
+    await expect(rows.nth(1)).toContainText('OpenClaw')
+    for (const row of await rows.all()) {
+      await expect(row.locator('.status')).toHaveText(/^(已安装|未安装)$/)
+    }
+    // 列：名称 / 二进制 / 协议 / 状态 / 说明（「分组」列随多组 kind 目录移除）
+    for (const header of ['名称', '二进制', '协议', '状态', '说明']) {
+      await expect(section.getByRole('columnheader', { name: header })).toBeVisible()
+    }
+    await expect(section.getByRole('columnheader', { name: '分组' })).toHaveCount(0)
   })
 
   // ── UC-SET-02: 配置默认模型 (✅ implemented, read-only shell) ─────────────

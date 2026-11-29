@@ -7,7 +7,7 @@
  * 三块视图：总览卡（成本/token/未计价 token/事件数）、按天条形（纯 div
  * 宽度百分比，不引图表库）、按 Agent / 按 Flow 两张表。7/30/90 天窗口
  * 切换。所有数字为 gateway 聚合的实测值 —— 前端零折算（旧 flat $0.01/1k
- * 估算层已删，见 agents-catalog.ts deriveCost）。
+ * 估算层已删，2026-08-22 方案 D）。
  *
  * 「未计价」= 写入时单价未知的 token（usage_events.priced=false），
  * 价格表补齐后可回算重定价 —— 单列展示，绝不并入成本冒充实测。

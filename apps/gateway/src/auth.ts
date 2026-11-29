@@ -2,7 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import type { Context } from 'hono'
 
 /**
- * Gateway programmatic auth — API key + daemon token helpers.
+ * Gateway programmatic auth — API key helpers.
  *
  * Login/SSO was removed: the gateway is a local-machine service and runs open
  * by default. These helpers keep the optional `GATEWAY_API_KEY` bearer gate
@@ -13,11 +13,6 @@ import type { Context } from 'hono'
 /** The env-held API key for programmatic access (scripts, CI). */
 export function gatewayApiKey(): string {
   return process.env.GATEWAY_API_KEY ?? ''
-}
-
-/** The token required to register new daemons. */
-export function daemonRegisterToken(): string {
-  return process.env.DAEMON_REGISTER_TOKEN ?? ''
 }
 
 /** True when the optional `GATEWAY_API_KEY` gate is configured. */

@@ -457,7 +457,7 @@ describe('agent library routes — 生命周期边界（dev Postgres）', () => 
     const res = await req(`/api/v1/agent-library/${EDGE_LIB_ID}/instantiate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'codex', name: '自定义名' }),
+      body: JSON.stringify({ kind: 'openclaw', name: '自定义名' }),
     })
     expect(res.status).toBe(201)
     const { data } = (await res.json()) as { data: { id: string } }
@@ -466,7 +466,7 @@ describe('agent library routes — 生命周期边界（dev Postgres）', () => 
       `SELECT kind, name FROM agents WHERE id = $1::uuid`,
       [data.id],
     )
-    expect(records[0]).toMatchObject({ kind: 'codex', name: '自定义名' })
+    expect(records[0]).toMatchObject({ kind: 'openclaw', name: '自定义名' })
   })
 
   it('detail reports instantiated state; upstream edit → upstream-updated; reimport w/o confirm succeeds', async () => {

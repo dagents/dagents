@@ -7,7 +7,6 @@ import {
   seedPlatformAgent,
   resetMockLlm,
   setMockLlmScript,
-  DISPATCH_BASE,
   type SeedContext,
 } from './helpers/seed'
 import { linearFlow, parallelFlow, llmNode, platformAgentNode } from './helpers/flow-builder'
@@ -24,6 +23,8 @@ import { linearFlow, parallelFlow, llmNode, platformAgentNode } from './helpers/
  *  - UI-04（Chat 页 FlowSelector 绑定 flow → 发送走流）：2026-11 随 Chat
  *    会话面退役删除 —— flow 不再「绑定到会话」，运行入口是列表「运行」/
  *    画布。UI-05 同批改走画布旁观（见该用例注释）。
+ *  - UI-08（Daemons 注册/心跳/删除）：2026-11 随 daemon 舰队退役删除 ——
+ *    dispatch API 已不存在。
  */
 
 test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
@@ -141,34 +142,5 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     // 节点名 span 带 title={nodeId}（26-run-deliverables 同款定位）
     await expect(page.locator('.canvas-delv-name[title="sum"]')).toBeVisible()
     await expect(page.locator('.canvas-deliverables-card')).toContainText('UI05-FINAL-汇总')
-  })
-
-  test('UI-08: Daemons 注册/心跳/删除（激活 06-daemons 可测部分）', async ({ request }) => {
-    // 注册（真实 dispatch API 路径）
-    const reg = await request.post(`${DISPATCH_BASE}/daemons/register`, {
-      data: {
-        daemonLabel: `e2e-ui08-${Date.now()}`,
-        capabilities: [{ agentType: 'claude', tags: ['e2e'] }],
-      },
-    })
-    expect(reg.status()).toBe(200)
-    const regBody = await reg.json()
-    const daemonId = regBody.data?.daemonId as string
-    ctx.daemonIds.push(daemonId)
-    expect(daemonId).toBeTruthy()
-
-    // 列表可见
-    const list = await request.get(`${DISPATCH_BASE}/daemons`)
-    expect(list.status()).toBe(200)
-    const ids = ((await list.json()).data?.daemons ?? []).map((d: { id: string }) => d.id)
-    expect(ids).toContain(daemonId)
-
-    // 删除生效
-    const del = await request.delete(`${DISPATCH_BASE}/daemons/${daemonId}`)
-    expect([200, 204]).toContain(del.status())
-    const list2 = await request.get(`${DISPATCH_BASE}/daemons`)
-    const ids2 = ((await list2.json()).data?.daemons ?? []).map((d: { id: string }) => d.id)
-    expect(ids2).not.toContain(daemonId)
-    ctx.daemonIds = ctx.daemonIds.filter((id) => id !== daemonId)
   })
 })

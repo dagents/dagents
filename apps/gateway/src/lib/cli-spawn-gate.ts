@@ -10,7 +10,7 @@
  * 等待超 5s 打 warn（背压可见）。每个 agent 进程自带 inactivity 看门狗
  * （300s 无输出收敛），闸内等待者不会永久排队——上游 run 总会结束。
  *
- * daemon / remote 型执行不经本闸（进程不在 gateway 侧起）。
+ * 所有本机 CLI 执行都经本闸。
  */
 
 import { createLogger } from '@dagents/shared'

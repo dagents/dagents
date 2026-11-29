@@ -186,9 +186,8 @@
 .settings-providers .col-type { width: 14%; }
 .settings-providers .col-url { width: 22%; }
 .settings-providers .col-model { width: 16%; }
-.settings-runtimes .col-name { width: 18%; }
-.settings-runtimes .col-binary { width: 16%; }
-.settings-runtimes .col-proto { width: 12%; }
-.settings-runtimes .col-group { width: 10%; }
+.settings-runtimes .col-name { width: 22%; }
+.settings-runtimes .col-binary { width: 20%; }
+.settings-runtimes .col-proto { width: 14%; }
 .col-status { width: 12%; }
 .col-actions { text-align: right; }

@@ -260,7 +260,7 @@ describe('阵容记忆（dagents.factory.v1）', () => {
       picked: [
         { selKey: 'lib:forged', kind: 'library', id: 'a/one', name: '一', emoji: '🎨' },
         { kind: 'agents', id: 'agt-1', name: '本地 Agent' },
-        { kind: 'daemon', id: 'd/1', name: '未知来源' },
+        { kind: 'bot', id: 'd/1', name: '未知来源' },
         { kind: 'library', name: '缺 id' },
         { kind: 'library', id: 'a/noname' },
         'garbage',

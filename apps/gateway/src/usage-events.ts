@@ -17,7 +17,6 @@
 import { randomUUID } from 'node:crypto'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
-import { computeCost } from './pricing.js'
 import { UUID_RE } from './lib/http.js'
 
 const log = createLogger({ svc: 'gateway:usage-events' })
@@ -180,41 +179,4 @@ export function rollupPrimaryModel(
     if (!best || spent > best.tokens) best = { model: n.resolvedModel, tokens: spent }
   }
   return best?.model ?? null
-}
-
-/** Rollup of a dispatch task's per-model usage (`Record<model, TokenUsage>`). */
-export interface DispatchUsageRollup {
-  usage: FlatUsage
-  /** Sum of per-model computed costs; null when any model is unpriced. */
-  cost: number | null
-}
-
-/**
- * Aggregate a daemon-reported per-model usage map into one billing blob
- * (方案 D c 路径)。Per-model cost comes from `pricing.ts`（覆写优先）；
- * 任一模型无价 → cost=null（priced=false）。Per-model 明细仍留在
- * `dispatch_tasks.usage`（task_id 可回查），无需在事件里冗余。
- */
-export function aggregateModelUsage(
-  usage: Record<string, unknown> | undefined | null,
-): DispatchUsageRollup {
-  const flat: FlatUsage = { inputTokens: 0, outputTokens: 0 }
-  if (!usage || typeof usage !== 'object') return { usage: flat, cost: null }
-  let cost: number | null = 0
-  for (const [model, raw] of Object.entries(usage)) {
-    if (!raw || typeof raw !== 'object') continue
-    const u = raw as { inputTokens?: unknown; outputTokens?: unknown }
-    const input = typeof u.inputTokens === 'number' && Number.isFinite(u.inputTokens) ? u.inputTokens : 0
-    const output = typeof u.outputTokens === 'number' && Number.isFinite(u.outputTokens) ? u.outputTokens : 0
-    flat.inputTokens += input
-    flat.outputTokens += output
-    const modelCost = computeCost({ inputTokens: input, outputTokens: output }, model)
-    if (modelCost == null) {
-      // Any unpriced model poisons the sum — report tokens only.
-      cost = null
-    } else if (cost != null) {
-      cost += modelCost
-    }
-  }
-  return { usage: flat, cost }
 }

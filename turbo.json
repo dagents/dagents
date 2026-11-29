@@ -9,9 +9,7 @@
     "LOG_LEVEL",
     "GATEWAY_PORT",
     "MIL_FAKE_CLAUDE_ARGV",
-    "MIL_FAKE_CLAUDE_MODE",
-    "MIL_FAKE_CODEX_MODE",
-    "MIL_FAKE_CODEX_FIXTURE"
+    "MIL_FAKE_CLAUDE_MODE"
   ],
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },

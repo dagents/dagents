@@ -10,13 +10,13 @@
  *   ?   — This help dialog
  *   G A — Go to Agents
  *   G F — Go to Flows
- *   G D — Go to Daemons
  *   G S — Go to Settings
  *   G H — Go to Home
  *
  * The chat-composer keys (⏎ send / ⇧⏎ newline / @ command menu / N new chat)
  * were dropped together with the chat surface (2026-11) — a help dialog must
- * not advertise shortcuts that no longer exist.
+ * not advertise shortcuts that no longer exist. Same for `G D` (Daemons),
+ * which left with the daemon fleet (2026-11).
  */
 
 import { useEffect, useState } from 'react'
@@ -36,7 +36,6 @@ const SHORTCUTS: readonly ShortcutDef[] = [
   { keys: 'G H', action: '前往首页', group: '导航' },
   { keys: 'G A', action: '前往 Agent', group: '导航' },
   { keys: 'G F', action: '前往 Flow', group: '导航' },
-  { keys: 'G D', action: '前往 Daemon', group: '导航' },
   { keys: 'G S', action: '前往设置', group: '导航' },
 ] as const
 

@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import { parseRunLiveBlock, createRunLiveParser } from '@/lib/run-live-protocol'
 
-/** run-live SSE 协议解析测试 —— 与 shell-protocol.test 同族：分块边界、
- *  多帧挤 chunk、keepalive、畸形载荷都是出过契约 bug 的缝。 */
+/** run-live SSE 协议解析测试 —— 分块边界、多帧挤 chunk、keepalive、
+ *  畸形载荷都是出过契约 bug 的缝。 */
 
 describe('parseRunLiveBlock', () => {
   it('hello 块解析（含 replay 数组）', () => {

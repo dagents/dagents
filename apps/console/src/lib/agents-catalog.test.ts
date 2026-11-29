@@ -1,253 +1,278 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
+  ACTIVITY_BUCKET_COUNT,
+  AGENT_KINDS,
+  type AgentDto,
+  type CatalogAgent,
   type AgentFilters,
+  DEFAULT_AGENT_KIND,
   NO_FILTERS,
+  UNSUPPORTED_KIND,
+  deriveAvailability,
   deriveStatus,
-  deriveLoad,
-  deriveCost,
-  deriveKpis,
+  fetchAgentDetail,
+  fetchAgents,
   filterAgents,
-  mapRowToCatalogAgent,
-  normalizeKind,
-  parseCapability,
-  sumUsageTokens,
-  eventToLogLine,
+  isSupportedKind,
+  kindBinary,
+  kindLabel,
+  mapDtoToCatalogAgent,
+  normalizeActivityBuckets,
+  resolveKind,
 } from './agents-catalog'
 
 /**
- * Pure-mapper unit tests for the agents catalogue (M5a.2 / P1.10.T4).
+ * Pure-mapper unit tests for the agents catalogue.
  *
- * These target the domain logic that turns raw dispatch rows into the catalogue
- * model — no network, no React, no DB. Keeping them pure (and in vitest's node
- * environment, matching sse.test.ts) means they run in milliseconds and pin
- * the status/load/cost derivation the view depends on.
+ * These target the domain logic that turns gateway DTOs into the catalogue
+ * model — no network (fetch is stubbed), no React, no DB. The 2026-11 contract
+ * is pinned here: the agent object is the `agents` row's own columns, kinds
+ * are `claude` / `openclaw`, and legacy rows with a retired kind surface as
+ * the explicit unsupported marker (never normalised into a runnable kind).
  */
 
-const baseRow = {
-  id: 'agent-1',
-  name: 'reader-04',
-  kind: 'claude',
-  capability_descriptor: {
+/** One gateway DTO — the complete field set `GET /api/v1/agents[/:id]` sends. */
+function dto(overrides: Partial<AgentDto> = {}): AgentDto {
+  return {
+    id: 'agent-1',
     name: 'reader-04',
+    kind: 'claude',
+    roles: ['reader', 'analysis'],
+    instructions: '阅读论文并抽取核心论点。',
+    skills: ['agent-reach'],
+    visibility: 'workspace',
+    concurrency: 1,
+    model: '',
+    runtime: '',
+    owner: 'local',
+    activity: [],
+    status: 'idle',
+    availability: 'online',
     summary: '阅读论文并抽取核心论点。',
+    flow: null,
     inputSchema: '{pdf_uri}',
     outputSchema: '{summary}',
-    tags: ['reader', 'analysis'],
-  },
-  executable_path: 'claude',
-  visibility: 'private',
-  created_at: '2026-07-09T10:00:00Z',
-  daemon_label: 'daemon-09',
-  daemon_status: 'online',
-  last_heartbeat_at: '2026-07-09T10:00:00Z',
-  daemon_capabilities: [{ agentType: 'claude', tags: ['gpu', 'ap-northeast'] }],
-  task_id: 'task-1',
-  run_id: 'R-8821',
-  task_status: 'running',
-  usage: { claude: { inputTokens: 12000, outputTokens: 3400 } },
-  duration_ms: null,
-  task_created_at: '2026-07-09T09:55:00Z',
-  finished_at: null,
-} as const
+    created: '2026-07-09T10:00:00Z',
+    lastActiveDays: 0,
+    runCount: 0,
+    failCount: 0,
+    capability: {
+      summary: '阅读论文并抽取核心论点。',
+      tags: ['reader', 'analysis'],
+      inputSchema: '{pdf_uri}',
+      outputSchema: '{summary}',
+    },
+    ...overrides,
+  }
+}
 
-describe('normalizeKind', () => {
-  it('passes through known kinds', () => {
-    expect(normalizeKind('prompt')).toBe('prompt')
-    expect(normalizeKind('claude')).toBe('claude')
-    expect(normalizeKind('codex')).toBe('codex')
-    expect(normalizeKind('remote')).toBe('remote')
-    // New 18-kind set: a few of the added kinds are now known (not remapped).
-    expect(normalizeKind('copilot')).toBe('copilot')
-    expect(normalizeKind('qwen')).toBe('qwen')
-    expect(normalizeKind('hermes')).toBe('hermes')
-    expect(normalizeKind('kiro')).toBe('kiro')
-    expect(normalizeKind('traecli')).toBe('traecli')
+function agent(overrides: Partial<AgentDto> = {}): CatalogAgent {
+  return mapDtoToCatalogAgent(dto(overrides))
+}
+
+describe('kind catalogue', () => {
+  it('lists exactly the two kinds the platform can run, each with a binary', () => {
+    expect(AGENT_KINDS.map((m) => m.kind)).toEqual(['claude', 'openclaw'])
+    for (const m of AGENT_KINDS) expect(m.binary.length).toBeGreaterThan(0)
+    expect(DEFAULT_AGENT_KIND).toBe('claude')
   })
 
-  it('is case-insensitive', () => {
-    expect(normalizeKind('Claude')).toBe('claude')
-    expect(normalizeKind('CODEX')).toBe('codex')
-    expect(normalizeKind('Copilot')).toBe('copilot')
-  })
-
-  it('maps unknown kinds to remote', () => {
-    expect(normalizeKind('Gemini')).toBe('remote')
-    expect(normalizeKind('something-new')).toBe('remote')
-    expect(normalizeKind('')).toBe('remote')
+  it('isSupportedKind mirrors the gateway whitelist (case-sensitive, own property)', () => {
+    expect(isSupportedKind('claude')).toBe(true)
+    expect(isSupportedKind('openclaw')).toBe(true)
+    // Retired adapter kinds, the legacy non-CLI kinds, and look-alikes.
+    for (const k of [
+      'codex',
+      'qwen',
+      'copilot',
+      'gemini',
+      'prompt',
+      'remote',
+      'Claude',
+      'claude ',
+      'toString',
+      'constructor',
+    ]) {
+      expect(isSupportedKind(k)).toBe(false)
+    }
+    expect(isSupportedKind(undefined)).toBe(false)
+    expect(isSupportedKind(42)).toBe(false)
   })
 })
 
-describe('parseCapability', () => {
-  it('returns the object as-is when already parsed', () => {
-    const cap = { name: 'x', tags: ['reader'] }
-    expect(parseCapability(cap)).toBe(cap)
+describe('resolveKind', () => {
+  it('passes supported kinds through', () => {
+    expect(resolveKind('claude')).toBe('claude')
+    expect(resolveKind('openclaw')).toBe('openclaw')
   })
 
-  it('parses a JSON string descriptor', () => {
-    const cap = parseCapability('{"name":"x","tags":["reader"]}')
-    expect(cap).toEqual({ name: 'x', tags: ['reader'] })
+  it('maps every other stored kind to the explicit unsupported marker — never a runnable kind', () => {
+    expect(resolveKind('codex')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind('qwen')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind('gemini')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind('something-new')).toBe(UNSUPPORTED_KIND)
+    // The legacy non-CLI kinds are no longer runnable either.
+    expect(resolveKind('prompt')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind('remote')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind('')).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind(undefined)).toBe(UNSUPPORTED_KIND)
+    expect(resolveKind(null)).toBe(UNSUPPORTED_KIND)
   })
 
-  it('returns {} for invalid JSON / non-objects', () => {
-    expect(parseCapability('not json')).toEqual({})
-    expect(parseCapability(null)).toEqual({})
-    expect(parseCapability(42)).toEqual({})
+  it('kindLabel / kindBinary: catalogue label for supported kinds, neutral text otherwise', () => {
+    expect(kindLabel('claude')).toBe('Claude')
+    expect(kindLabel('openclaw')).toBe('OpenClaw')
+    expect(kindLabel(UNSUPPORTED_KIND)).toBe('不支持的类型')
+    expect(kindBinary('claude')).toBe('claude')
+    expect(kindBinary('openclaw')).toBe('openclaw')
+    expect(kindBinary(UNSUPPORTED_KIND)).toBe('')
   })
 })
 
 describe('deriveStatus', () => {
-  it('maps running task → running', () => {
-    expect(deriveStatus('running', 'online')).toBe('running')
+  it('keeps the stored lifecycle statuses', () => {
+    expect(deriveStatus('running')).toBe('running')
+    expect(deriveStatus('queued')).toBe('queued')
+    expect(deriveStatus('idle')).toBe('idle')
+    expect(deriveStatus('failed')).toBe('failed')
+    expect(deriveStatus('paused')).toBe('paused')
+    expect(deriveStatus('done')).toBe('done')
   })
 
-  it('maps queued and claimed → queued', () => {
-    expect(deriveStatus('queued', 'online')).toBe('queued')
-    expect(deriveStatus('claimed', 'online')).toBe('queued')
-  })
-
-  it('maps failed → failed', () => {
-    expect(deriveStatus('failed', 'online')).toBe('failed')
-  })
-
-  it('maps completed → idle (finished, awaiting work)', () => {
-    expect(deriveStatus('completed', 'online')).toBe('idle')
-    expect(deriveStatus('done', 'online')).toBe('idle')
-  })
-
-  it('maps no task → idle', () => {
-    expect(deriveStatus(null, 'online')).toBe('idle')
-    expect(deriveStatus(null, null)).toBe('idle')
+  it('reads an unknown or missing value as idle', () => {
+    expect(deriveStatus('archived-ish')).toBe('idle')
+    expect(deriveStatus('')).toBe('idle')
+    expect(deriveStatus(undefined)).toBe('idle')
+    expect(deriveStatus(null)).toBe('idle')
   })
 })
 
-describe('deriveLoad', () => {
-  it('returns 0 for idle/terminal tasks', () => {
-    expect(deriveLoad(null, null)).toBe(0)
-    expect(deriveLoad('completed', 1000)).toBe(0)
-    expect(deriveLoad('failed', 1000)).toBe(0)
-  })
-
-  it('returns 10 for queued/claimed', () => {
-    expect(deriveLoad('queued', null)).toBe(10)
-    expect(deriveLoad('claimed', null)).toBe(10)
-  })
-
-  it('ramps with elapsed time for running, capped past 10min', () => {
-    expect(deriveLoad('running', 0)).toBe(30) // 0 min → 30
-    expect(deriveLoad('running', 60_000)).toBe(37) // 1 min → ~37
-    expect(deriveLoad('running', 600_000)).toBeGreaterThanOrEqual(90) // 10 min → ~95
-    // Past 10min the min(·,10) clamp holds the ramp at 95 — it never reaches 99
-    // from elapsed alone (99 is reserved for the no-elapsed default + extra).
-    expect(deriveLoad('running', 60_000 * 60)).toBe(95) // 1h → clamped 95
-  })
-
-  it('returns 50 for running with no elapsed', () => {
-    expect(deriveLoad('running', null)).toBe(50)
+describe('deriveAvailability', () => {
+  it('only an explicit online reads online — presence is never invented', () => {
+    expect(deriveAvailability('online')).toBe('online')
+    expect(deriveAvailability('offline')).toBe('offline')
+    expect(deriveAvailability('draining')).toBe('offline')
+    expect(deriveAvailability('')).toBe('offline')
+    expect(deriveAvailability(undefined)).toBe('offline')
   })
 })
 
-describe('deriveCost', () => {
-  it('returns null when there is no usage / no real cost', () => {
-    expect(deriveCost(null)).toBeNull()
-    expect(deriveCost({})).toBeNull()
-    // Per-model token maps carry no price info — token counts alone must not
-    // fabricate a cost anymore (flat $0.01/1k proxy removed, 方案 D).
-    expect(deriveCost({ claude: { inputTokens: 12000, outputTokens: 3400 } })).toBeNull()
+describe('normalizeActivityBuckets', () => {
+  it('always returns exactly the fixed 30-day window', () => {
+    expect(normalizeActivityBuckets([])).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    expect(normalizeActivityBuckets(undefined)).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    expect(normalizeActivityBuckets([{ total: 3, fail: 1 }])).toHaveLength(ACTIVITY_BUCKET_COUNT)
   })
 
-  it('returns null for a non-numeric cost field', () => {
-    expect(deriveCost({ cost: 'not-a-number' })).toBeNull()
-    expect(deriveCost({ cost: -1 })).toBeNull()
+  it('left-aligns the stored buckets and zero-pads the trailing days', () => {
+    const buckets = normalizeActivityBuckets([
+      { total: 3, fail: 1 },
+      { total: 2, ok: 2, fail: 0 },
+    ])
+    expect(buckets[0]).toEqual({ total: 3, ok: 2, fail: 1 }) // ok derived as total - fail
+    expect(buckets[1]).toEqual({ total: 2, ok: 2, fail: 0 }) // stored ok wins
+    expect(buckets.slice(2).every((b) => b.total === 0 && b.fail === 0)).toBe(true)
   })
 
-  it('passes through a real measured cost stamped in usage.cost', () => {
-    expect(deriveCost({ cost: 0.153 })).toBe('$0.15')
+  it('keeps only the most recent 30 when more are stored', () => {
+    const raw = Array.from({ length: 40 }, (_, i) => ({ total: i + 1, fail: 0 }))
+    const buckets = normalizeActivityBuckets(raw)
+    expect(buckets).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    expect(buckets[0]!.total).toBe(11) // entries 1..10 dropped
+    expect(buckets[29]!.total).toBe(40)
+  })
+
+  it('tolerates malformed entries without throwing', () => {
+    const buckets = normalizeActivityBuckets([
+      null,
+      'x',
+      { total: 'many', fail: -3 },
+      { total: 2.9, fail: 5 },
+      {},
+    ])
+    expect(buckets).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    // invalid numbers read as 0; fail never exceeds total; totals are floored
+    expect(buckets[0]).toEqual({ total: 0, ok: 0, fail: 0 })
+    expect(buckets[1]).toEqual({ total: 2, ok: 0, fail: 2 })
+    expect(buckets[2]).toEqual({ total: 0, ok: 0, fail: 0 })
   })
 })
 
-describe('sumUsageTokens', () => {
-  it('sums input + output across all model entries', () => {
-    expect(
-      sumUsageTokens({ claude: { inputTokens: 100, outputTokens: 50 }, codex: { inputTokens: 10 } }),
-    ).toBe(160)
-  })
-
-  it('returns 0 for non-objects', () => {
-    expect(sumUsageTokens(null)).toBe(0)
-    expect(sumUsageTokens('x')).toBe(0)
-    expect(sumUsageTokens(42)).toBe(0)
-  })
-})
-
-describe('mapRowToCatalogAgent', () => {
-  it('maps a full running row', () => {
-    const a = mapRowToCatalogAgent({ ...baseRow })
+describe('mapDtoToCatalogAgent', () => {
+  it('maps the agents-row columns 1:1 and pads the activity window', () => {
+    const a = mapDtoToCatalogAgent(
+      dto({
+        activity: [{ total: 4, fail: 1 }],
+        runCount: 4,
+        failCount: 1,
+        concurrency: 2,
+        model: 'claude-sonnet-4-5',
+      }),
+    )
     expect(a.id).toBe('agent-1')
     expect(a.kind).toBe('claude')
+    expect(a.rawKind).toBe('claude')
     expect(a.roles).toEqual(['reader', 'analysis'])
-    expect(a.status).toBe('running')
-    expect(a.daemon).toBe('daemon-09')
-    expect(a.region).toBe('ap-northeast')
-    expect(a.run).toBe('R-8821')
-    // baseRow.usage is a per-model token map with no real cost → 未计价（null，
-    // UI 显示 —）。旧 flat $0.01/1k 折算已删（方案 D）。
-    expect(a.cost).toBeNull()
-    expect(a.latestTaskId).toBe('task-1')
-    expect(a.capability.summary).toBe('阅读论文并抽取核心论点。')
-  })
-
-  it('defaults daemon/region to — for an agent with no daemon', () => {
-    const a = mapRowToCatalogAgent({
-      ...baseRow,
-      daemon_label: null,
-      daemon_capabilities: [],
-      daemon_status: null,
-      last_heartbeat_at: null,
-    })
-    expect(a.daemon).toBe('—')
-    expect(a.region).toBe('—')
-  })
-
-  it('maps an agent with no task to idle and null run', () => {
-    const a = mapRowToCatalogAgent({
-      ...baseRow,
-      task_id: null,
-      run_id: null,
-      task_status: null,
-      usage: null,
-      duration_ms: null,
-      task_created_at: null,
-      finished_at: null,
-    })
+    expect(a.skills).toEqual(['agent-reach'])
     expect(a.status).toBe('idle')
-    expect(a.run).toBeNull()
-    expect(a.cost).toBeNull()
-    expect(a.load).toBe(0)
+    expect(a.availability).toBe('online')
+    expect(a.concurrency).toBe(2)
+    expect(a.model).toBe('claude-sonnet-4-5')
+    expect(a.runCount).toBe(4)
+    expect(a.failCount).toBe(1)
+    expect(a.activity).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    expect(a.activity[0]).toEqual({ total: 4, ok: 3, fail: 1 })
   })
 
-  it('extracts region from a capabilities tag matching a region prefix', () => {
-    const a = mapRowToCatalogAgent({
-      ...baseRow,
-      daemon_capabilities: [{ agentType: 'claude', tags: ['us-east-1', 'gpu'] }],
-    })
-    expect(a.region).toBe('us-east-1')
+  it('renders a legacy row whose kind is retired: unsupported marker + raw kind kept', () => {
+    const a = mapDtoToCatalogAgent(dto({ kind: 'codex', availability: 'offline' }))
+    expect(a.kind).toBe(UNSUPPORTED_KIND)
+    expect(a.rawKind).toBe('codex')
+    expect(a.availability).toBe('offline')
+    // Everything else on the row is intact — the row is not dropped or rewritten.
+    expect(a.name).toBe('reader-04')
+    expect(a.roles).toEqual(['reader', 'analysis'])
+  })
+
+  it('coerces malformed JSONB shapes instead of throwing', () => {
+    const a = mapDtoToCatalogAgent(
+      dto({
+        roles: 'not-an-array' as unknown as string[],
+        skills: null as unknown as string[],
+        activity: { total: 3 } as unknown as AgentDto['activity'],
+        concurrency: 'x' as unknown as number,
+        runCount: undefined as unknown as number,
+      }),
+    )
+    expect(a.roles).toEqual([])
+    expect(a.skills).toEqual([])
+    expect(a.activity).toHaveLength(ACTIVITY_BUCKET_COUNT)
+    expect(a.concurrency).toBe(0)
+    expect(a.runCount).toBe(0)
   })
 })
 
 describe('filterAgents', () => {
   const agents = [
-    { id: '1', name: 'a', kind: 'claude' as const, roles: ['reader'], status: 'running' as const, load: 50, run: 'R1', cost: '$1', daemon: 'd', region: 'ap', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-    { id: '2', name: 'b', kind: 'codex' as const, roles: ['coding'], status: 'idle' as const, load: 0, run: null, cost: '—', daemon: 'd', region: 'us', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-    { id: '3', name: 'c', kind: 'prompt' as const, roles: ['verify'], status: 'failed' as const, load: 0, run: 'R3', cost: '$2', daemon: '—', region: '—', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
+    agent({ id: '1', name: 'a', roles: ['reader'], status: 'running' }),
+    agent({ id: '2', name: 'b', kind: 'openclaw', roles: ['coding'], status: 'idle' }),
+    agent({ id: '3', name: 'c', kind: 'codex', roles: ['verify'], status: 'failed' }),
   ]
 
   it('returns all when no filters set', () => {
     expect(filterAgents(agents, NO_FILTERS)).toHaveLength(3)
   })
 
-  it('filters by kind (single-select)', () => {
+  it('filters by supported kind (single-select)', () => {
     const f: AgentFilters = { ...NO_FILTERS, kind: 'claude' }
     expect(filterAgents(agents, f)).toEqual([agents[0]])
+    const g: AgentFilters = { ...NO_FILTERS, kind: 'openclaw' }
+    expect(filterAgents(agents, g)).toEqual([agents[1]])
+  })
+
+  it('the unsupported fallback chip gathers legacy rows of any retired kind', () => {
+    const f: AgentFilters = { ...NO_FILTERS, kind: UNSUPPORTED_KIND }
+    expect(filterAgents(agents, f)).toEqual([agents[2]])
   })
 
   it('filters by status', () => {
@@ -260,73 +285,68 @@ describe('filterAgents', () => {
     expect(filterAgents(agents, f)).toEqual([agents[1]])
   })
 
-  it('filters by free-text over name/id/kind', () => {
-    const f: AgentFilters = { ...NO_FILTERS, q: 'codex' }
-    expect(filterAgents(agents, f)).toEqual([agents[1]])
-    const f2: AgentFilters = { ...NO_FILTERS, q: 'b' }
-    expect(filterAgents(agents, f2)).toEqual([agents[1]])
+  it('free-text matches name / id / the raw stored kind (legacy rows stay findable)', () => {
+    expect(filterAgents(agents, { ...NO_FILTERS, q: 'codex' })).toEqual([agents[2]])
+    expect(filterAgents(agents, { ...NO_FILTERS, q: 'openclaw' })).toEqual([agents[1]])
+    expect(filterAgents(agents, { ...NO_FILTERS, q: 'b' })).toEqual([agents[1]])
+    expect(filterAgents(agents, { ...NO_FILTERS, q: '3' })).toEqual([agents[2]])
   })
 
   it('combines filters with AND', () => {
-    const f: AgentFilters = { ...NO_FILTERS, kind: 'prompt', status: 'failed' }
+    const f: AgentFilters = { ...NO_FILTERS, kind: UNSUPPORTED_KIND, status: 'failed' }
     expect(filterAgents(agents, f)).toEqual([agents[2]])
     const none: AgentFilters = { ...NO_FILTERS, kind: 'claude', status: 'failed' }
     expect(filterAgents(agents, none)).toEqual([])
   })
 })
 
-describe('deriveKpis', () => {
-  it('returns zeros for an empty list', () => {
-    expect(deriveKpis([])).toEqual({ total: 0, running: 0, avgLoad: 0, failedRate: 0 })
+describe('fetch wrappers', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
   })
 
-  it('counts running, averages load, and computes failed rate', () => {
-    const agents = [
-      { id: '1', name: 'a', kind: 'claude' as const, roles: [], status: 'running' as const, load: 80, run: null, cost: '—', daemon: 'd', region: '—', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-      { id: '2', name: 'b', kind: 'claude' as const, roles: [], status: 'running' as const, load: 40, run: null, cost: '—', daemon: 'd', region: '—', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-      { id: '3', name: 'c', kind: 'claude' as const, roles: [], status: 'idle' as const, load: 0, run: null, cost: '—', daemon: 'd', region: '—', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-      { id: '4', name: 'd', kind: 'claude' as const, roles: [], status: 'failed' as const, load: 0, run: null, cost: '—', daemon: 'd', region: '—', latestTaskId: null, latestTaskStatus: null, elapsedMs: null, capability: {}, createdAt: '', daemonStatus: null, visibility: null },
-    ]
-    const k = deriveKpis(agents)
-    expect(k.total).toBe(4)
-    expect(k.running).toBe(2)
-    expect(k.avgLoad).toBe(30) // (80+40+0+0)/4
-    expect(k.failedRate).toBe(25) // 1/4 = 25%
-  })
-})
+  function stubEnvelope(payload: unknown, status = 200): ReturnType<typeof vi.fn> {
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ success: true, data: payload }), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+    globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch
+    return fetchMock
+  }
 
-describe('eventToLogLine', () => {
-  const ts = new Date('2026-07-09T14:31:00Z')
-
-  it('maps text → info with content', () => {
-    expect(eventToLogLine({ type: 'text', content: 'hi' }, ts)).toEqual({
-      ts: '2026-07-09T14:31:00.000Z',
-      level: 'info',
-      msg: 'hi',
+  it('fetchAgents maps every list row and forwards `truncated`', async () => {
+    const fetchMock = stubEnvelope({
+      agents: [dto(), dto({ id: 'agent-2', kind: 'qwen' })],
+      truncated: true,
     })
+    const { agents, truncated } = await fetchAgents()
+    // apiFetch: the list path + the default `cache: 'no-store'`
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/agents')
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).cache).toBe('no-store')
+    expect(truncated).toBe(true)
+    expect(agents.map((a) => a.kind)).toEqual(['claude', UNSUPPORTED_KIND])
+    expect(agents[1]!.rawKind).toBe('qwen')
   })
 
-  it('maps error → err', () => {
-    expect(eventToLogLine({ type: 'error', content: 'boom' }, ts).level).toBe('err')
+  it('fetchAgentDetail unwraps { data: { agent } } into one catalogue agent', async () => {
+    const fetchMock = stubEnvelope({ agent: dto({ id: 'agent-9', kind: 'openclaw' }) })
+    const a = await fetchAgentDetail('agent-9')
+    expect(fetchMock.mock.calls[0]![0]).toBe('/api/agents/agent-9')
+    expect(a.id).toBe('agent-9')
+    expect(a.kind).toBe('openclaw')
   })
 
-  it('maps status → ok', () => {
-    expect(eventToLogLine({ type: 'status', status: 'started' }, ts).level).toBe('ok')
-    expect(eventToLogLine({ type: 'status', status: 'started' }, ts).msg).toBe('started')
-  })
-
-  it('maps tool-result → info with output', () => {
-    const l = eventToLogLine({ type: 'tool-result', tool: 't', callId: 'c', output: 'done' }, ts)
-    expect(l.level).toBe('info')
-    expect(l.msg).toBe('done')
-  })
-
-  it('falls back to [type] when no message field', () => {
-    expect(eventToLogLine({ type: 'thinking' }, ts).msg).toBe('[thinking]')
-  })
-
-  it('accepts an ISO string timestamp', () => {
-    const l = eventToLogLine({ type: 'log', content: 'x' }, '2026-07-09T14:31:00Z')
-    expect(l.ts).toBe('2026-07-09T14:31:00.000Z')
+  it('a non-2xx upstream rejects with the (status) message the detail page keys off', async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ success: false, error: 'agent not found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      })) as typeof globalThis.fetch
+    const err = await fetchAgentDetail('missing').catch((e: unknown) => e)
+    expect((err as Error).message).toMatch(/agent detail failed \(404\)/)
   })
 })

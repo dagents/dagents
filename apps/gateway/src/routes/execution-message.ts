@@ -12,8 +12,7 @@
  *
  * 不做任意 shell：本路由只送用户消息文本；控制动词仅既有 cancel。
  */
-import { Hono, type Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { Hono } from 'hono'
 import { executionRegistry } from '../execution-registry.js'
 import { sendToRunNodeAmbiguous } from './workflow-clients.js'
 import { ok, fail } from '../lib/http.js'

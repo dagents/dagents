@@ -2,7 +2,7 @@
  * OpenTelemetry SDK bootstrap (plan M6.1 / P1.11.T2).
  *
  * `startTracing(serviceName)` is the single entry every service calls FIRST in
- * its entry script (`apps/gateway/src/index.ts`, `packages/daemon/src/cli.ts`)
+ * its entry script (`apps/gateway/src/index.ts`)
  * — before DB or any module that issues I/O. Calling it first is what lets the
  * auto-instrumentations patch `fetch`
  * (undici) and `http` before the first request runs, so W3C `traceparent` is

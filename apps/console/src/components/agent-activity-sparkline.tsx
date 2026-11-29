@@ -8,7 +8,8 @@
  * 「暂无活动」 meta copy instead of a collapsed chart, and a meta row below
  * the chart carries the 7-day rollup.
  *
- * The page model (`deriveActivityBuckets` in lib/agent-detail.ts) is the data
+ * The page model (`normalizeActivityBuckets` in lib/agents-catalog.ts — the
+ * gateway's `activity` buckets padded to the 30-day window) is the data
  * truth; the geometry here is pure given that array, extracted so the unit
  * tests can pin point count / y-proportionality / last-point presence without
  * the DOM. Kept a leaf component (no fetch) so it renders deterministically
@@ -22,14 +23,14 @@
  * (preserveAspectRatio="none") keeps a constant 2px weight.
  */
 
-import type { AgentActivityBucket } from '@/lib/agent-detail'
+import type { AgentActivityBucket } from '@/lib/agents-catalog'
 import { sumBuckets } from '@/lib/agent-detail'
 import { useI18n } from '@/i18n'
 
 export interface AgentActivitySparklineProps {
   /** 30 daily buckets, oldest→newest (bucket 0 = 29 days ago, 29 = today).
-   *  Any length is accepted (the derivation pads to 30); the chart lays
-   *  points evenly across the viewBox regardless. */
+   *  Any length is accepted (`normalizeActivityBuckets` pads to 30); the
+   *  chart lays points evenly across the viewBox regardless. */
   buckets: ReadonlyArray<AgentActivityBucket>
   /** Optional aria-label override; defaults to a totals summary. */
   ariaLabel?: string

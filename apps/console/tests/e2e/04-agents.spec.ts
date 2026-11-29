@@ -14,6 +14,8 @@ import { createSeedContext, seedAgent, type SeedContext } from './helpers/seed'
  *       architecture §4.4 "保留不变".
  *   - UC-AGT-02 查看单个 agent 详情        ✅ implemented
  *       agents/[id]/page.tsx exists; /api/agents/[id]/route.ts exists.
+ *       UC-AGT-02b pins the legacy-kind contract (2026-11): a stored row
+ *       whose kind is retired renders a neutral「不支持的类型」chip.
  *   - UC-AGT-03 配置 agent                ⚠️ partial
  *       routes + components exist, BUT architecture did not 细化 agent config
  *       fields. The detail view renders read-only 属性 rows + an Instructions
@@ -27,21 +29,18 @@ import { createSeedContext, seedAgent, type SeedContext } from './helpers/seed'
  *
  * ## Prerequisites
  *
- * The dev stack must be up — Postgres :15432, Redis :16479, gateway :8080,
- * dispatch :8081 — so `/api/agents` (→ gateway `/api/v1/agents` → DB) and
- * `/api/agents/:id` resolve. The webServer in playwright.config.ts only owns
- * the Next dev process; everything else must be brought up first (see
- * infra/README.md).
+ * The dev stack must be up — Postgres :15432, gateway :8080 — so `/api/agents`
+ * (→ gateway `/api/v1/agents` → DB) and `/api/agents/:id` resolve. The
+ * webServer in playwright.config.ts only owns the Next dev process; everything
+ * else must be brought up first (see infra/README.md).
  *
  * ## Agent seed
  *
- * Agent seed requires the dispatch API for daemon registration: `seedAgent`
- * POSTs `/api/v1/dispatch/daemons/register` (creating the `daemons` host row),
- * seeds a `workspaces` row, then inserts both an `agents` table row (the
- * gateway's primary table) and an `agent_daemons` catalogue row (runtime
- * fields for the gateway's LEFT JOIN) via `@dagents/db`'s `runQuery`. `afterAll`
- * calls `ctx.dispose()` which deletes messages → chats → directories →
- * agent_daemons → agents → daemons → workspaces in FK-safe order.
+ * `seedAgent` inserts one `agents` table row (the gateway's primary table) on
+ * its own `workspaces` row via `@dagents/db`'s `runQuery` — the same column
+ * set the gateway's `insertAgent` writes. `afterAll` calls `ctx.dispose()`
+ * which deletes agents → workspaces in FK-safe order. (2026-11：daemon 派遣
+ * 模型移除后不再经 dispatch API 注册 daemon，也不写 `agent_daemons` 桥接行。)
  */
 
 /** Deterministic name so the list-row assertion can match the seeded agent by
@@ -56,10 +55,9 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
   let ctx: SeedContext | null = null
   let seededAgentId = ''
 
-  test.beforeAll(async ({ request }) => {
+  test.beforeAll(async () => {
     ctx = await createSeedContext()
-    const { agentId } = await seedAgent(ctx, request, { name: E2E_AGENT_NAME })
-    seededAgentId = agentId
+    seededAgentId = await seedAgent(ctx, { name: E2E_AGENT_NAME })
   })
 
   test.afterAll(async () => {
@@ -95,7 +93,7 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
     await expect(viewGroup.getByRole('button', { name: '看板' })).toBeVisible()
 
     // The seeded agent appears in the list table. The catalogue fetches
-    // /api/agents (gateway → dispatch → DB) on mount; allow a generous
+    // /api/agents (gateway → DB) on mount; allow a generous
     // timeout for the dev stack round-trip. The row's `.agent-name` cell
     // (agents-view.tsx:455) carries the name.
     await expect(
@@ -105,32 +103,69 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
 
   // ── UC-AGT-02: 查看单个 agent 详情 (✅ implemented) ─────────────────────
 
-  test('UC-AGT-02: agent detail renders identity + 属性 + 4-tab overview', async ({ page }) => {
+  test('UC-AGT-02: agent detail renders identity + 属性 + 3-tab overview', async ({ page }) => {
     await page.goto(`/agents/${encodeURIComponent(seededAgentId)}`)
 
-    // Back link (agent-detail-view.tsx:202-207).
+    // Back link (agent-detail-view.tsx).
     await expect(page.getByRole('link', { name: '返回 Agent 列表' })).toBeVisible()
 
     // The agent name renders in the inspector head (.ins-name) once the
-    // /api/agents/:id fetch resolves (agent-detail-view.tsx:288).
+    // /api/agents/:id fetch resolves.
     await expect(
       page.locator('.ins-name', { hasText: E2E_AGENT_NAME }),
     ).toBeVisible({ timeout: 10_000 })
 
-    // Inspector 属性 section header + the Agent ID prop-row
-    // (agent-detail-view.tsx:299-310).
+    // Inspector 属性 section header + the Agent ID prop-row.
     await expect(page.getByText('属性', { exact: true })).toBeVisible()
     await expect(page.getByText('Agent ID', { exact: true })).toBeVisible()
 
-    // 4-tab overview (活动 / 指令 / Skills / 日志) —
-    // agent-detail-view.tsx:76-81, role=tablist aria-label="agent 详情标签页".
+    // 3-tab overview (活动 / 指令 / 技能) — role=tablist aria-label="agent 详情标签页".
+    // 2026-11：「日志」tab 读自派遣任务日志端点，已随 daemon 派遣模型移除。
     const tablist = page.getByRole('tablist', { name: 'agent 详情标签页' })
     await expect(tablist).toBeVisible()
     await expect(tablist.getByRole('tab', { name: '活动' })).toBeVisible()
     await expect(tablist.getByRole('tab', { name: '指令' })).toBeVisible()
     // i18n：Skills 在 zh 词典映射为「技能」
     await expect(tablist.getByRole('tab', { name: '技能' })).toBeVisible()
-    await expect(tablist.getByRole('tab', { name: '日志' })).toBeVisible()
+    await expect(tablist.getByRole('tab')).toHaveCount(3)
+    await expect(tablist.getByRole('tab', { name: '日志' })).toHaveCount(0)
+    // 浏览器 PTY 终端的「交互式会话」入口已随终端下线
+    await expect(page.getByRole('link', { name: '交互式会话' })).toHaveCount(0)
+    await expect(page.locator('a[href^="/terminal"]')).toHaveCount(0)
+  })
+
+  // ── UC-AGT-02b: 存量旧 kind（2026-11 适配器收敛后库里的行不迁移） ──────────
+  //
+  // 2026-11 前创建的 agent 行可能带已退役的 kind（codex / qwen / …）。网关
+  // 不迁移这些行、按 kind 把可用性推导为 offline；控制台必须照常渲染：
+  // 中性「不支持的类型」chip + title 保留原始 kind 名 —— 不崩溃，也不把
+  // 未知 kind 改写成某个受支持类型（旧实现会归一成 remote）。
+  test('UC-AGT-02b: 存量旧 kind 的 agent 渲染中性「不支持的类型」chip，原始 kind 保留', async ({
+    page,
+  }) => {
+    const legacyName = 'e2e-agt-legacy-kind'
+    const legacyId = await seedAgent(ctx!, { name: legacyName, kind: 'codex' })
+
+    // 详情页
+    await page.goto(`/agents/${encodeURIComponent(legacyId)}`)
+    await expect(page.locator('.ins-name', { hasText: legacyName })).toBeVisible({
+      timeout: 10_000,
+    })
+    const chip = page.locator('.inspector .kind-badge')
+    await expect(chip).toHaveText('不支持的类型')
+    await expect(chip).toHaveAttribute('title', 'codex')
+    // 类型行明文带原始 kind
+    await expect(page.getByText('不支持的类型 · codex')).toBeVisible()
+    // 可用性由网关按 kind 推导：存量旧 kind = offline
+    await expect(page.locator('.ins-presence .status')).toHaveText('离线')
+    await expect(page.locator('.ins-name', { hasText: legacyName })).toBeVisible()
+
+    // 列表卡片：同一中性 chip + title，卡片不丢
+    await page.goto('/agents')
+    const card = page.locator('.agent-card').filter({ hasText: legacyName })
+    await expect(card).toBeVisible({ timeout: 10_000 })
+    await expect(card.locator('.kind-badge')).toHaveText('不支持的类型')
+    await expect(card.locator('.kind-badge')).toHaveAttribute('title', 'codex')
   })
 
   // ── UC-AGT-03: 配置 agent (⚠️ partial) ──────────────────────────────────
@@ -163,7 +198,7 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
     // ⚠️ Gap: architecture did not 细化 agent config fields. The detail view
     // renders read-only 属性 prop-rows (Agent ID / 类型 / 模型 / 运行时 / 并发 /
     // 可见性 / 负责人 / 创建于) + an Instructions tab, but there is no
-    // dedicated editable config form. The dispatch `GET /agents/:id` payload
+    // dedicated editable config form. The `GET /agents/:id` payload
     // pins model/owner/concurrency/instructions to M9 (per agent-detail-view.tsx
     // header "Backend-contract honesty"), so those fields render as honest `—`
     // / `（未设置提示词）` fallbacks today.

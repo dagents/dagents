@@ -35,7 +35,6 @@ export const E2E_POSTGRES_URL =
   process.env.POSTGRES_URL ?? 'postgresql://dagents:dagents_dev@localhost:15432/dagents'
 
 export const GATEWAY_BASE = process.env.E2E_GATEWAY_URL ?? 'http://localhost:8080'
-export const DISPATCH_BASE = `${GATEWAY_BASE}/api/v1/dispatch`
 
 /** Mock LLM Provider（fixtures/mock-llm-server）——playwright webServer 拉起。 */
 export const MOCK_LLM_PORT = process.env.E2E_MOCK_LLM_PORT ?? '4010'
@@ -44,10 +43,8 @@ export const MOCK_LLM_URL = `http://127.0.0.1:${MOCK_LLM_PORT}`
 export interface SeedContext {
   /** Directory IDs created by this spec — cleaned up in dispose(). */
   directoryIds: string[]
-  /** Agent IDs (agents + agent_daemons rows) created by this spec. */
+  /** Agent IDs (`agents` rows) created by this spec. */
   agentIds: string[]
-  /** Daemon IDs (daemons rows) created by this spec. */
-  daemonIds: string[]
   /** Workspace IDs created by this spec — cleaned up after agents. */
   workspaceIds: string[]
   /** Flow IDs created via seedFlow() — runs/spans cleaned first. */
@@ -95,7 +92,6 @@ export async function createSeedContext(): Promise<SeedContext> {
   const ctx: SeedContext = {
     directoryIds: [],
     agentIds: [],
-    daemonIds: [],
     workspaceIds: [],
     flowIds: [],
     runIds: [],
@@ -103,8 +99,8 @@ export async function createSeedContext(): Promise<SeedContext> {
     deactivatedProviderIds: [],
     db: { runQuery, initDb },
     async dispose() {
-      // Order matters (FK-safe): spans/runs → flows → agent_daemons/agents →
-      // daemons → workspaces → llm_providers → directories.
+      // Order matters (FK-safe): spans/runs → flows → agents → workspaces →
+      // llm_providers → directories.
       // `agents` has no FK cascade to `workspaces`, so agents must be deleted
       // before workspaces (deleting the workspace first would orphan agent rows).
       // spans 先于 runs（span 按 run_id 关联）；再按 flow_id 兜底清掉 spec 未
@@ -124,13 +120,7 @@ export async function createSeedContext(): Promise<SeedContext> {
         await runQuery(`DELETE FROM flows WHERE id = ANY($1::uuid[])`, [flowIds])
       }
       if (this.agentIds.length) {
-        await runQuery(`DELETE FROM agent_daemons WHERE id = ANY($1::uuid[])`, [this.agentIds])
-      }
-      if (this.agentIds.length) {
         await runQuery(`DELETE FROM agents WHERE id = ANY($1::uuid[])`, [this.agentIds])
-      }
-      if (this.daemonIds.length) {
-        await runQuery(`DELETE FROM daemons WHERE id = ANY($1::uuid[])`, [this.daemonIds])
       }
       if (this.workspaceIds.length) {
         await runQuery(`DELETE FROM workspaces WHERE id = ANY($1::uuid[])`, [this.workspaceIds])
@@ -177,41 +167,25 @@ export async function seedDirectory(
 }
 
 /**
- * Seed a daemon host via the real dispatch API + an `agents` table row (the
- * gateway's primary table) + an `agent_daemons` catalogue row (runtime fields
- * for the gateway's LEFT JOIN). Mirrors the
- * apps/gateway/src/__tests__/agents-shape.test.ts seedAgent pattern for the
- * `agents` insert, but also keeps the daemon registration + agent_daemons row
- * so the gateway's runtime JOIN resolves. Returns the agent id (the "agent id"
- * the console UI consumes) + the daemon id.
+ * Seed one `agents` row (the gateway's primary table) on its own workspace
+ * row, via `@dagents/db` `runQuery`. Mirrors the gateway's `insertAgent`
+ * column set. Returns the agent id (the id the console UI consumes).
  *
- * The daemon is created with status 'online' so the agent-detail presence pill
- * can derive `online` (在线) for the happy path.
+ * 2026-11：daemon 派遣模型移除后 agent 就是 `agents` 表的一行 —— 不再经
+ * dispatch API 注册 daemon，也不再写 `agent_daemons` 桥接行（两者均已删）。
+ * 开发库里旧轮次残留的 daemon / 桥接行不在本轮清理范围（id 随机，不相撞）。
+ *
+ * `kind` 缺省 `claude`（受支持的两类之一）；传一个已退役的 kind 可以造
+ * 「不支持的类型」存量行（库里不迁移，读侧如实呈现）。
  */
 export async function seedAgent(
   ctx: SeedContext,
-  request: APIRequestContext,
-  opts: { name?: string } = {},
-): Promise<{ agentId: string; daemonId: string }> {
+  opts: { name?: string; kind?: string } = {},
+): Promise<string> {
   const name = opts.name ?? `e2e-agent-${randomUUID().slice(0, 8)}`
+  const kind = opts.kind ?? 'claude'
 
-  // Register the daemon host via the real dispatch API (the path the console
-  // would hit in production). `endpoint` omitted — no real daemon process is
-  // serving claims; the picker only needs the catalogue row to exist.
-  const reg = await request.post(`${DISPATCH_BASE}/daemons/register`, {
-    data: {
-      daemonLabel: `e2e-daemon-${randomUUID().slice(0, 8)}`,
-      capabilities: [{ agentType: 'claude', tags: ['e2e'] }],
-    },
-  })
-  if (!reg.ok()) {
-    throw new Error(`daemon register failed: ${reg.status()} ${await reg.text().catch(() => '')}`)
-  }
-  const regBody = (await reg.json()) as { data: { daemonId: string } }
-  const daemonId = regBody.data.daemonId
-  ctx.daemonIds.push(daemonId)
-
-  // Seed a workspace — the gateway's `agents` table requires workspace_id.
+  // Seed a workspace — the `agents` table requires workspace_id.
   const workspaceId = randomUUID()
   await ctx.db.runQuery(
     `INSERT INTO workspaces (id, name, description, owner_user_id, status, quota, glyph)
@@ -220,54 +194,30 @@ export async function seedAgent(
   )
   ctx.workspaceIds.push(workspaceId)
 
-  // Insert the agent_daemons catalogue row (runtime fields for the gateway's
-  // LEFT JOIN). Same column set as the dispatch test helpers.
-  const { records } = await ctx.db.runQuery<{ id: string }>(
-    `INSERT INTO agent_daemons
-       (name, kind, daemon_id, capability_descriptor, executable_path, visibility)
-     VALUES ($1, 'claude', $2, $3::jsonb, 'claude', 'private')
-     RETURNING id`,
-    [
-      name,
-      daemonId,
-      JSON.stringify({
-        name,
-        summary: 'e2e seed agent for Chat-First user-case suite',
-        inputSchema: '{}',
-        outputSchema: '{}',
-        tags: ['e2e'],
-      }),
-    ],
-  )
-  const agentId = records[0]?.id
-  if (!agentId) throw new Error('agent_daemons insert did not RETURNING an id')
-
-  // Insert the agents table row (gateway's primary table). Same id as the
-  // agent_daemons row so the LEFT JOIN picks up runtime fields. Follows the
-  // apps/gateway/src/__tests__/agents-shape.test.ts seedAgent column set.
+  const agentId = randomUUID()
   await ctx.db.runQuery(
     `INSERT INTO agents (id, workspace_id, name, kind, roles, instructions, skills,
                          visibility, concurrency, model, runtime, owner_id,
                          status, availability, activity,
                          summary, input_schema, output_schema)
-     VALUES ($1, $2, $3, 'claude', $4::jsonb, $5, $6::jsonb,
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::jsonb,
              'workspace', 1, '', '', 'e2e',
-             'idle', 'offline', $7::jsonb,
+             'idle', 'online', '[]'::jsonb,
              $8, '{}', '{}')`,
     [
       agentId,
       workspaceId,
       name,
+      kind,
       JSON.stringify(['e2e']),
       'e2e seed agent',
       JSON.stringify([]),
-      JSON.stringify([{ total: 0, fail: 0 }]),
-      'e2e seed agent for Chat-First user-case suite',
+      'e2e seed agent',
     ],
   )
 
   ctx.agentIds.push(agentId)
-  return { agentId, daemonId }
+  return agentId
 }
 
 // ─────────────────────────────────────────────────────────────────────────

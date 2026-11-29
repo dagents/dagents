@@ -478,7 +478,7 @@ a { color: inherit; text-decoration: none; }
 /* ─── unified list controls ────────────────────────────────────
    Single source of truth for scope-tabs / filter-chip / list-search /
    result-count / card-actions. Previously these were duplicated across
-   agents.css, flows.css, daemons.css and the tokens-toolbar section of
+   agents.css, flows.css and the tokens-toolbar section of
    shell.css, with inconsistent heights (30/32/34px) and ARIA support.
    Component CSS files must NOT redefine these classes. */
 .scope-tabs {

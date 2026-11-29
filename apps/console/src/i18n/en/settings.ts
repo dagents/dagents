@@ -85,10 +85,9 @@ export const settings: Record<string, string> = {
     'Every CLI agent runtime the platform supports. The gateway auto-detects the local ',
   '，已安装的可直接在对话中使用。': ' — installed ones can be used in chats right away.',
   '{n} 个已安装': '{n} installed',
-  '↻ 重新检测': '↻ Re-detect',
+  '重新检测': 'Re-detect',
   '二进制': 'Binary',
   '协议': 'Protocol',
-  '分组': 'Group',
   '说明': 'Description',
   '检测中…': 'Detecting…',
   '已安装': 'Installed',
@@ -99,22 +98,10 @@ export const settings: Record<string, string> = {
   '账户与团队（多用户协作）': 'Accounts & teams (multi-user collaboration)',
   '危险区（暂停全部 / 数据清理）': 'Danger zone (pause all / data cleanup)',
   '状态由 Gateway 实时检测（': 'Status is detected live by the gateway (',
-  '）。已安装的 CLI 可直接在对话中选择对应 Agent 使用——无需手动启动 daemon。未安装的请参考各 CLI 官方文档安装。':
-    "). Installed CLIs are usable in chats via the matching agent — no daemon needed. For missing ones, see each CLI's official install docs.",
-  // AGENT_KINDS 的中文 hint / group（渲染处 t() 包裹）
-  '通义千问编码助手': 'Tongyi Qwen coding assistant',
-  '开源编码 agent': 'Open-source coding agent',
-  '腾讯 CodeBuddy（Claude fork）': 'Tencent CodeBuddy (Claude fork)',
-  '华为鸿蒙编码助手': 'Huawei HarmonyOS coding assistant',
-  'Qoder CLI（ACP）': 'Qoder CLI (ACP)',
-  '字节 TRAE CLI': 'ByteDance TRAE CLI',
-  'Hermes Agent（ACP）': 'Hermes Agent (ACP)',
-  '开源 agent 引擎': 'Open-source agent engine',
-  'Pi CLI（JSON mode）': 'Pi CLI (JSON mode)',
-  '主流': 'Mainstream',
-  '国产': 'Homegrown',
-  '特殊': 'Special',
-  '其他': 'Other',
+  '）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用。未安装的请参考各 CLI 官方文档安装。':
+    '). Installed CLIs can be used directly by Agent / LLM nodes in workflows. For missing ones, see each CLI’s official install docs.',
+  // （AGENT_KINDS 的 hint 词条在 agents.ts 单源维护。）
+
 
   // ── 用量与成本（方案 D / AD-3 账单页） ──
   '按实测 token 用量与模型单价汇总的成本账单。数据自埋点上线起累计，历史执行不回填。':
@@ -197,9 +184,6 @@ export const settings: Record<string, string> = {
   '令牌限流自动切换': 'Auto-switch on token rate limits',
   '429/5xx 时切换网关内其他令牌，3 次失败标记不健康':
     'On 429/5xx switch to another gateway token; mark unhealthy after 3 failures',
-  'daemon 超时熔断': 'Daemon timeout circuit-breaker',
-  '静默 120s 触发双层 watchdog，回收任务重排':
-    '120s of silence triggers a two-tier watchdog; reclaimed tasks are rescheduled',
   '熔断由 scheduler 实现并下发策略（spec P1.7.T6，coverage analysis §2.1 ✅）。本 tab 待资源面板聚合 API（P1.11.T6）接入后回填实时数据与策略开关。':
     'Circuit-breaking is implemented in the scheduler, which pushes policies down (spec P1.7.T6, coverage analysis §2.1 ✅). Live data and policy toggles land here once the resource-board aggregate API (P1.11.T6) is wired in.',
 
@@ -213,8 +197,6 @@ export const settings: Record<string, string> = {
   'new-api 令牌限流、失效或过期': 'A new-api token is rate-limited, revoked, or expired',
   'Human Input 等待': 'Human input waiting',
   'HITL 节点等待人工审批时': 'When a HITL node awaits human approval',
-  'Daemon 离线': 'Daemon offline',
-  'daemon 心跳丢失超 60s': 'Daemon heartbeat lost for over 60s',
   '每日成本摘要': 'Daily cost digest',
   '每天 09:00 推送昨日成本与 Top 5 run': 'Yesterday’s cost + top 5 runs, pushed daily at 09:00',
   '通知渠道': 'Notification channels',

@@ -1,13 +1,11 @@
 /**
  * runs.repo.ts — `runs` + `run_node_spans` 两张表的数据访问层。
  *
- * runs：执行轨迹主档（一次工作流 / chat 流式 / @daemon 直发各一行；
- * pipeline_id 指向 flow，chat_id 关联会话，agent_daemon_calls 记 dispatch
- * 归属）。run_node_spans：逐节点执行 span（画布旁观 / 结果面板 / 终端视图
- * 的数据源；span-writer.ts 是它的增量写侧服务，本层提供批量补写与读路径）。
- *
- * 另含两个取消级联用的只读查找（runs.chat_id 名下活跃 run、run 名下未终态
- * dispatch 任务）—— dispatch 族保持自治，这里只服务 chat/run 取消链路。
+ * runs：执行轨迹主档（一次工作流运行一行；pipeline_id 指向 flow）。
+ * chat_id / agent_daemon_calls / path 是历史列（聊天面与 daemon 派遣模型
+ * 已移除，存量行不迁移，读侧容忍）。run_node_spans：逐节点执行 span
+ * （画布旁观 / 结果面板 / 终端视图的数据源；span-writer.ts 是它的增量写侧
+ * 服务，本层提供批量补写与读路径）。
  */
 import { runQuery, type NodeSpanStatus } from '@dagents/db'
 
@@ -406,21 +404,6 @@ export async function upsertChatWorkflowRunRow(input: {
   )
 }
 
-/** @daemon 直发任务的真实 runs 行（path='direct'：取消级联/清扫/usage 的锚）。 */
-export async function insertDirectDaemonRunRow(input: {
-  runId: string
-  identifier: string
-  agentDaemonId: string
-  inputJson: string
-  chatId: string
-}): Promise<void> {
-  await runQuery(
-    `INSERT INTO runs (id, identifier, pipeline_id, status, input, path, chat_id, started_at)
-     VALUES ($1::uuid, $2, $3, 'running', $4, 'direct', $5::uuid, NOW())`,
-    [input.runId, input.identifier, input.agentDaemonId, input.inputJson, input.chatId],
-  )
-}
-
 /** 事后批量补写节点 span（增量路径已实时写过的节点由调用方过滤）。 */
 export interface NodeSpanInsertRow {
   run_id: string
@@ -481,36 +464,4 @@ export async function stampRunSpansTraceId(traceId: string, runId: string): Prom
     traceId,
     runId,
   ])
-}
-
-/** agent 详情的 runs 关联（usage @> 包含查询，与 dispatch 详情路由同契约）。 */
-export async function listRunsTouchingAgentDaemon(
-  adId: string,
-): Promise<Array<{ id: string; identifier: string; status: string; cost: string }>> {
-  const { records } = await runQuery<{
-    id: string
-    identifier: string
-    status: string
-    cost: string
-  }>(
-    `SELECT id, identifier, status, cost::text AS cost
-       FROM runs
-      WHERE agent_daemon_calls @> $1::jsonb
-      ORDER BY created_at DESC
-      LIMIT 20`,
-    [JSON.stringify([{ agentDaemonId: adId }])],
-  )
-  return records
-}
-
-/**
- * run 取消级联：run 名下未终态的 dispatch 任务 id。（查的是 dispatch_tasks
- * 表，但只服务取消链路 —— dispatch 族的写路径仍在 routes/dispatch/service.ts。）
- */
-export async function listDispatchTaskIdsForRunCascade(runId: string): Promise<string[]> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM dispatch_tasks WHERE run_id = $1 AND status NOT IN ('completed', 'failed')`,
-    [runId],
-  )
-  return records.map((r) => r.id)
 }

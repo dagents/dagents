@@ -578,22 +578,17 @@ function LlmProvidersTab(): React.ReactElement {
 
 // ─── CLI 运行时 tab ──────────────────────────────────────────────────
 //
-// A reference table of all 18 CLI agent types the platform can dispatch to,
-// with their default binary, wire protocol, and a one-line description.
-// The gateway's GET /api/v1/cli-runtimes scans PATH in real-time and reports
-// which binaries are installed, so the status column reflects reality.
+// A reference table of the CLI agent kinds the platform can run (claude /
+// openclaw — the shared AGENT_KINDS catalogue), with their default binary,
+// wire protocol, and a one-line description. The gateway's
+// GET /api/v1/cli-runtimes scans PATH in real-time and reports which
+// binaries are installed, so the status column reflects reality.
 
 /** Protocol → short Chinese label for the runtimes table. */
 const PROTOCOL_LABEL: Record<string, string> = {
   'stream-json': 'stream-json',
-  ACP: 'ACP',
   'plain-text': 'plain-text',
-  none: '—',
 }
-
-/** Display name + protocol for each runtime row, derived from AGENT_KINDS.
- *  CLI kinds only (prompt/remote have no binary and are omitted). */
-const RUNTIME_ROWS = AGENT_KINDS.filter((m) => m.binary.length > 0)
 
 interface RuntimeDetection {
   kind: string
@@ -635,7 +630,10 @@ function RuntimesTab(): React.ReactElement {
     void loadDetections()
   }, [loadDetections])
 
-  const installedCount = Object.values(detections).filter((d) => d.available).length
+  // Detection rows arrive keyed by kind (at most one per catalogue kind);
+  // count only kinds the table actually lists, so a gateway that still
+  // reports a removed kind cannot inflate the installed tally.
+  const installedCount = AGENT_KINDS.filter((r) => detections[r.kind]?.available).length
 
   return (
     <section className="settings-section active" aria-label={t(TAB_LABEL.runtimes)}>
@@ -678,17 +676,16 @@ function RuntimesTab(): React.ReactElement {
       <div className="table-wrap">
         <table className="data settings-table settings-runtimes">
           <thead>
-            <tr>
-              <th className="col-name">{t('名称')}</th>
-              <th className="col-binary">{t('二进制')}</th>
-              <th className="col-proto">{t('协议')}</th>
-              <th className="col-group">{t('分组')}</th>
-              <th className="col-status">{t('状态')}</th>
-              <th>{t('说明')}</th>
-            </tr>
+          <tr>
+            <th className="col-name">{t('名称')}</th>
+            <th className="col-binary">{t('二进制')}</th>
+            <th className="col-proto">{t('协议')}</th>
+            <th className="col-status">{t('状态')}</th>
+            <th>{t('说明')}</th>
+          </tr>
           </thead>
           <tbody>
-            {RUNTIME_ROWS.map((r) => {
+            {AGENT_KINDS.map((r) => {
               const det = detections[r.kind]
               const available = det?.available ?? false
               return (
@@ -711,9 +708,6 @@ function RuntimesTab(): React.ReactElement {
                   </td>
                   <td>
                     <span className="tk-group">{PROTOCOL_LABEL[r.protocol] ?? r.protocol}</span>
-                  </td>
-                  <td>
-                    <span className="chip chip-outline t-2xs">{t(r.group)}</span>
                   </td>
                   <td>
                     {loading ? (
@@ -746,7 +740,9 @@ function RuntimesTab(): React.ReactElement {
       <p className="muted mt-3 settings-note">
         {t('状态由 Gateway 实时检测（')}
         <code className="mono">which &lt;binary&gt;</code>
-        {t('）。已安装的 CLI 可直接在对话中选择对应 Agent 使用——无需手动启动 daemon。未安装的请参考各 CLI 官方文档安装。')}
+        {t(
+          '）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用。未安装的请参考各 CLI 官方文档安装。',
+        )}
       </p>
     </section>
   )
@@ -1074,7 +1070,6 @@ const NOTIFY_EVENTS: ReadonlyArray<{ t: string; d: string; off: boolean }> = [
   { t: '成本熔断', d: 'workspace 或全平台触达熔断阈值', off: false },
   { t: '令牌不健康', d: 'new-api 令牌限流、失效或过期', off: false },
   { t: 'Human Input 等待', d: 'HITL 节点等待人工审批时', off: false },
-  { t: 'Daemon 离线', d: 'daemon 心跳丢失超 60s', off: true },
   { t: '每日成本摘要', d: '每天 09:00 推送昨日成本与 Top 5 run', off: false },
 ]
 

@@ -12,27 +12,13 @@
  * (`apps/gateway/src/ws-hub.ts`) share one source of truth for the on-the-wire
  * shape.
  *
- * 2026-11：chat:* 帧与 `?chat=` 订阅维度随聊天面移除；WS 只承载 run 生命周期。
+ * 2026-11：WS 只承载 run 生命周期——chat:* 帧（随聊天面移除）与
+ * agent-updated（daemon 在线状态，随 daemon 派遣模型移除）均已删除。
  */
-
-/** Presence vocabulary the agent-detail live-presence pill renders.
- *  Mirrors `apps/console/src/lib/agent-detail.ts:AgentAvailability`. */
-export type AgentPresence = 'online' | 'unstable' | 'offline'
-
-/** Lifecycle status the agent-detail inspector surfaces. Kept narrower than
- *  the catalogue `AgentStatus` union: the hub only pushes statuses a live run
- *  can transition through. */
-export type AgentLifecycleStatus = 'running' | 'queued' | 'idle' | 'failed' | 'paused'
 
 /** One frame on the console WS hub. Add a variant here + a consumer branch —
  *  clients must ignore unknown `type`s (forward-compat). */
 export type ConsoleWsFrame =
-  | {
-      type: 'agent-updated'
-      agentId: string
-      availability: AgentPresence
-      status: AgentLifecycleStatus
-    }
   /**
    * Run lifecycle delta（2026-10-07 R9b 激活，design-sharp §2.2）：producer =
    * gateway `lib/run-notify.ts` 单点（进程内 Set 幂等 claim，superseded 抑制）。

@@ -7,6 +7,7 @@
  */
 
 import { apiFetch } from '@/lib/api'
+import type { AgentKind } from '@/lib/agents-catalog'
 
 export type PersonaProfile = 'full' | 'slim' | 'minimal'
 
@@ -106,7 +107,8 @@ export async function fetchAgentLibraryDrift(): Promise<AgentLibraryDriftItem[]>
 
 export interface InstantiatePersonaRequest {
   profile?: PersonaProfile
-  kind?: string
+  /** 宿主 kind —— 仅受支持的两类（claude / openclaw），网关对其它值返回 400。 */
+  kind?: AgentKind
   model?: string
 }
 

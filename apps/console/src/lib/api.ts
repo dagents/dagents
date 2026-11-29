@@ -11,8 +11,8 @@
  *     `err.status` 分支（如 404 → not-found 卡），消息里保留 `(status)`
  *     字样 —— agent-detail-view 的 notFound 检测正则 `/\(404\)/` 依赖它。
  *
- * 错误文案契约（与原 chats/directories/agents-catalog/skills/fleet-stats
- * 五模块的既有格式逐字一致，测试与 UI 检测钉住）：
+ * 错误文案契约（与原 chats/directories/agents-catalog/skills
+ * 等模块的既有格式逐字一致，测试与 UI 检测钉住）：
  *   - HTTP 非 2xx：`${label} failed (${status}): <body 前 200 字>`
  *   - 信封 success:false / 无 data：`${label} failed: <error | unknown error>`
  *

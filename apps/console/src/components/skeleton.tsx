@@ -6,7 +6,7 @@
  * 布局跳动)：
  *
  *   - 'list'      avatar + title 40% + subtitle + right meta chips (default,
- *                 daemons/skills/usage 行式列表)
+ *                 skills/usage 行式列表)
  *   - 'flow-card' chev + glyph 方块 + 标题 40% + meta 圆点短条 + 右侧按钮块
  *   - 'agent-card' 头像圆 + 标题 40% + 描述条 + meta 圆点短条
  *
@@ -94,38 +94,6 @@ export function SkeletonList({ rows = 5, shape, variant = 'list' }: SkeletonList
       {Array.from({ length: rows }, (_, i) => (
         <SkeletonShapeRow key={i} shape={resolved} />
       ))}
-    </div>
-  )
-}
-
-/** Skeleton for the daemons 3-column layout. */
-export function DaemonSkeleton(): React.ReactElement {
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-4)', flex: 1, minHeight: 0 }}>
-      {/* Queue column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="skeleton" style={{ height: 48, borderRadius: 'var(--radius-sm)' }} />
-        ))}
-      </div>
-      {/* Timeline column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-        {Array.from({ length: 3 }, (_, i) => (
-          <div key={i} style={{ display: 'flex', gap: 'var(--space-3)' }}>
-            <div className="skeleton" style={{ width: 16, height: 16, borderRadius: '50%', flexShrink: 0 }} />
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <div className="skeleton-text" style={{ width: '60%' }} />
-              <div className="skeleton-text" style={{ width: '40%', height: '10px' }} />
-            </div>
-          </div>
-        ))}
-      </div>
-      {/* Stats column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="skeleton" style={{ height: 56, borderRadius: 'var(--radius-sm)' }} />
-        ))}
-      </div>
     </div>
   )
 }

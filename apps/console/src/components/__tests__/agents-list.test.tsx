@@ -3,21 +3,27 @@
  *
  * Pins the multica AgentsView DOM + interactions: card layout
  * (`.agent-cards` / `.agent-card`), scope tabs (mine / all / archived) with
- * counts, the `.result-count` `N / total 个 agent` readout, and filter chips'
- * `aria-pressed` toggle. The fetch to `/api/agents` is stubbed with a raw
- * snake_case dispatch envelope (what the proxy returns) so `fetchAgents`'s
- * real row-mapping runs end-to-end, matching the pattern in `flows-list.test.tsx`.
+ * counts, the `.result-count` `N / total 个 agent` readout, filter chips'
+ * `aria-pressed` toggle, and — since the 2026-11 kind clean-up — that the
+ * kind chips are the two supported kinds plus the explicit unsupported
+ * fallback, and that a legacy row with a retired kind renders a neutral
+ * 「不支持的类型」chip carrying the raw kind instead of being normalised.
+ *
+ * The fetch to `/api/agents` is stubbed with the gateway DTO shape so
+ * `fetchAgents`'s real row-mapping runs end-to-end, matching the pattern in
+ * `flows-list.test.tsx`.
  *
  * The multica redesign removed the KPI row, the old table/list layout, and
- * the clickable sort headers. Sorts are still internal state
- * (`sort: { field, dir }`) but there is no user-facing sort-control surface
- * — the old tests that asserted `data-sort`/`data-dir` on Agent/负载 header
- * buttons are skipped with clear rationale.
+ * the clickable sort headers. Sort is still internal state (name asc/desc)
+ * but there is no user-facing per-column sort surface — the old tests that
+ * asserted `data-sort`/`data-dir` on Agent/负载 header buttons are skipped
+ * with clear rationale.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
+import type { AgentDto } from '@/lib/agents-catalog'
 
 // `next/navigation`'s `useRouter` requires the App Router context to be
 // mounted; mock it so `AgentsView`'s `const router = useRouter()` doesn't
@@ -30,97 +36,71 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/agents',
 }))
 
-// A raw snake_case `AgentListRow[]` envelope — what `GET /api/agents` returns
-// from dispatch (before `fetchAgents` maps it). reader-04 (running) and
-// coder-12 (queued) are non-archived (my/all); fetcher-18 archives under
-// `isArchived` (visibility === 'archived'). Kinds cover the 4 filter chips
-// (claude/codex/remote).
-//
-// Loads are derived deterministically: reader-04 running with no
-// task_created_at → elapsedMs null → load 50 (band middle); coder-12 queued →
-// load 10; fetcher-18 failed → load 0.
+/** One gateway DTO (the complete field set `GET /api/v1/agents` sends). */
+function dto(overrides: Partial<AgentDto>): AgentDto {
+  return {
+    id: '',
+    name: '',
+    kind: 'claude',
+    roles: [],
+    instructions: '',
+    skills: [],
+    visibility: 'workspace',
+    concurrency: 1,
+    model: '',
+    runtime: '',
+    owner: 'local',
+    activity: [],
+    status: 'idle',
+    availability: 'online',
+    summary: '',
+    flow: null,
+    inputSchema: '',
+    outputSchema: '',
+    created: '2026-05-12T03:20:00Z',
+    lastActiveDays: 0,
+    runCount: 0,
+    failCount: 0,
+    capability: { summary: '', tags: [], inputSchema: '', outputSchema: '' },
+    ...overrides,
+  }
+}
+
+// reader-04 (claude, running) and coder-12 (openclaw, queued) are non-archived
+// (my/all); fetcher-18 (a legacy row whose kind is retired) is archived under
+// `isArchived` (visibility === 'archived').
 const AGENTS_FIXTURE = {
   agents: [
-    {
+    dto({
       id: 'agent_reader04',
       name: '论文阅读 · reader-04',
-      kind: 'claude',
-      capability_descriptor: {
-        name: 'reader-04',
-        summary: '阅读论文并抽取核心论点。',
-        tags: ['reader', 'analysis'],
-      },
-      executable_path: 'claude',
-      visibility: 'workspace',
-      created_at: '2026-05-12T03:20:00Z',
-      daemon_label: 'daemon-09',
-      daemon_status: 'online',
-      last_heartbeat_at: '2026-07-14T11:55:00Z',
-      daemon_capabilities: [{ agentType: 'claude', tags: ['ap-northeast'] }],
-      task_id: 'task-1',
-      run_id: 'R-8821',
-      task_status: 'running',
-      usage: { claude: { inputTokens: 12000, outputTokens: 3400 } },
-      duration_ms: null,
-      task_created_at: null,
-      finished_at: null,
-    },
-    {
+      roles: ['reader', 'analysis'],
+      summary: '阅读论文并抽取核心论点。',
+      status: 'running',
+    }),
+    dto({
       id: 'agent_coder12',
       name: '代码复现 · coder-12',
-      kind: 'codex',
-      capability_descriptor: {
-        name: 'coder-12',
-        summary: '基于论文实验描述生成复现代码补丁。',
-        tags: ['coding', 'verify'],
-      },
-      executable_path: 'codex',
-      visibility: 'workspace',
-      created_at: '2026-05-20T11:00:00Z',
-      daemon_label: 'daemon-02',
-      daemon_status: 'online',
-      last_heartbeat_at: '2026-07-14T11:50:00Z',
-      daemon_capabilities: [{ agentType: 'codex', tags: ['us-east-1'] }],
-      task_id: 'task-2',
-      run_id: 'R-8822',
-      task_status: 'queued',
-      usage: { codex: { inputTokens: 8000, outputTokens: 2100 } },
-      duration_ms: null,
-      task_created_at: null,
-      finished_at: null,
-    },
-    {
+      kind: 'openclaw',
+      roles: ['coding', 'verify'],
+      summary: '基于论文实验描述生成复现代码补丁。',
+      status: 'queued',
+    }),
+    dto({
       id: 'agent_fetcher18',
       name: '网页抓取 · fetcher-18',
-      kind: 'remote',
-      capability_descriptor: {
-        name: 'fetcher-18',
-        summary: '抓取给定 URL 并清洗为正文 HTML。',
-        tags: ['reader'],
-      },
-      executable_path: 'fetch',
+      // 2026-11 前创建的存量行：kind 是已退役的适配器，库里不迁移
+      kind: 'codex',
+      roles: ['reader'],
+      summary: '抓取给定 URL 并清洗为正文 HTML。',
       visibility: 'archived',
-      created_at: '2026-06-25T15:00:00Z',
-      daemon_label: 'daemon-31',
-      daemon_status: 'offline',
-      last_heartbeat_at: '2026-07-14T11:40:00Z',
-      daemon_capabilities: [{ agentType: 'remote', tags: ['sa-east-1'] }],
-      task_id: 'task-3',
-      run_id: 'R-8815',
-      task_status: 'failed',
-      usage: { remote: { inputTokens: 1000, outputTokens: 0 } },
-      duration_ms: null,
-      task_created_at: '2026-07-14T09:30:00Z',
-      finished_at: '2026-07-14T09:48:00Z',
-    },
+      status: 'failed',
+      availability: 'offline',
+    }),
   ],
   truncated: false,
 }
 
-// After mapRowToCatalogAgent + deriveStatus + isArchived:
-//   reader-04 → status=running → NOT archived → counts toward mine/all
-//   coder-12 → status=queued  → NOT archived → counts toward mine/all
-//   fetcher-18 → status=failed → archived     → counts toward all/archived
 // scopeCounts = { mine: 2, all: 3, archived: 1 }
 // scope='all' → scoped = [reader04, coder12] (isArchived filtered OUT)
 
@@ -130,33 +110,12 @@ describe('AgentsView list-page (M5.1 multica)', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     pushMock.mockReset()
-    globalThis.fetch = (async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString()
-      if (url.endsWith('/logs')) {
-        return new Response(JSON.stringify({ success: true, data: { logs: [] } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
-      }
-      if (/^\/api\/agents\/[^/]+$/.test(url)) {
-        return new Response(
-          JSON.stringify({
-            success: true,
-            data: {
-              agent: AGENTS_FIXTURE.agents[0],
-              tasks: [],
-              runs: [],
-            },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        )
-      }
-      // /api/agents (list)
-      return new Response(JSON.stringify({ success: true, data: AGENTS_FIXTURE }), {
+    globalThis.fetch = (async () =>
+      // /api/agents (list) — the only request the list page makes
+      new Response(JSON.stringify({ success: true, data: AGENTS_FIXTURE }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
-      })
-    }) as typeof globalThis.fetch
+      })) as typeof globalThis.fetch
   })
 
   afterEach(() => {
@@ -252,11 +211,11 @@ describe('AgentsView list-page (M5.1 multica)', () => {
   //
   // The multica-inspired AgentsView uses a flat card layout with no table
   // and no clickable sort headers. Internal sort state still exists
-  // (`sort: { field: 'name'|'load', dir: 'asc'|'desc' }`) — the default
-  // sort is `name asc`, producing a stable card order — but there is no
-  // user-facing surface to flip field/direction via header buttons. The
-  // old tests that pinned `data-dir='asc'` on an Agent button role or a
-  // 负载 sortable header no longer map to the rendered DOM.
+  // (`sortDir: 'asc' | 'desc'` over the name) — the default sort is `name
+  // asc`, producing a stable card order — but there is no user-facing
+  // per-column surface. The old tests that pinned `data-dir='asc'` on an
+  // Agent button role or a 负载 sortable header no longer map to the DOM
+  // (the 负载 sort key itself left with the daemon dispatch model).
   // ──────────────────────────────────────────────────────────────
   it.skip(
     'Agent column header default active sort + 负载 sortable inactive (sort headers removed in multica redesign)',
@@ -272,24 +231,37 @@ describe('AgentsView list-page (M5.1 multica)', () => {
   )
 
   // Role-based filter chips were also removed in the multica redesign. The
-  // AgentsView toolbar only exposes kind (提示词/Claude Code/Codex/Remote) and
-  // status (运行/排队/空闲/失败) filter chips — no 'coding' role chip.
+  // AgentsView toolbar only exposes kind (Claude / OpenClaw / 不支持的类型)
+  // and status (运行/排队/空闲/失败) filter chips — no 'coding' role chip.
   it.skip('filter chip toggles aria-pressed (role-based chips removed in multica redesign)')
+
+  it('kind chips are exactly the two supported kinds + the unsupported fallback', async () => {
+    await renderView()
+    expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
+    const toolbar = document.querySelector('.agents-toolbar') as HTMLElement
+    for (const label of ['Claude', 'OpenClaw', '不支持的类型']) {
+      expect(within(toolbar).getByRole('button', { name: label })).toBeInTheDocument()
+    }
+    // Retired adapter kinds never get a chip of their own.
+    for (const gone of ['Codex', 'Qwen', 'Copilot', 'Remote', '提示词']) {
+      expect(within(toolbar).queryByRole('button', { name: gone })).not.toBeInTheDocument()
+    }
+  })
 
   it('a kind filter chip narrows the list + updates result-count', async () => {
     await renderView()
     expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
     expect(within(cardsWrap()).getByText('代码复现 · coder-12')).toBeInTheDocument()
 
-    // Press `Codex` kind filter — only coder-12 remains.
-    const codex = screen.getByRole('button', { name: 'Codex' })
-    expect(codex).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(codex)
-    expect(codex).toHaveAttribute('aria-pressed', 'true')
+    // Press the `OpenClaw` kind filter — only coder-12 remains.
+    const openclaw = screen.getByRole('button', { name: 'OpenClaw' })
+    expect(openclaw).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(openclaw)
+    expect(openclaw).toHaveAttribute('aria-pressed', 'true')
 
     expect(within(cardsWrap()).queryByText('论文阅读 · reader-04')).not.toBeInTheDocument()
     expect(within(cardsWrap()).getByText('代码复现 · coder-12')).toBeInTheDocument()
-    // visible=1 (codex filter) / scoped=2 (all non-archived).
+    // visible=1 (openclaw filter) / scoped=2 (all non-archived).
     expect(resultCount().textContent).toMatch(/1\s*\/\s*2/)
   })
 
@@ -309,6 +281,49 @@ describe('AgentsView list-page (M5.1 multica)', () => {
     expect(resultCount().textContent).toMatch(/1\s*\/\s*2/)
   })
 
+  it('a legacy row with a retired kind renders the neutral chip + raw kind, never a runnable kind', async () => {
+    await renderView()
+    expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('tab', { name: /已归档/ }))
+
+    const legacy = within(cardsWrap()).getByText('网页抓取 · fetcher-18')
+    const card = legacy.closest('.agent-card') as HTMLElement
+    const chip = within(card).getByText('不支持的类型')
+    expect(chip).toHaveAttribute('title', 'codex')
+    // not rewritten into any supported kind / the old `remote` catch-all
+    expect(within(card).queryByText('Claude')).not.toBeInTheDocument()
+    expect(within(card).queryByText('OpenClaw')).not.toBeInTheDocument()
+    expect(within(card).queryByText('Remote')).not.toBeInTheDocument()
+    // the rest of the card is intact
+    expect(within(card).getByText('抓取给定 URL 并清洗为正文 HTML。')).toBeInTheDocument()
+    expect(within(card).getByText('失败')).toBeInTheDocument()
+  })
+
+  it('the unsupported chip gathers legacy rows (all scope)', async () => {
+    await renderView()
+    expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
+    // No legacy row among the non-archived agents → the filter empties the list.
+    fireEvent.click(screen.getByRole('button', { name: '不支持的类型' }))
+    expect(within(cardsWrap()).queryByText('论文阅读 · reader-04')).not.toBeInTheDocument()
+    expect(screen.getByText('没有匹配的 Agent')).toBeInTheDocument()
+
+    // Under 已归档 the legacy row is the only one, and the chip keeps it visible.
+    await userEvent.click(screen.getByRole('tab', { name: /已归档/ }))
+    expect(within(cardsWrap()).getByText('网页抓取 · fetcher-18')).toBeInTheDocument()
+    expect(resultCount().textContent).toMatch(/1\s*\/\s*1/)
+  })
+
+  it('cards carry the status pill only — no run id / load bar / cost (daemon-derived, removed)', async () => {
+    await renderView()
+    expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
+    expect(document.querySelector('.agent-card .status.running')).not.toBeNull()
+    expect(document.querySelector('.agent-load')).toBeNull()
+    expect(document.querySelector('.agent-card .meta-run')).toBeNull()
+    expect(document.querySelector('.agent-card .chip-tag')).toBeNull()
+    // 负载排序入口随负载估计一并移除
+    expect(screen.queryByRole('button', { name: /负载/ })).not.toBeInTheDocument()
+  })
+
   it('renders a card per visible agent under the default all scope', async () => {
     await renderView()
     expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
@@ -322,7 +337,7 @@ describe('AgentsView list-page (M5.1 multica)', () => {
   it('default card order is name-asc (internal default sort still applied)', async () => {
     await renderView()
     expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
-    // Default sort field = 'name' dir='asc': 代码复现 < 论文阅读 (Chinese locale compare).
+    // Default sort: name asc → 代码复现 < 论文阅读 (Chinese locale compare).
     expect(cardName(0)).toBe('代码复现 · coder-12')
     expect(cardName(1)).toBe('论文阅读 · reader-04')
   })

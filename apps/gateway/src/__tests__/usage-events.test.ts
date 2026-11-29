@@ -12,7 +12,6 @@ import {
   recordUsageEvent,
   hasTokens,
   aggregateExecutedNodesUsage,
-  aggregateModelUsage,
 } from '../usage-events.js'
 
 beforeEach(() => {
@@ -127,36 +126,6 @@ describe('aggregateExecutedNodesUsage (workflow run rollup)', () => {
   })
 })
 
-describe('aggregateModelUsage (dispatch rollup)', () => {
-  it('sums per-model tokens and computes cost via the pricing table', () => {
-    const rollup = aggregateModelUsage({
-      sonnet: { inputTokens: 1_000_000, outputTokens: 1_000_000 }, // 3 + 15 = 18
-      haiku: { inputTokens: 1_000_000, outputTokens: 0 }, // 0.8
-    })
-    expect(rollup.usage).toEqual({ inputTokens: 2_000_000, outputTokens: 1_000_000 })
-    expect(rollup.cost).toBeCloseTo(18.8, 5)
-  })
-
-  it('returns cost null when any model is unpriced (no partial sums)', () => {
-    const rollup = aggregateModelUsage({
-      sonnet: { inputTokens: 100, outputTokens: 100 },
-      'totally-unknown': { inputTokens: 100, outputTokens: 100 },
-    })
-    expect(rollup.usage).toEqual({ inputTokens: 200, outputTokens: 200 })
-    expect(rollup.cost).toBeNull()
-  })
-
-  it('handles missing / malformed usage maps', () => {
-    expect(aggregateModelUsage(undefined).usage).toEqual({ inputTokens: 0, outputTokens: 0 })
-    expect(aggregateModelUsage(null).cost).toBeNull()
-    expect(aggregateModelUsage({ junk: 'not-an-object' }).usage).toEqual({
-      inputTokens: 0,
-      outputTokens: 0,
-    })
-  })
-})
-
-// ── R8 rollup 主模型（design-recover §3.6(c)，AC-R8-4 / AC-R2-3 对账面）──
 describe('rollupPrimaryModel (workflow run 主模型)', () => {
   it('取用量最大节点的 resolvedModel——usage_events.model 的填充值', () => {
     const model = rollupPrimaryModel([

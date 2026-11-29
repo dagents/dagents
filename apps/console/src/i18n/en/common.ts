@@ -27,7 +27,6 @@ export const common = {
   // ── 导航（nav.ts 的 label 经 t() 包裹） ──
   Agent: 'Agents',
   Flow: 'Flows',
-  Daemon: 'Daemons',
 
   // ── 首页 ──
   '选择项目目录，输入指令，Agent 会理解你的意图并执行。':
@@ -95,7 +94,6 @@ export const common = {
   // ── 2026-08-26 全站 UX 优化新增词条 ──
   '页面不存在或已被移动。': 'This page does not exist or has been moved.',
   '返回上一页': 'Go back',
-  '查看 Daemon': 'View Daemons',
 
 
 // ── Workflow-First IA（PRD docs/prd-workflow-first.md，2026-08-29）──
@@ -103,7 +101,6 @@ export const common = {
 // FR-08（PRD）：主导航门面补译 —— 此前切 EN 后导航混排
 // “Workflow / 智能体 / Skills / 守护进程”
 '智能体': 'Agents',
-'守护进程': 'Daemons',
 '已取消': 'Cancelled',
 '运行历史': 'Run history',
 '主导航': 'Main navigation',
@@ -166,24 +163,8 @@ export const common = {
   '已请求停止，等待运行收敛…': 'Stop requested — waiting for the run to settle…',
   '中止本次运行': 'Abort this run',
 
-  // ── 终端（ShellTerminal / 浏览器里的真终端）──
-  '终端': 'Terminal',
-  '正在连接…': 'Connecting…',
-  '正在启动 shell…': 'Starting shell…',
-  '主目录': 'Home directory',
-  '新会话的工作目录': 'Working directory for new sessions',
-  '会话进行中': 'Session live',
-  '会话已结束': 'Session ended',
-  '连接断开': 'Connection lost',
-  '终端连接失败': 'Terminal connection failed',
-  '重连': 'Reconnect',
-  '新开会话': 'New session',
-  '在项目目录打开终端': 'Open terminal in project directory',
-  '终端标签': 'Terminal tabs',
-  '关闭终端标签': 'Close terminal tab',
-  '新开终端标签': 'New terminal tab',
-  '新开终端标签（与当前标签同目录）': 'New terminal tab (same directory as current)',
-  '交互式会话': 'Interactive session',
+  // （浏览器 PTY 终端 / ShellTerminal 的词条已随终端下线删除，2026-11；
+  //   运行结果面板「终端」视图的词条在 chat.ts。）
 
   // ── 2026-09-19 设计走查补齐（真实缺口；注意 en 词典存在不带引号的中文键，
   // 正则扫描需同时匹配两种形态，勿再误报大面积缺失）──

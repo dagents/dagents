@@ -1,5 +1,5 @@
 import { serve, type ServerType } from '@hono/node-server'
-import { AppDataSource, initDb, runQuery } from '@dagents/db'
+import { AppDataSource, initDb } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { startTracing } from '@dagents/shared/otel'
 import { app } from './app.js'
@@ -42,42 +42,6 @@ await sweepDanglingExecutions()
 // 执行轨迹保留清理（90 天默认，DAGENTS_RETENTION_DAYS 可调/关闭）
 startRetentionTimer()
 
-/**
- * Daemon offline reaper — marks daemons as `offline` when their
- * `last_heartbeat_at` is older than the staleness threshold.
- *
- * Without this, a daemon that crashes without sending a final `offline`
- * heartbeat stays `online` forever in the `daemons` table, causing the fleet
- * panel to show stale data and allowing the task router to dispatch work to a
- * dead daemon. The reaper runs every 15s and only updates rows whose status
- * is `online` or `draining` (not already `offline`), so it's idempotent.
- *
- * Staleness threshold: 3x the default heartbeat interval (5s × 3 = 15s),
- * giving a daemon enough grace to survive a transient network blip before
- * being marked offline.
- */
-const REAPER_INTERVAL_MS = 15_000
-const STALE_THRESHOLD_SECONDS = 15
-
-async function reapStaleDaemons(): Promise<void> {
-  try {
-    const { affected } = await runQuery(
-      `UPDATE daemons
-         SET status = 'offline'
-       WHERE status IN ('online', 'draining')
-         AND last_heartbeat_at < NOW() - ($1 || ' seconds')::interval`,
-      [String(STALE_THRESHOLD_SECONDS)],
-    )
-    if (affected && affected > 0) {
-      log.info('marked stale daemons offline', { count: affected, thresholdSec: STALE_THRESHOLD_SECONDS })
-    }
-  } catch (err) {
-    log.warn('reaper query failed', { error: err instanceof Error ? err.message : String(err) })
-  }
-}
-
-const reaperTimer = setInterval(() => { void reapStaleDaemons() }, REAPER_INTERVAL_MS)
-reaperTimer.unref?.()
 
 /**
  * Graceful shutdown（2026-09-17 补齐）：停机不再是 process.exit(0) 甩手 ——
@@ -98,7 +62,6 @@ async function shutdown(signal: string, server: ServerType | undefined): Promise
   // 被 tsx force kill，整轮 e2e 断流）。
   const hardExit = setTimeout(() => process.exit(0), 3_000)
   hardExit.unref?.()
-  if (reaperTimer) clearInterval(reaperTimer)
 
   // 停止接受新连接（已有 keep-alive 连接随 server.closeIdleConnections 收敛）
   try {
@@ -142,7 +105,7 @@ process.on('SIGTERM', () => void shutdown('SIGTERM', server))
 process.on('SIGINT', () => void shutdown('SIGINT', server))
 
 /**
- * 进程级异常兜底（稳定性专项 2026-10-04）：后台定时器（retention / reaper /
+ * 进程级异常兜底（稳定性专项 2026-10-04）：后台定时器（retention /
  * sweeper）、SSE 流、fire-and-forget 链里任何一个漏接的 rejection，在新版
  * Node 默认 throw 语义下都会直接杀死网关——连带全部在跑 run 与 CLI 子进程
  *（agent-invoke 的 collect 兜底注释就是活证据）。此处收口：

@@ -256,9 +256,6 @@ export function CanvasKitPage({
   // 插话能力位（node-spans inputSupported）：该 run 当前有活 CLI 会话汇点。
   // undefined（旧网关）按支持处理，发送失败时由回执兜底。
   const [inputSupported, setInputSupported] = useState(true)
-  // 旁观/刷新恢复的 run 目录锚（P0 数据链，node-spans 回传）：失败入口
-  // 「在项目目录打开终端」在非本会话发起的 run 上也能锚定目录。
-  const [spectatedRunDirId, setSpectatedRunDirId] = useState<string | null>(null)
   const [latestSpans, setLatestSpans] = useState<RunNodeSpan[]>([])
   // 产出清单（R6 渐进产物，2026-10-07）：node-spans 信封里的服务端投影
   //（journal 主路 + 继承标注）——null = 字段缺席（旧网关/读失败），聚合区
@@ -437,7 +434,6 @@ export function CanvasKitPage({
       setDeliverables(r.deliverables)
       setRunError(r.runError ?? null)
       if (r.inputSupported != null) setInputSupported(r.inputSupported)
-      if (r.runDirectoryId != null) setSpectatedRunDirId(r.runDirectoryId)
       // R10 试运行标记条数据源（design-sharp §4.4）：runSource='trial' 常驻。
       setTrialActive(r.runSource === 'trial')
       setRunStopReason(r.runStopReason ?? null)
@@ -1361,7 +1357,6 @@ export function CanvasKitPage({
               deliverables={deliverables}
               runLive={runLive}
               inputSupported={inputSupported}
-              terminalDirId={runDirectoryId || spectatedRunDirId || null}
               resumeInfo={resumeInfo}
               awaitingInfo={awaitingInfo}
               lineageTokens={lineageTokens}
@@ -1414,7 +1409,6 @@ export function CanvasKitPage({
       runLive,
       inputSupported,
       runDirectoryId,
-      spectatedRunDirId,
     ],
   )
 

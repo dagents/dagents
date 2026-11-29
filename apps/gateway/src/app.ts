@@ -19,8 +19,6 @@ import { runsRoutes } from './routes/runs.js'
 import { usageRoutes } from './routes/usage.js'
 import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
 import { skillsRoutes } from './routes/skills.js'
-import { shellRoutes } from './routes/shell.js'
-import { dispatchRoutes } from './routes/dispatch/index.js'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { requireAuth, verifyApiKey, bearerFromRequest, originAllowed } from './auth.js'
@@ -80,15 +78,6 @@ app.get('/metrics', (c) =>
  * NOTE: this middleware must be registered BEFORE any route that should be
  * gated (Hono runs matched handlers in registration order — a route registered
  * above this block would skip the gate entirely).
- *
- * Dispatch daemon-protocol routes (`/api/v1/dispatch/*`) carry their own
- * per-route token auth and are exempted below:
- *   - `register` requires `DAEMON_REGISTER_TOKEN` (when set)
- *   - `heartbeat`/`claim` require the daemon's own token (checked per-route)
- *   - task lifecycle (`start`/`progress`/`messages`/`complete`/`fail`) requires
- *     the claiming daemon's token (checked per-route)
- * Everything else under dispatch/* (fleet reads, invoke, agent/task reads)
- * falls through to the gateway key like any other route.
  */
 app.use('*', async (c, next) => {
   const origin = c.req.header('origin')
@@ -115,17 +104,6 @@ app.use('*', async (c, next) => {
   // Check API key (for programmatic access).
   const bearer = bearerFromRequest(c)
   if (verifyApiKey(bearer)) {
-    await next()
-    return
-  }
-
-  // Daemon protocol routes: token-authed per route (see block comment above).
-  const daemonProtocol =
-    path === '/api/v1/dispatch/daemons/register' ||
-    path === '/api/v1/dispatch/daemons/heartbeat' ||
-    /^\/api\/v1\/dispatch\/daemons\/[^/]+\/tasks\/claim$/.test(path) ||
-    /^\/api\/v1\/dispatch\/tasks\/[^/]+\/(start|progress|messages|complete|fail|cancel)$/.test(path)
-  if (daemonProtocol) {
     await next()
     return
   }
@@ -247,29 +225,6 @@ app.route('/api/v1/cli-runtimes', cliRuntimeRoutes)
  * filesystem is the source of truth, nothing is persisted.
  */
 app.route('/api/v1/skills', skillsRoutes)
-
-/**
- * Shell sessions（浏览器里的真终端）：node-pty 起 $SHELL，SSE 推 base64
- * 输出帧，input/resize/kill 写回 —— 提示符/颜色/交互程序全部原生。
- * 会话在 shell-registry（进程内，重启即清）；DAGENTS_SHELL_DISABLED=1 可
- * 整体关闭。安全口径与全站一致（本机开放 / GATEWAY_API_KEY 全局门）。
- */
-app.route('/api/v1/shell', shellRoutes)
-
-/**
- * Dispatch protocol routes (spec §1.5), merged into gateway (Plan A, 2026-08-01).
- *
- * Originally a separate `apps/dispatch/` Hono app on :8081; now mounted inline.
- * Daemon clients dial gateway (:8080) instead of a separate dispatch port.
- * The 20 routes (daemons/tasks/agents/invoke/runs-usage/fleet-stats) + 2 service
- * modules live in `src/routes/dispatch/`.
- *
- * Auth posture: `/api/v1/dispatch/*` routes are machine-to-machine and rely
- * on network isolation (gateway binds 127.0.0.1) plus per-route daemon tokens
- * rather than session auth. Production deployments should put a reverse proxy
- * with IP allowlist in front for the dispatch paths.
- */
-app.route('/api/v1/dispatch', dispatchRoutes)
 
 // Unified error envelope — always JSON, never plain text. Hono's default 404
 // and 500 handlers emit text/plain, which leaks the framework + gives callers

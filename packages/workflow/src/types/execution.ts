@@ -352,7 +352,7 @@ export interface PlatformAgentConfig {
   instructions: string
   /** LLM model identifier. */
   model: string
-  /** Agent kind (prompt, claude, codex, remote). */
+  /** Agent kind (claude / openclaw; legacy rows may carry other values). */
   kind: string
   /** Skills / tools the agent has. */
   skills?: unknown[]

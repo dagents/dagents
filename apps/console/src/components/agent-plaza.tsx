@@ -21,7 +21,12 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
-import { AGENT_KINDS } from '@/lib/agents-catalog'
+import {
+  AGENT_KINDS,
+  DEFAULT_AGENT_KIND,
+  isSupportedKind,
+  type AgentKind,
+} from '@/lib/agents-catalog'
 import { formatBytes } from '@/lib/format'
 import {
   type AgentLibraryCatalog,
@@ -37,10 +42,6 @@ import {
 } from '@/lib/agent-library'
 import '@/styles/agent-templates.css'
 import '@/styles/agent-library.css'
-
-/** Runtime kinds offered for instantiation — labels resolve through the
- *  shared AGENT_KINDS catalog. */
-const RUNTIME_KINDS = ['claude', 'codex', 'copilot', 'qwen'] as const
 
 /** Quickstart division key (gateway quickstart-library root) — pinned as the
  *  first section above the per-division grid. */
@@ -77,8 +78,10 @@ export function AgentPlaza(): React.ReactElement {
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState<AgentLibraryDetail | null>(null)
   const [profile, setProfile] = useState<PersonaProfile>('slim')
-  // 运行时档位：预填人格 frontmatter 建议（快速开始人格锁定 kind/model），可改
-  const [runtimeKind, setRuntimeKind] = useState('claude')
+  // 运行时档位：预填人格 frontmatter 建议（快速开始人格锁定 kind/model），可改。
+  // 可选值 = 受支持的两类（claude / openclaw）；建议值不受支持时回落缺省
+  // （与网关 personaHostKind 同一策略 —— 网关对其它 kind 返回 400）。
+  const [runtimeKind, setRuntimeKind] = useState<AgentKind>(DEFAULT_AGENT_KIND)
   const [runtimeModel, setRuntimeModel] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [rootInput, setRootInput] = useState('')
@@ -181,8 +184,8 @@ export function AgentPlaza(): React.ReactElement {
     try {
       const d = await fetchAgentLibraryEntry(id)
       setDetail(d)
-      // 快速开始人格锁定档位；普通人格默认 claude
-      setRuntimeKind(d.suggestedKind ?? 'claude')
+      // 快速开始人格锁定档位（建议值受支持才采纳）；普通人格默认 claude
+      setRuntimeKind(isSupportedKind(d.suggestedKind) ? d.suggestedKind : DEFAULT_AGENT_KIND)
       setRuntimeModel(d.suggestedModel ?? '')
       setProfile('slim')
       window.scrollTo({ top: 0 })
@@ -283,20 +286,20 @@ export function AgentPlaza(): React.ReactElement {
                   className="alib-runtime-select"
                   value={runtimeKind}
                   onChange={(e) => {
-                    setRuntimeKind(e.target.value)
+                    const next = isSupportedKind(e.target.value)
+                      ? e.target.value
+                      : DEFAULT_AGENT_KIND
+                    setRuntimeKind(next)
                     // 非 claude 无模型档位概念，清空
-                    if (e.target.value !== 'claude') setRuntimeModel('')
+                    if (next !== 'claude') setRuntimeModel('')
                   }}
                   aria-label={t('运行时')}
                 >
-                  {RUNTIME_KINDS.map((k) => {
-                    const meta = AGENT_KINDS.find((m) => m.kind === k)
-                    return (
-                      <option key={k} value={k}>
-                        {meta ? t(meta.label) : k}
-                      </option>
-                    )
-                  })}
+                  {AGENT_KINDS.map((k) => (
+                    <option key={k.kind} value={k.kind}>
+                      {t(k.label)}
+                    </option>
+                  ))}
                 </select>
                 {runtimeKind === 'claude' ? (
                   <select

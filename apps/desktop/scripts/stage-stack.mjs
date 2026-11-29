@@ -47,7 +47,6 @@ const stageDir = join(pkgRoot, 'stage')
 const servicesDir = join(stageDir, 'dist-services')
 
 const DIST_DIR = process.env.NEXT_DIST_DIR || '.next-build'
-const IS_LINUX = process.platform === 'linux'
 
 function say(msg) {
   console.log(`[stage-stack] ${msg}`)
@@ -309,14 +308,13 @@ for (const child of readdirSync(servicesDir)) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. gateway：pnpm deploy --prod --legacy（pnpm 10 语义；linux 加 ignore-scripts=false
-//    让 onlyBuiltDependencies=[node-pty] 白名单放行编译——Dockerfile L47-48 同款）。
+// 1. gateway：pnpm deploy --prod --legacy（pnpm 10 语义；.npmrc 的 ignore-scripts 原样
+//    生效——已无依赖需要构建脚本，node-pty 随浏览器终端移除）。
 //    注意：deploy 目标必须直落最终路径——产出的绝对 junction 一经 move 目标即断。
 // ---------------------------------------------------------------------------
 say('== gateway：pnpm deploy --prod --legacy ==')
 const gwDir = join(servicesDir, 'gateway')
 const deployArgs = ['--filter', '@dagents/gateway', 'deploy', '--prod', '--legacy', relativeFromRepo(gwDir)]
-if (IS_LINUX) deployArgs.push('--config.ignore-scripts=false')
 const env = pnpmEnv()
 const deploy = run('pnpm', deployArgs, { env })
 if (deploy.status !== 0) fail(`gateway deploy 退出码 ${deploy.status}`)
@@ -326,14 +324,13 @@ for (const junk of ['src', 'tsconfig.json', 'vitest.config.ts']) {
   rmSync(join(gwDir, junk), { recursive: true, force: true })
 }
 
-// 结构断言（运行时编排的硬依赖：入口/迁移/库根/node-pty prebuilds）
+// 结构断言（运行时编排的硬依赖：入口/迁移/库根）
 for (const must of [
   join(gwDir, 'dist', 'index.js'),
   join(gwDir, 'node_modules', '@dagents', 'db', 'scripts', 'migrate.mjs'),
   join(gwDir, 'node_modules', 'pg'),
   join(gwDir, 'builtin-library'),
   join(gwDir, 'quickstart-library'),
-  join(gwDir, 'node_modules', 'node-pty'),
 ]) {
   if (!existsSync(must)) fail(`gateway deploy 树缺 ${must}`)
 }

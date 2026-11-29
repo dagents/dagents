@@ -1,9 +1,9 @@
 /* agent-detail.css — page-local styles for the agent-detail page
    (v0.3-M4.1 / audit §3). Ported from design/agent-detail.html's <style>
    block (lines 10-86). Reuses shell.css component classes
-   (.bar/.status/.log/.log-line/.log-ts/.log-lvl/.log-msg/.card-flat/.section-label
-   — note the design calls its section label `.ins-section-label`, kept here)
-   so only the detail-specific pieces live here. */
+   (.status/.card-flat/.section-label — note the design calls its section
+   label `.ins-section-label`, kept here) so only the detail-specific pieces
+   live here. */
 
 .detail-back {
   display: inline-flex;
@@ -85,18 +85,12 @@
   background: var(--surface-sunk);
   color: var(--fg);
 }
-/* claude/codex 品牌色挂主题令牌（color-mix），暗色自动深底浅字；
-   色相单源 tokens.css --glyph-claude / --glyph-codex */
+/* claude 品牌色挂主题令牌（color-mix），暗色自动深底浅字；色相单源
+   tokens.css --glyph-claude。其余类型（openclaw / 不支持的类型）走中性底。 */
 .ins-avatar.kind-claude {
   background: color-mix(in srgb, var(--glyph-claude) 14%, var(--surface-sunk));
   color: color-mix(in srgb, var(--glyph-claude) 60%, var(--fg));
 }
-.ins-avatar.kind-codex {
-  background: color-mix(in srgb, var(--glyph-codex) 16%, var(--surface-sunk));
-  color: color-mix(in srgb, var(--glyph-codex) 70%, var(--fg));
-}
-.ins-avatar.kind-prompt { background: var(--accent-soft); color: var(--accent-hover); }
-.ins-avatar.kind-remote { background: var(--info-soft); color: var(--info); }
 .ins-name {
   font-size: var(--text-md);
   font-weight: 600;
@@ -135,7 +129,7 @@
 .skill-chip { font-size: var(--text-2xs); padding: 2px 8px; background: var(--surface); border-radius: var(--radius-xs); color: var(--muted); font-weight: 500; }
 
 /* 小节标题（PX-AD01）：2xs/500/meta 大写 + hairline —— instructions/属性/
- * Skills/日志等全部小节共用同一节奏。 */
+ * Skills/活动等全部小节共用同一节奏。 */
 .ins-section-label {
   font-size: var(--text-2xs);
   font-weight: 500;
@@ -220,9 +214,6 @@
   font-variant-numeric: tabular-nums;
 }
 .act-axis-row { display: flex; justify-content: space-between; margin-top: var(--space-1); font-size: var(--text-2xs); font-family: var(--font-mono); color: var(--meta); }
-.act-recent { margin-top: var(--space-5); }
-.act-recent-item { display: flex; gap: var(--space-3); padding: var(--space-2) 0; font-size: var(--text-sm); border-bottom: 1px solid var(--border-soft); }
-.act-recent-item:last-child { border-bottom: 0; }
 
 /* instructions tab */
 .instr {
@@ -432,27 +423,13 @@
 /* probe: force HMR re-extract for .agent-edit-actions backdrop-filter */
 
 /* ═══ 内联样式收敛（2026-09-17 棘轮）：agent-detail-view 纯静态样式迁入 ═══
-   保留内联的只剩骨架形状尺寸（.sk 的 8 处宽高）与动态进度宽度。 */
+   保留内联的只剩骨架形状尺寸（.sk 的宽高）。 */
 .detail-span-cols { grid-column: 1 / -1; }
 .detail-pad { padding: var(--space-4); }
 .detail-error-flex { color: var(--danger-text); display: flex; align-items: center; gap: var(--space-3); }
 .detail-v-accent { color: var(--accent-hover); }
 .detail-v-danger { color: var(--danger-text); }
-.detail-progress-num { color: var(--accent-hover); }
-.detail-log-code { width: 64px; }
-.detail-log-lvl { width: 40px; }
-.detail-log-msg { color: var(--fg-2); }
-.detail-log-empty { padding: var(--space-2) 0; }
 .detail-row { display: flex; gap: var(--space-2); align-items: center; }
 .detail-presence { color: var(--success-text); }
 .detail-error-inline { font-size: var(--text-xs); color: var(--danger-text); }
 .detail-save-error { margin: 4px 0; }
-.detail-log-error {
-  padding: var(--space-3);
-  margin-bottom: var(--space-3);
-  color: var(--danger-text);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-}

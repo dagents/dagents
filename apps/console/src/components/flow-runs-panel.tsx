@@ -17,7 +17,6 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useI18n } from '@/i18n'
 import { formatDuration, timeAgo, timeTitle } from '@/lib/format'
-import { terminalHrefForDir } from '@/lib/terminal-links'
 import { usePolling } from '@/lib/use-polling'
 import '@/styles/flow-runs.css'
 
@@ -35,9 +34,6 @@ interface RunRow {
   /** 运行输入全文（2026-09-08 可操作终端：重跑预填数据源；旧行可能缺省）。 */
   input?: string | null
   error: string | null
-  /** 运行的项目目录锚（2026-09-19 P0 数据链）：失败行「终端」入口用；
-   *  旧运行 / 未带目录为 null → 入口不渲染（诚实优先，不回落主目录）。 */
-  directoryId?: string | null
   createdAt: string
   /** 谱系（2026-10-04）：从哪个 run 断点续跑/应答回流（无 = 根运行）。 */
   resumedFromRunId?: string | null
@@ -206,8 +202,9 @@ export function FlowRunsPanel({
             >
               {/* PX-F08 列契约：状态点+词（88px）→ 触发源 chip → 相对时间 →
                   输入预览（截 40ch）→ 耗时（tabular-nums 右对齐）→ 动作簇
-                  （重跑/旁观/终端，右对齐单行 —— 拆开渲染会挤出隐式第二行
-                  撑高行高，2026-09-19 修复）。 */}
+                  （重跑/旁观，右对齐单行 —— 拆开渲染会挤出隐式第二行
+                  撑高行高，2026-09-19 修复）。失败行的「终端」深链（浏览器
+                  PTY 终端）已随终端下线（2026-11）。 */}
               <div className="flow-runs-row">
                 <span className={`flow-runs-status st-${r.status}`}>
                   <span
@@ -263,17 +260,6 @@ export function FlowRunsPanel({
                   >
                     {t('画布旁观')}
                   </Link>
-                  {/* 双锚点 P1：失败行 + 有目录锚 → 深链终端排查；无目录不渲染
-                      （诚实优先，不回落主目录）。 */}
-                  {r.status === 'failed' && r.directoryId ? (
-                    <Link
-                      href={terminalHrefForDir(r.directoryId)}
-                      className="btn btn-ghost btn-sm flow-runs-watch"
-                      title={t('在项目目录打开终端')}
-                    >
-                      {t('终端')}
-                    </Link>
-                  ) : null}
                 </span>
               </div>
               {/* 失败摘要：第二行，--text-xs danger */}

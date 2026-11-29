@@ -84,8 +84,8 @@
   gap: var(--space-3);
 }
 
-/* avatar — 36px sunk square with the agent's initial (kind brand tints
-   allowed for claude/codex; no gradients per the ink-violet contract). */
+/* avatar — 36px sunk square with the agent's initial (a brand tint is allowed
+   for claude; no gradients per the ink-violet contract). */
 .agent-glyph {
   width: 36px;
   height: 36px;
@@ -99,23 +99,12 @@
   font-weight: 600;
   flex-shrink: 0;
 }
-/* claude/codex 品牌色以 color-mix 挂到主题令牌上 —— 暗色自动变深底浅字，
-   不再是硬编码的亮色块（PX-A01 暗色回归修复）；色相单源 tokens.css。 */
+/* claude 品牌色以 color-mix 挂到主题令牌上 —— 暗色自动变深底浅字，
+   不再是硬编码的亮色块（PX-A01 暗色回归修复）；色相单源 tokens.css。
+   其余类型（openclaw、存量旧 kind 的「不支持的类型」）走中性底。 */
 .agent-glyph.kind-claude {
   background: color-mix(in srgb, var(--glyph-claude) 14%, var(--surface-sunk));
   color: color-mix(in srgb, var(--glyph-claude) 60%, var(--fg));
-}
-.agent-glyph.kind-codex {
-  background: color-mix(in srgb, var(--glyph-codex) 16%, var(--surface-sunk));
-  color: color-mix(in srgb, var(--glyph-codex) 70%, var(--fg));
-}
-.agent-glyph.kind-prompt {
-  background: var(--accent-soft);
-  color: var(--accent-hover);
-}
-.agent-glyph.kind-remote {
-  background: var(--info-soft);
-  color: var(--info);
 }
 
 /* info — title row + description preview */
@@ -163,46 +152,13 @@
   min-height: 17px; /* cards without a summary keep the same rhythm */
 }
 
-/* meta row — status / run / load / cost（描述 → meta 行：12px） */
+/* meta row — 状态胶囊（描述 → meta 行：12px）。运行 id / 负载估计 / 成本
+   chip 读自 daemon 派遣上下文，已随 daemon 移除（2026-11）。 */
 .agent-card-meta {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   margin-top: var(--space-3);
-}
-.agent-card-meta .meta-run {
-  font-family: var(--font-mono);
-  font-size: var(--text-2xs);
-  color: var(--meta);
-}
-.agent-load {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-.agent-card .load-bar {
-  width: 48px;
-  height: 4px;
-  background: var(--border); /* visible track in both light and dark */
-  border-radius: var(--radius-pill);
-  overflow: hidden;
-}
-.agent-card .load-fill {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: var(--radius-pill);
-  transition: width var(--motion-fast);
-}
-.agent-card .load-fill.warn {
-  background: var(--warn);
-}
-.agent-card .load-fill.danger {
-  background: var(--danger);
-}
-.agent-card .load-val {
-  font-size: var(--text-2xs);
-  color: var(--meta);
 }
 
 /* ─── spinner (button loading state) ─── */

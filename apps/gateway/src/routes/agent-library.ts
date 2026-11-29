@@ -22,7 +22,7 @@ import {
   type LibraryAgentRow,
 } from '../agent-library-instantiate.js'
 import { listLibraryAgentRows, updateAgentReimport } from '../repositories/agents.repo.js'
-import { INLINE_SUPPORTED_KINDS } from '../lib/agent-kinds.js'
+import { SUPPORTED_AGENT_KINDS } from '../lib/agent-kinds.js'
 import {
   PERSONA_PROFILES,
   buildPersonaInstructions,
@@ -39,7 +39,7 @@ const log = createLogger({ svc: 'gateway:agent-library-routes' })
 
 
 /** 宿主 kind 白名单 = 可本机执行的 CLI 类型（D2：人格宿主必须有真工具）。 */
-const ALLOWED_KINDS: readonly string[] = INLINE_SUPPORTED_KINDS
+const ALLOWED_KINDS: readonly string[] = SUPPORTED_AGENT_KINDS
 
 function driftForRow(
   row: LibraryAgentRow,

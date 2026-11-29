@@ -54,7 +54,7 @@ export function FactoryPool({
   const visibleAgents = useMemo(() => {
     const q = search.trim().toLowerCase()
     return agents.filter(
-      (a) => !q || a.name.toLowerCase().includes(q) || (a.summary ?? '').toLowerCase().includes(q),
+      (a) => !q || a.name.toLowerCase().includes(q) || a.summary.toLowerCase().includes(q),
     )
   }, [agents, search])
 
@@ -133,7 +133,7 @@ export function FactoryPool({
                 picked={picked}
                 disabled={busy}
                 emoji="🤖"
-                desc={a.summary ?? a.kind}
+                desc={a.summary || a.rawKind}
                 onToggle={onTogglePick}
               />
             ))}

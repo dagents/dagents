@@ -248,3 +248,65 @@ describe('SettingsView — LLM Provider tab CRUD', () => {
     expect(await screen.findByText(/已创建/)).toBeInTheDocument()
   })
 })
+
+// ─── CLI 运行时 tab（2026-11：kind 收敛到 claude / openclaw）────────────────
+
+describe('SettingsView — CLI 运行时 tab', () => {
+  /** Override the suite fetch stub for `/api/cli-runtimes` (gateway rows). */
+  function stubRuntimes(runtimes: unknown[]): void {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (url.pathname === '/api/cli-runtimes') {
+        return jsonResponse({ success: true, data: { runtimes } })
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404)
+    }) as typeof globalThis.fetch
+  }
+
+  const CLAUDE = {
+    kind: 'claude',
+    binary: 'claude',
+    available: true,
+    path: '/usr/local/bin/claude',
+  }
+  const OPENCLAW = { kind: 'openclaw', binary: 'openclaw', available: false, path: null }
+
+  async function openRuntimesTab(): Promise<HTMLElement> {
+    await renderView()
+    fireEvent.click(screen.getByRole('tab', { name: 'CLI 运行时' }))
+    const section = screen.getByRole('region', { name: 'CLI 运行时' }) as HTMLElement
+    // wait for the detection round-trip to settle (claude installed → running pill)
+    await waitFor(() => expect(section.querySelector('.status.running')).not.toBeNull())
+    return section
+  }
+
+  it('lists the two supported kinds with their live install status (no 分组 column)', async () => {
+    stubRuntimes([CLAUDE, OPENCLAW])
+    const section = await openRuntimesTab()
+    // header + one row per supported kind
+    expect(within(section).getAllByRole('row')).toHaveLength(3)
+    expect(within(section).getByText('Claude')).toBeInTheDocument()
+    expect(within(section).getByText('OpenClaw')).toBeInTheDocument()
+    expect(within(section).getByText('已安装')).toBeInTheDocument()
+    expect(within(section).getByText('未安装')).toBeInTheDocument()
+    expect(within(section).getByText('/usr/local/bin/claude')).toBeInTheDocument()
+    expect(within(section).getByText('1 个已安装')).toBeInTheDocument()
+    for (const header of ['名称', '二进制', '协议', '状态', '说明']) {
+      expect(within(section).getByRole('columnheader', { name: header })).toBeInTheDocument()
+    }
+    expect(within(section).queryByRole('columnheader', { name: '分组' })).not.toBeInTheDocument()
+  })
+
+  it('a gateway still reporting a removed kind adds no row and no installed count', async () => {
+    stubRuntimes([
+      CLAUDE,
+      OPENCLAW,
+      { kind: 'codex', binary: 'codex', available: true, path: '/usr/bin/codex' },
+    ])
+    const section = await openRuntimesTab()
+    expect(within(section).getAllByRole('row')).toHaveLength(3)
+    expect(within(section).queryByText('Codex')).not.toBeInTheDocument()
+    expect(within(section).queryByText('/usr/bin/codex')).not.toBeInTheDocument()
+    expect(within(section).getByText('1 个已安装')).toBeInTheDocument()
+  })
+})

@@ -3,7 +3,7 @@
 /**
  * AppShell —— 全局应用壳（Workflow-First IA，docs/prd-workflow-first.md）。
  *
- * AppNavSidebar（工作流 / Agents / 工厂 / 技能 / 终端 / Daemons 主导航 +
+ * AppNavSidebar（工作流 / Agents / 工厂 / 技能 主导航 +
  * ⌘K 入口 + 设置页脚；项目目录管理在 /settings「项目目录」tab）。
  * 共用层：命令面板（⌘K）、快捷键帮助（?）、移动端抽屉；主内容区与折叠
  * 持久化（od:chat-sidebar —— 历史存储键，不随组件改名而迁移）不变。

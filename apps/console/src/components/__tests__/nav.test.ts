@@ -17,6 +17,17 @@ describe('NAV_ITEMS', () => {
     const home = NAV_ITEMS.find((i) => i.href === '/')
     expect(home?.exact).toBe(true)
   })
+
+  // Written as absence (not an exact list) so adding entries later stays free.
+  it('has no browser-terminal or daemon-fleet entries (both removed 2026-11)', () => {
+    const hrefs = NAV_ITEMS.map((i) => i.href)
+    expect(hrefs).not.toContain('/terminal')
+    expect(hrefs).not.toContain('/daemons')
+    for (const item of NAV_ITEMS) {
+      expect(item.label).not.toMatch(/终端|守护进程/)
+      expect(item.icon).not.toMatch(/^daemons$/)
+    }
+  })
 })
 
 describe('isActive', () => {

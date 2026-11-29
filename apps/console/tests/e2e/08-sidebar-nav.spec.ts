@@ -4,13 +4,14 @@ import { test, expect, type Page } from '@playwright/test'
  * Sidebar navigation e2e — UC-NAV-01 ~ 07（Workflow-First IA，PRD
  * docs/prd-workflow-first.md 评审 D2；2026-11 随 Chat 会话面退役改写）。
  *
- * 侧栏（app-nav-sidebar.tsx）= 三段：主导航（工作流 / 智能体 / 工厂 / 技能 /
- * 终端 / 守护进程）+ 全局命令面板入口（⌘K）+ 设置页脚。模板不占导航位
- * （入口在工作流工具栏「从模板创建」）；运行历史同理（/runs 页已删，历史在
- * flow 卡片展开区 FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」
- * tab（03-directories）。会话历史树与 FAB 副驾已随 Chat 会话面退役 —— 原
+ * 侧栏（app-nav-sidebar.tsx）= 三段：主导航（工作流 / 智能体 / 工厂 / 技能）+
+ * 全局命令面板入口（⌘K）+ 设置页脚。模板不占导航位（入口在工作流工具栏
+ * 「从模板创建」）；运行历史同理（/runs 页已删，历史在 flow 卡片展开区
+ * FlowRunsPanel）；项目目录的增删改在 /settings「项目目录」tab
+ * （03-directories）。会话历史树与 FAB 副驾已随 Chat 会话面退役 —— 原
  * UC-NAV-05（项目分组会话树）/ UC-NAV-06（FAB 历史抽屉）删除，编号由下面的
- * 主导航项 / ⌘K 入口两个用例接替。
+ * 主导航项 / ⌘K 入口两个用例接替。2026-11：浏览器终端（/terminal）与
+ * 守护进程（/daemons）两个导航项随功能下线 —— UC-NAV-05 同时钉住它们的缺席。
  *
  *   UC-NAV-01  折叠/展开侧栏（跨刷新持久化）；页脚始终钉在侧栏底部
  *   UC-NAV-02  主导航切换（工作流 → 技能 → 智能体；运行历史不占导航位）
@@ -112,8 +113,8 @@ test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () =>
     const nav = page.getByRole('navigation', { name: '主导航' })
     await expect(nav).toBeVisible({ timeout: 10_000 })
 
-    // 工作流主场的一级入口（终端 / 守护进程同在 NAV_ITEMS，但属于后续阶段的
-    // 退役对象 —— 这里不点名，避免届时回头改本用例）
+    // 工作流主场的一级入口（断言写成「这四个必须在」而非全量相等 ——
+    // 后续加导航项不必回头改本用例）
     const expected: ReadonlyArray<readonly [string, string]> = [
       ['工作流', '/'],
       ['智能体', '/agents'],
@@ -127,6 +128,12 @@ test.describe('Sidebar navigation — Workflow-First IA (UC-NAV-01 ~ 07)', () =>
     expect(await nav.locator('a.app-nav-item .app-nav-item-label').count()).toBeGreaterThanOrEqual(
       expected.length,
     )
+
+    // 2026-11：浏览器终端 / 守护进程随功能下线 —— 导航里不再有这两个入口
+    await expect(nav.getByRole('link', { name: '终端', exact: true })).toHaveCount(0)
+    await expect(nav.getByRole('link', { name: '守护进程', exact: true })).toHaveCount(0)
+    await expect(nav.locator('a.app-nav-item[href="/terminal"]')).toHaveCount(0)
+    await expect(nav.locator('a.app-nav-item[href="/daemons"]')).toHaveCount(0)
 
     // 会话历史树已随 Chat 会话面退役：目录分组 / 会话浏览器容器都不再渲染
     await expect(page.locator('.chat-nav-dir-group, .chat-nav-browser')).toHaveCount(0)

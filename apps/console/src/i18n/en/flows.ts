@@ -322,7 +322,7 @@ export const flows: Record<string, string> = {
     'Node-swimlane timeline + event ledger: execution trace on a time axis',
 
   // ── 产出清单聚合区（R6 渐进产物，2026-10-07）──
-  // 「等待输入」复用既有词条（flows.ts:201），「终端」复用 common.ts——勿重加。
+  // 「等待输入」复用既有词条（flows.ts:201），「终端」复用 chat.ts——勿重加。
   '产出清单': 'Deliverables',
   '共 {n} 项产出': '{n} deliverable(s)',
   '复制产出清单': 'Copy deliverables',

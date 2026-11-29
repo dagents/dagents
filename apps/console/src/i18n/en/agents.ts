@@ -31,11 +31,6 @@ export const agents: Record<string, string> = {
   清除过滤器: 'Clear filters',
   '查看 agent {name} 详情': 'View agent {name} details',
   查看详情: 'View details',
-  '按运行时长推算的负载估计，非实时监控':
-    'Load estimated from runtime duration — not live monitoring',
-  '{n}% 估': '{n}% est.',
-  '最近任务的实测成本；无单价数据时显示「—」（未计价）':
-    'Measured cost of the latest task; shows “—” (unpriced) when no price data exists',
 
   // ── agent-detail-view（详情页） ──
   活动: 'Activity',
@@ -50,7 +45,6 @@ export const agents: Record<string, string> = {
   'id “{id}” 不存在，可能已被归档或删除。':
     'id “{id}” does not exist — it may have been archived or deleted.',
   在线: 'Online',
-  不稳定: 'Unstable',
   离线: 'Offline',
   编辑: 'Edit',
   归档: 'Archive',
@@ -66,9 +60,6 @@ export const agents: Record<string, string> = {
   负责人: 'Owner',
   创建于: 'Created',
   无: 'None',
-  当前任务: 'Current task',
-  '无活跃 Run': 'No active run',
-  '已用 {elapsed}': 'Elapsed {elapsed}',
   '30 天总运行': 'Runs in 30 days',
   成功率: 'Success rate',
   失败次数: 'Failures',
@@ -101,53 +92,28 @@ export const agents: Record<string, string> = {
   '加载本地技能目录…': 'Loading the local skill directory…',
   '本地没有可用技能（~/.agents/skills 为空）。放入 <name>/SKILL.md 即可被发现。':
     'No skills available locally (~/.agents/skills is empty). Add <name>/SKILL.md to make one discoverable.',
-  最近日志: 'Recent logs',
-  '日志加载失败：{error}': 'Failed to load logs: {error}',
-  '等待重试…': 'Waiting to retry…',
-  暂无日志: 'No logs yet',
-  区域与资源: 'Region & resources',
-  区域: 'Region',
-  '所属 daemon': 'Daemon',
-  负载: 'Load',
-  今日成本: 'Cost today',
 
   // ── create-agent-dialog（新建对话框） ──
   关闭: 'Close',
-  '加载 daemon 列表…': 'Loading daemons…',
-  '暂无已注册的 daemon。请先注册一个 daemon，再创建 agent。':
-    'No daemons registered yet. Register a daemon before creating an agent.',
   身份: 'Identity',
   '名称 *': 'Name *',
   '例如 claude-code': 'e.g. claude-code',
   描述: 'Description',
   '一句话说明这个 agent 做什么': 'One line on what this agent does',
   执行: 'Execution',
-  执行位置: 'Execution target',
-  '本机（inline 直接执行，无需 daemon）': 'Local (inline execution, no daemon needed)',
-  'Daemon · {label}（{status}）': 'Daemon · {label} ({status})',
-  可执行路径: 'Executable path',
-  '例如 claude': 'e.g. claude',
+  // 只读信息：所选 kind 的 CLI 二进制由网关从 PATH 解析（不再是表单字段）
+  'CLI 二进制 {binary} — 由网关按类型从 PATH 解析，无需填写路径':
+    'CLI binary {binary} — resolved from PATH by the gateway per kind; no path to enter',
   访问: 'Access',
   '创建中…': 'Creating…',
   创建: 'Create',
 
-  // ── kind 分组 + kindLabel / hint（lib 值经 t() 包裹渲染） ──
-  主流: 'Mainstream',
-  国产: 'China-built',
-  特殊: 'Special',
+  // ── kind 标签 / hint（lib 值经 t() 包裹渲染） ──
+  // '其他' 另被审计日志的目标类型兜底复用。
   其他: 'Other',
-  提示词: 'Prompt',
-  通义千问编码助手: 'Tongyi Qianwen coding assistant',
-  '开源编码 agent': 'Open-source coding agent',
-  '腾讯 CodeBuddy（Claude fork）': 'Tencent CodeBuddy (Claude fork)',
-  华为鸿蒙编码助手: 'Huawei HarmonyOS coding assistant',
-  '字节 TRAE CLI': 'ByteDance TRAE CLI',
-  'Qoder CLI（ACP）': 'Qoder CLI (ACP)',
-  'Hermes Agent（ACP）': 'Hermes Agent (ACP)',
   '开源 agent 引擎': 'Open-source agent engine',
-  'Pi CLI（JSON mode）': 'Pi CLI (JSON mode)',
-  '纯提示词 agent，无 CLI': 'Pure prompt agent, no CLI',
-  '远程 HTTP agent': 'Remote HTTP agent',
+  // 存量旧 kind（已退役适配器的 agents 行）的中性 chip 文案
+  不支持的类型: 'Unsupported kind',
 
   // ── agent-template-gallery（模板库） ──
   '从模板创建 Agent': 'Create agent from template',
@@ -233,12 +199,7 @@ export const agents: Record<string, string> = {
   '还没有归档的 Agent': 'No archived agents yet',
   '归档的 Agent 会显示在这里，可在详情页归档。':
     'Archived agents appear here — archive from the detail page.',
-  'Daemon 列表加载失败：{error}': 'Daemon list failed to load: {error}',
-  '仍可创建（默认本机执行）': 'You can still create (runs locally by default)',
-  '未检测到已注册的 daemon — Agent 将在本机 inline 执行。':
-    'No registered daemon detected — the agent will run inline on this machine.',
   按名称排序: 'Sort by name',
-  按负载排序: 'Sort by load',
   'id “{id}” 不存在，可能已被删除。': 'id “{id}” does not exist — it may have been deleted.',
   '编辑 Agent': 'Edit agent',
   未保存的更改: 'Unsaved changes',
@@ -249,5 +210,4 @@ export const agents: Record<string, string> = {
   '指令 (Instructions)': 'Instructions',
   '留空使用 CLI 默认模型': 'Leave empty to use the CLI default model',
   刷新列表: 'Refresh list',
-  ' · 仍可创建（默认本机执行）': ' · can still create (inline execution by default)',
 }
