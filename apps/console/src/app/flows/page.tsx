@@ -1,14 +1,10 @@
-import { FlowsView } from '@/components/flows-view'
+import { redirect } from 'next/navigation'
 
 /**
- * AgentFlows 浏览页 route (P1.10.T5).
- *
- * M5a.1 shipped this as an empty shell; M5a.3 replaces it with the full browse
- * view — flow list + read-only DAG + node status coloring + per-node run
- * metrics. The view is a client component (it fetches `/api/workflows` on
- * mount and manages selection state); this route is just the server entry that
- * renders it.
+ * `/flows` is a legacy alias of the flows home. The Workflow-First IA made
+ * `/` the flows workbench; this route only keeps old links and bookmarks
+ * working by redirecting there.
  */
-export default function FlowsPage(): React.ReactElement {
-  return <FlowsView />
+export default function FlowsPage(): never {
+  redirect('/')
 }

@@ -83,12 +83,6 @@ export function formatTokens(n: number): string {
   return String(n)
 }
 
-/** Token counts with the unit suffix for usage footers (`1.2k tokens`). */
-export function formatTokensLabel(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}k tokens`
-  return `${n} tokens`
-}
-
 /** Durations: sub-second in ms, seconds to 1m, then minutes with one decimal. */
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms}ms`

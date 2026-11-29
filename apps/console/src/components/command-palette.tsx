@@ -8,16 +8,17 @@
  * touching the mouse. Mounted once at the ChatLayout root; opens via
  * Cmd/Ctrl+K or by clicking the navbar search affordance.
  *
- * Commands are sourced from NAV (pages) + a small static action set
- * (新建…) + live chat search via /api/chats. Filtering is fuzzy
- * case-insensitive substring match on label + keywords; arrow keys move
- * the selection, Enter runs the highlighted item, Esc closes.
+ * Commands are sourced from NAV_ITEMS (pages — the same list the sidebar
+ * renders) + a small static action set (新建…) + live chat search via
+ * /api/chats. Filtering is fuzzy case-insensitive substring match on label +
+ * keywords; arrow keys move the selection, Enter runs the highlighted item,
+ * Esc closes.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
-import { NAV } from '@/components/nav'
+import { NAV_ITEMS } from '@/components/nav'
 import { useI18n } from '@/i18n'
 import '@/styles/command-palette.css'
 // .kbd（统一 kbd 键帽，shortcuts.css 单一定义、GL03/GL06 全站共用）
@@ -60,30 +61,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     [router, onClose],
   )
 
-  // Build the static command set (navigation + actions) from NAV.
+  // Build the static command set (navigation + actions) from NAV_ITEMS —
+  // the same list the sidebar renders, so the two surfaces cannot drift.
   const navCommands = useMemo<Command[]>(() => {
     const cmds: Command[] = []
-    for (const section of NAV) {
-      for (const item of section.items) {
-        cmds.push({
-          id: `nav-${item.id}`,
-          label: item.label,
-          hint: '跳转',
-          group: '页面',
-          icon: item.icon,
-          run: () => navigate(item.href),
-        })
-      }
+    for (const item of NAV_ITEMS) {
+      cmds.push({
+        id: `nav-${item.href}`,
+        label: item.label,
+        hint: '跳转',
+        group: '页面',
+        icon: item.icon,
+        keywords: item.keywords,
+        run: () => navigate(item.href),
+      })
     }
-    // Extra pages not in the primary NAV.
-    cmds.push({
-      id: 'nav-home',
-      label: '首页',
-      hint: '跳转',
-      group: '页面',
-      icon: 'chat',
-      run: () => navigate('/'),
-    })
+    // Pages outside the primary nav.
     cmds.push({
       id: 'nav-settings',
       label: '设置',
@@ -118,7 +111,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       group: '操作',
       icon: 'plus',
       keywords: 'new flow 工作流',
-      run: () => navigate('/flows'),
+      run: () => navigate('/'),
     })
     return cmds
   }, [navigate])

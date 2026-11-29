@@ -154,14 +154,6 @@ export async function addAgentLibraryRoot(dir: string): Promise<{ dir: string }>
   )
 }
 
-export async function removeAgentLibraryRoot(dir: string): Promise<{ dir: string }> {
-  return apiFetch(
-    `/api/agent-library/roots?dir=${encodeURIComponent(dir)}`,
-    { method: 'DELETE' },
-    '移除挂载目录',
-  )
-}
-
 // ── 团队场景工作流模板（Phase 3） ──────────────────────────────────────
 
 export interface TeamTemplateMember {

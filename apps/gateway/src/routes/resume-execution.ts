@@ -13,6 +13,7 @@ import {
   rollupPrimaryModel,
 } from '../usage-events.js'
 import {
+  checkpointAwaitingWindowMs,
   getCheckpoint,
   updateCheckpointStatus,
   upsertCheckpoint,
@@ -39,9 +40,6 @@ const log = createLogger({ svc: 'gateway:resume' })
  * 历史混乱）。checkpointRunId 维度的进程内 Set，执行 done 时清除。
  */
 const activeResumeCheckpoints = new Set<string>()
-
-/** HumanInput 挂起时限（应答窗；过期由 boot sweep 收敛 failed）。 */
-const AWAITING_TIMEOUT_MS = Number(process.env.HUMAN_INPUT_TIMEOUT_MS ?? 300_000)
 
 /**
  * 断点续跑编排（docs/design-run-checkpoint-resume.md §6）。
@@ -436,8 +434,10 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
 
       if (result.status === 'awaiting' && result.awaiting) {
         // 持久挂起（§6.3）：经钩子串行链写 awaiting —— 直连写会被在途波次
-        // 快照（status=running）后发覆盖（RM-03 全量 e2e 实测竞态）
-        const deadlineAt = new Date(Date.now() + AWAITING_TIMEOUT_MS).toISOString()
+        // 快照（status=running）后发覆盖（RM-03 全量 e2e 实测竞态）。
+        // 应答窗与直跑路径同源（checkpointAwaitingWindowMs，缺省 24h）——
+        // 续跑/应答回流后再遇 HumanInput 属同一条持久 checkpoint 轨。
+        const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
         checkpointHook.suspend({ ...result.awaiting, deadlineAt })
         await persistRunRow('awaiting_input')
         finalStatus = 'awaiting_input'

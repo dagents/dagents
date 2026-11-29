@@ -20,24 +20,10 @@
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { Icon } from '@/components/icon'
+import { NAV_ITEMS, isActive } from '@/components/nav'
 import { ChatHistoryTree } from '@/components/chat-history-tree'
 import { useI18n } from '@/i18n'
 import '@/styles/app-nav.css'
-
-type IconName = React.ComponentProps<typeof Icon>['name']
-
-interface NavItem {
-  href: string
-  label: string
-  icon: IconName
-  /** 精确匹配（`/` 会前缀误判所有路由）。 */
-  exact?: boolean
-}
-
-function isActive(pathname: string, href: string, exact?: boolean): boolean {
-  if (exact || href === '/') return pathname === href
-  return pathname === href || pathname.startsWith(`${href}/`)
-}
 
 export function AppNavSidebar({
   collapsed,
@@ -48,15 +34,6 @@ export function AppNavSidebar({
 }): React.ReactElement {
   const pathname = usePathname() ?? '/'
   const { t } = useI18n()
-
-  const navItems: NavItem[] = [
-    { href: '/', label: t('工作流'), icon: 'flows', exact: true },
-    { href: '/agents', label: t('智能体'), icon: 'agents' },
-    { href: '/factory', label: t('工厂'), icon: 'lab' },
-    { href: '/skills', label: t('技能'), icon: 'zap' },
-    { href: '/terminal', label: t('终端'), icon: 'terminal' },
-    { href: '/daemons', label: t('守护进程'), icon: 'daemons' },
-  ]
 
   return (
     <div className="chat-nav-sidebar">
@@ -114,16 +91,18 @@ export function AppNavSidebar({
 
       {/* 主导航 */}
       <nav className="app-nav-section" aria-label={t('主导航')}>
-        {navItems.map((item) => (
+        {NAV_ITEMS.map((item) => (
           <Link
             key={item.href}
             href={item.href}
-            className={`app-nav-item${isActive(pathname, item.href, item.exact) ? ' active' : ''}`}
-            aria-current={isActive(pathname, item.href, item.exact) ? 'page' : undefined}
-            title={collapsed ? item.label : undefined}
+            className={`app-nav-item${isActive(pathname, item) ? ' active' : ''}`}
+            aria-current={isActive(pathname, item) ? 'page' : undefined}
+            title={collapsed ? t(item.label) : undefined}
           >
             <Icon name={item.icon} className="nav-icon" style={{ width: 16, height: 16 }} />
-            {!collapsed ? <span className="app-nav-item-label">{item.label}</span> : null}
+            {!collapsed ? (
+              <span className="app-nav-item-label">{t(item.label)}</span>
+            ) : null}
           </Link>
         ))}
       </nav>

@@ -96,8 +96,9 @@ export async function sweepDanglingExecutions(): Promise<void> {
     // daemon 已离线」的任务；未被认领的 queued 任务留给调度路径（daemon
     // 重连后仍可 claim）。
     // 持久挂起超时收敛（断点续跑 P2）：deadline 已过的 awaiting run →
-    // failed + checkpoint terminal（应答窗 = HUMAN_INPUT_TIMEOUT_MS）——
-    // 维持 failed（真实失败语义，见文件头）。
+    // failed + checkpoint terminal（应答窗 = HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS，
+    // 缺省 24h；直跑与续跑/应答回流两条路径同源）——维持 failed（真实失败
+    // 语义，见文件头）。
     await step(
       'run_checkpoints_expired_awaiting',
       `UPDATE runs r
