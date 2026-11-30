@@ -221,7 +221,7 @@ export function NotificationSettings(): React.ReactElement {
           {t('测试通知')}
         </button>
         {testHint ? (
-          <span className="notif-perm-hint" role="status" style={{ marginTop: 'var(--space-2)' }}>{testHint}</span>
+          <span className="notif-perm-hint notif-test-hint" role="status">{testHint}</span>
         ) : null}
       </div>
     </div>

@@ -3,8 +3,8 @@
  * shell.css 提供基座（.settings-layout / .settings-tab / .field / .modal …）
  * 但属全局基线（本页不可改）。本文件承载设置页的像素契约：
  *   ST01 tab 壳 —— 左列 200px + 32px 间距；选中态 = 左 2px 紫条 + fg 文字
- *        + surface-warm 底（导航语义，与 segmented 筛选语义二分）；未接入
- *        tab 整体 40% 透明 + 11px「未接入」后缀。
+ *        + surface-warm 底（导航语义，与 segmented 筛选语义二分）；分组之后
+ *        的尾部 tab（「规划中」）以细分隔线与功能分组隔开。
  *   ST02 LLM Provider 表单 —— 密钥显隐按钮固定输入框右缘内 8px（错误信息
  *        出现不位移）；「测试连接」inline 结果（✓/✗ + 语义色 + spinner）。
  *
@@ -13,8 +13,15 @@
 /* ─── ST01 布局与 tab 壳 ─────────────────────────────────────── */
 
 .settings-layout {
-  grid-template-columns: 200px 1fr;
+  grid-template-columns: 200px minmax(0, 1fr);
   gap: var(--space-8); /* 32px */
+}
+
+/* ≤860px：单列（tab 行在上、内容在下）。本文件的 .settings-layout 规则晚于 shell.css
+   加载、同特异性 —— 不在这里收成单列，shell.css 的窄屏媒体查询会被本文件盖掉，
+   窄屏上仍是「200px + 1fr」两列：tab 被压成一字一行、内容被顶出视口。 */
+@media (max-width: 860px) {
+  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 }
 
 /* 选中态指示：左侧 2px 紫条（导航语义）。基座的 [aria-current] 选择器与
@@ -31,14 +38,20 @@
   border-left-color: var(--accent);
 }
 
-/* 未接入 tab：整体降权（40% 透明），hover 轻微回升保持可点性 */
-.settings-tab.settings-tab-stub { opacity: 0.4; }
-.settings-tab.settings-tab-stub:hover { opacity: 0.72; }
-.settings-tab-stub-note {
-  margin-left: var(--space-1);
-  font-size: var(--text-2xs);
-  font-weight: 400;
-  color: var(--meta);
+/* 尾部 tab（分组之外的「规划中」）：与上方功能分组留一道间隔 + 细分隔线 ——
+ * 它是信息页而非功能项，视觉上不与分组里的功能 tab 混排。 */
+.settings-nav-tail {
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border-soft);
+}
+
+/* ≤860px：shell 把 tab 列折叠成横向滚动行 —— 所有分组的 tab 摊平成一行
+ * （分组包裹层 display:contents，组标题本就隐藏），尾部随行横排。此前包裹层
+ * 各自是会收缩的 flex item，窄屏上 tab 文案被压成一字一行。 */
+@media (max-width: 860px) {
+  .settings-nav > div { display: contents; }
+  .settings-nav .settings-tab { flex: 0 0 auto; width: auto; white-space: nowrap; }
 }
 
 /* ≤768px：shell 把 tab 列折叠成横向滚动行 —— 左紫条在横排里语义错位，
@@ -168,19 +181,15 @@
 .settings-mono-url { font-size: var(--text-xs); word-break: break-all; }
 .settings-cell-note { font-size: var(--text-2xs); color: var(--muted); margin-top: 2px; }
 .settings-row-gap { gap: var(--space-3); }
+.settings-row-gap > * { flex-shrink: 0; }
+/* 已安装计数胶囊与协议列：窄列里别折行（「1 个已安装」曾被压成三行） */
+.settings-runtime-count { white-space: nowrap; }
+.settings-runtimes .tk-group { white-space: nowrap; }
 .settings-error-row { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); }
 .settings-del-modal { width: 420px; }
 .settings-del-body { font-size: var(--text-sm); color: var(--fg-2); line-height: 1.6; }
 .settings-planned-p { font-size: var(--text-sm); line-height: 1.7; }
 .settings-planned-list { margin: 10px 0 0 18px; font-size: var(--text-sm); line-height: 1.9; }
-.settings-stub {
-  font-size: var(--text-sm);
-  line-height: 1.6;
-  padding: 10px 14px;
-  margin-bottom: 16px;
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-sm);
-}
 /* 表列宽（两表同名列宽度不同，按表作用域；col-actions 右对齐） */
 .settings-providers .col-name { width: 20%; }
 .settings-providers .col-type { width: 14%; }

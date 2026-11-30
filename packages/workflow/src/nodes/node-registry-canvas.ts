@@ -390,7 +390,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
     category: 'flow',
     color: '#ec4899',
     icon: 'User',
-    description: 'Pause the flow and wait for the user to answer in the chat',
+    description: 'Pause the flow and wait for the user to answer in the run panel',
     inputs: [
       {
         label: 'Prompt',

@@ -8,6 +8,9 @@
  * kind chips are the two supported kinds plus the explicit unsupported
  * fallback, and that a legacy row with a retired kind renders a neutral
  * 「不支持的类型」chip carrying the raw kind instead of being normalised.
+ * Since the 2026-11-30 lifecycle-status retirement the toolbar has no status
+ * chips and the cards no status pill — pinned against a stubbed wire shape
+ * that STILL carries the daemon-era `status` / `activity` columns.
  *
  * The fetch to `/api/agents` is stubbed with the gateway DTO shape so
  * `fetchAgents`'s real row-mapping runs end-to-end, matching the pattern in
@@ -36,7 +39,9 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/agents',
 }))
 
-/** One gateway DTO (the complete field set `GET /api/v1/agents` sends). */
+/** One gateway DTO — the fields the console reads off `GET /api/v1/agents`
+ *  (the wire shape also carries the daemon-era columns, see
+ *  `withDaemonEraWire`). */
 function dto(overrides: Partial<AgentDto>): AgentDto {
   return {
     id: '',
@@ -50,8 +55,6 @@ function dto(overrides: Partial<AgentDto>): AgentDto {
     model: '',
     runtime: '',
     owner: 'local',
-    activity: [],
-    status: 'idle',
     availability: 'online',
     summary: '',
     flow: null,
@@ -59,44 +62,58 @@ function dto(overrides: Partial<AgentDto>): AgentDto {
     outputSchema: '',
     created: '2026-05-12T03:20:00Z',
     lastActiveDays: 0,
-    runCount: 0,
-    failCount: 0,
     capability: { summary: '', tags: [], inputSchema: '', outputSchema: '' },
     ...overrides,
   }
 }
 
-// reader-04 (claude, running) and coder-12 (openclaw, queued) are non-archived
-// (my/all); fetcher-18 (a legacy row whose kind is retired) is archived under
-// `isArchived` (visibility === 'archived').
+/** The daemon-era columns the gateway STILL sends on every row but never
+ *  updates. Spliced into the fixture so the "no status chips / no status pill"
+ *  assertions run against the real wire shape — the console must ignore these
+ *  fields, not merely never receive them. */
+function withDaemonEraWire(row: AgentDto, status: string): Record<string, unknown> {
+  return { ...row, status, activity: [], runCount: 0, failCount: 0 }
+}
+
+// reader-04 (claude) and coder-12 (openclaw) are non-archived (my/all);
+// fetcher-18 (a legacy row whose kind is retired) is archived under
+// `isArchived` (visibility === 'archived'). The wire `status` values
+// (running / queued / failed) are what the old status chips keyed on — they
+// must no longer surface anywhere.
 const AGENTS_FIXTURE = {
   agents: [
-    dto({
-      id: 'agent_reader04',
-      name: '论文阅读 · reader-04',
-      roles: ['reader', 'analysis'],
-      summary: '阅读论文并抽取核心论点。',
-      status: 'running',
-    }),
-    dto({
-      id: 'agent_coder12',
-      name: '代码复现 · coder-12',
-      kind: 'openclaw',
-      roles: ['coding', 'verify'],
-      summary: '基于论文实验描述生成复现代码补丁。',
-      status: 'queued',
-    }),
-    dto({
-      id: 'agent_fetcher18',
-      name: '网页抓取 · fetcher-18',
-      // 2026-11 前创建的存量行：kind 是已退役的适配器，库里不迁移
-      kind: 'codex',
-      roles: ['reader'],
-      summary: '抓取给定 URL 并清洗为正文 HTML。',
-      visibility: 'archived',
-      status: 'failed',
-      availability: 'offline',
-    }),
+    withDaemonEraWire(
+      dto({
+        id: 'agent_reader04',
+        name: '论文阅读 · reader-04',
+        roles: ['reader', 'analysis'],
+        summary: '阅读论文并抽取核心论点。',
+      }),
+      'running',
+    ),
+    withDaemonEraWire(
+      dto({
+        id: 'agent_coder12',
+        name: '代码复现 · coder-12',
+        kind: 'openclaw',
+        roles: ['coding', 'verify'],
+        summary: '基于论文实验描述生成复现代码补丁。',
+      }),
+      'queued',
+    ),
+    withDaemonEraWire(
+      dto({
+        id: 'agent_fetcher18',
+        name: '网页抓取 · fetcher-18',
+        // 2026-11 前创建的存量行：kind 是已退役的适配器，库里不迁移
+        kind: 'codex',
+        roles: ['reader'],
+        summary: '抓取给定 URL 并清洗为正文 HTML。',
+        visibility: 'archived',
+        availability: 'offline',
+      }),
+      'failed',
+    ),
   ],
   truncated: false,
 }
@@ -232,7 +249,8 @@ describe('AgentsView list-page (M5.1 multica)', () => {
 
   // Role-based filter chips were also removed in the multica redesign. The
   // AgentsView toolbar only exposes kind (Claude / OpenClaw / 不支持的类型)
-  // and status (运行/排队/空闲/失败) filter chips — no 'coding' role chip.
+  // filter chips — no 'coding' role chip, and (since 2026-11-30) no status
+  // chips either.
   it.skip('filter chip toggles aria-pressed (role-based chips removed in multica redesign)')
 
   it('kind chips are exactly the two supported kinds + the unsupported fallback', async () => {
@@ -265,20 +283,15 @@ describe('AgentsView list-page (M5.1 multica)', () => {
     expect(resultCount().textContent).toMatch(/1\s*\/\s*2/)
   })
 
-  it('a status filter chip narrows the list + updates result-count', async () => {
+  it('no status filter chips — 运行 / 排队 / 空闲 / 失败 retired with the lifecycle model', async () => {
     await renderView()
     expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
-    expect(within(cardsWrap()).getByText('代码复现 · coder-12')).toBeInTheDocument()
-
-    // Press `排队` (queued) status filter.
-    const queued = screen.getByRole('button', { name: '排队' })
-    expect(queued).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.click(queued)
-    expect(queued).toHaveAttribute('aria-pressed', 'true')
-
-    expect(within(cardsWrap()).queryByText('论文阅读 · reader-04')).not.toBeInTheDocument()
-    expect(within(cardsWrap()).getByText('代码复现 · coder-12')).toBeInTheDocument()
-    expect(resultCount().textContent).toMatch(/1\s*\/\s*2/)
+    const toolbar = document.querySelector('.agents-toolbar') as HTMLElement
+    for (const label of ['运行', '排队', '空闲', '失败']) {
+      expect(within(toolbar).queryByRole('button', { name: label })).not.toBeInTheDocument()
+    }
+    // 筛选 chips 只剩 kind 三枚 + 名称排序
+    expect(within(toolbar).getAllByRole('button')).toHaveLength(4)
   })
 
   it('a legacy row with a retired kind renders the neutral chip + raw kind, never a runnable kind', async () => {
@@ -294,9 +307,11 @@ describe('AgentsView list-page (M5.1 multica)', () => {
     expect(within(card).queryByText('Claude')).not.toBeInTheDocument()
     expect(within(card).queryByText('OpenClaw')).not.toBeInTheDocument()
     expect(within(card).queryByText('Remote')).not.toBeInTheDocument()
-    // the rest of the card is intact
+    // the rest of the card is intact — and no 状态 capsule even though the
+    // wire row still says status: 'failed'
     expect(within(card).getByText('抓取给定 URL 并清洗为正文 HTML。')).toBeInTheDocument()
-    expect(within(card).getByText('失败')).toBeInTheDocument()
+    expect(within(card).queryByText('失败')).not.toBeInTheDocument()
+    expect(card.querySelector('.status')).toBeNull()
   })
 
   it('the unsupported chip gathers legacy rows (all scope)', async () => {
@@ -313,10 +328,15 @@ describe('AgentsView list-page (M5.1 multica)', () => {
     expect(resultCount().textContent).toMatch(/1\s*\/\s*1/)
   })
 
-  it('cards carry the status pill only — no run id / load bar / cost (daemon-derived, removed)', async () => {
+  it('cards carry no status pill — nor run id / load bar / cost (daemon-derived, removed)', async () => {
     await renderView()
     expect(await within(cardsWrap()).findByText('论文阅读 · reader-04')).toBeInTheDocument()
-    expect(document.querySelector('.agent-card .status.running')).not.toBeNull()
+    // 2026-11-30：状态胶囊随生命周期状态模型下线（网关从不更新 status，
+    // 卡片底部的 .agent-card-meta 行整行移除）
+    expect(document.querySelector('.agent-card .status')).toBeNull()
+    expect(document.querySelector('.agent-card-meta')).toBeNull()
+    expect(screen.queryByText('空闲')).not.toBeInTheDocument()
+    // 读自 daemon 派遣上下文的其余 meta 早已移除
     expect(document.querySelector('.agent-load')).toBeNull()
     expect(document.querySelector('.agent-card .meta-run')).toBeNull()
     expect(document.querySelector('.agent-card .chip-tag')).toBeNull()

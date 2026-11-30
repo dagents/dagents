@@ -106,7 +106,7 @@ export function FactoryPool({
             <option value="">{t('全部部门')}</option>
             {divisions.map((d) => (
               <option key={d.key} value={d.key}>
-                {d.label}
+                {t(d.label)}
               </option>
             ))}
           </select>

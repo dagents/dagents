@@ -9,7 +9,7 @@ import { memo } from 'react'
 import { useI18n } from '@/i18n'
 import { INPUT_HANDLE_ID, type FlowNodeData } from '../model/flow-document'
 import { NodeIcon } from '../registry/icons'
-import { getSpec } from '../registry/node-spec'
+import { getSpec, nodeDescription } from '../registry/node-spec'
 import { useFlowDocActions } from '../use-flow-doc'
 import { useRunState } from './run-state'
 
@@ -48,7 +48,9 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
         )}
       </div>
       {!spec && <div className="fc-node-unknown">{t('未知节点类型：{name}', { name: nodeData.name || '(无 name)' })}</div>}
-      {spec?.description && <div className="fc-node-desc">{spec.description}</div>}
+      {spec && nodeDescription(spec) && (
+        <div className="fc-node-desc">{t(nodeDescription(spec)!)}</div>
+      )}
       <div className="fc-anchor-rows">
         {anchors.map((a) => (
           <div key={a.id} className="fc-anchor-row">

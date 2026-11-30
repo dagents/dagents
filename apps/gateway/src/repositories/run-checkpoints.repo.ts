@@ -74,16 +74,6 @@ export async function updateCheckpointStatus(
   )
 }
 
-/** boot sweep 用：超时的挂起 checkpoint（deadline 已过仍未应答）。 */
-export async function listExpiredAwaiting(): Promise<Array<{ run_id: string; flow_id: string }>> {
-  const { records } = await runQuery<{ run_id: string; flow_id: string }>(
-    `SELECT run_id, flow_id FROM run_checkpoints
-      WHERE status = 'awaiting_input'
-        AND (awaiting->>'deadlineAt')::timestamptz < NOW()`,
-  )
-  return records
-}
-
 /**
  * HumanInput 挂起的应答窗毫秒数（唯一的挂起轨：状态在 DB 的 checkpoint 轨，
  * 直跑与续跑/应答回流同源）。缺省 24h——人工验收本就该给人充分时间；

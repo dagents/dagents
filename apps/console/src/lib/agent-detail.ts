@@ -3,11 +3,10 @@
  *
  * The agent-detail page (apps/console/src/app/agents/[id]) renders a left
  * `.inspector` (identity head + presence pill + 属性 rows + Skills chip rail)
- * and a right `.overview` whose 3 tabs (Activity / Instructions / Skills) swap
- * via click + ArrowLeft/Right/Home/End. The page binds to a single
- * `CatalogAgent` (`fetchAgentDetail`): since 2026-11 the detail payload is the
- * same shape as a list item — the `agents` row's own columns plus the 30-day
- * `activity` buckets (`runCount` / `failCount`).
+ * and a right `.overview` whose 2 tabs (Instructions / Skills) swap via click
+ * + ArrowLeft/Right/Home/End. The page binds to a single `CatalogAgent`
+ * (`fetchAgentDetail`): since 2026-11 the detail payload is the same shape as
+ * a list item — the `agents` row's own columns.
  *
  * This module owns the PURE mapping from that payload to the page render
  * model. Pure = no network, no React, no `Date.now()` — the derivations stay
@@ -18,12 +17,15 @@
  * 已用时）、「最近活动」日志流、任务历史与成本汇总 —— 它们全部读自派遣
  * 上下文（dispatch tasks / runs / 日志端点），已随 daemon 一并删除；可用性
  * 不再由心跳推导，只读网关按 kind 给出的 `availability`。
+ *
+ * 2026-11-30：daemon 时代的生命周期状态 / 活动模型一并退役 —— 「活动」tab
+ * （30 天总运行 / 成功率 / 失败次数 + 逐日曲线，读自网关从不更新的
+ * `status` / `activity`，恒为零值）与 属性 里的 状态 / 并发 / 负责人 三行
+ * 下线；「指令」成为默认 tab。
  */
 
 import {
-  type AgentActivityBucket,
   type AgentAvailability,
-  type AgentStatus,
   type CatalogAgent,
   type CatalogKind,
   kindBinary,
@@ -42,24 +44,17 @@ export interface AgentDetailPageModel {
   roles: string[]
   summary: string
   // presence
-  status: AgentStatus
   availability: AgentAvailability
   // inspector 属性 rows
   model: string
   runtime: string
   visibility: 'workspace' | 'public' | 'archived'
-  owner: string
   createdAt: string
-  concurrency: string
   // descriptor (Instructions / Skills tabs)
   instructions: string
   inputSchema: string
   outputSchema: string
   skills: string[]
-  // activity (30-day buckets, oldest→newest)
-  activity: AgentActivityBucket[]
-  runCount: number
-  failCount: number
 }
 
 const VISIBILITY_LABEL: Record<string, 'workspace' | 'public' | 'archived'> = {
@@ -85,32 +80,6 @@ export function availabilityLabel(av: AgentAvailability): string {
   return AVAIL_LABEL[av]
 }
 
-/** Sum totals across the 30 buckets (the sparkline's rollup).
- *  `successRate` is `'—'` when empty. */
-export function sumBuckets(buckets: ReadonlyArray<AgentActivityBucket>): {
-  total: number
-  ok: number
-  fail: number
-  successRate: string
-} {
-  let total = 0
-  let fail = 0
-  for (const b of buckets) {
-    total += b.total
-    fail += b.fail
-  }
-  const ok = total - fail
-  const successRate = total > 0 ? ((ok / total) * 100).toFixed(1) : '—'
-  return { total, ok, fail, successRate }
-}
-
-/** 成功率 KPI over the payload's run / fail counters: the non-failed share in
- *  percent, `'—'` when there are no runs (never a fabricated 100%). */
-export function successRate(runCount: number, failCount: number): string {
-  if (runCount <= 0) return '—'
-  return (((runCount - failCount) / runCount) * 100).toFixed(1)
-}
-
 /**
  * 运行时 row: the stored `runtime` column when set; otherwise the kind's
  *  default CLI binary (read-only info — the gateway resolves it from PATH by
@@ -132,11 +101,8 @@ export function derivePageModel(agent: CatalogAgent): AgentDetailPageModel {
     rawKind: agent.rawKind,
     roles: agent.roles,
     summary: agent.summary || '—',
-    status: agent.status,
     availability: agent.availability,
     model: agent.model || '—',
-    owner: agent.owner || '—',
-    concurrency: agent.concurrency > 0 ? String(agent.concurrency) : '—',
     runtime: runtimeLabel(agent.runtime, agent.kind),
     visibility,
     createdAt: agent.createdAt,
@@ -145,8 +111,5 @@ export function derivePageModel(agent: CatalogAgent): AgentDetailPageModel {
     outputSchema: agent.outputSchema || '—',
     // skills: the top-level column, falling back to roles (tags) when unset.
     skills: agent.skills.length > 0 ? agent.skills : agent.roles,
-    activity: agent.activity,
-    runCount: agent.runCount,
-    failCount: agent.failCount,
   }
 }

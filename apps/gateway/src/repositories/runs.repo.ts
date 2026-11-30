@@ -126,39 +126,6 @@ export async function getRunError(runId: string): Promise<string | null> {
   return records[0]?.error ?? null
 }
 
-/** 会话执行记录（chat 详情右栏；runs.chat_id 是 TEXT，入参转 text 比较）。 */
-export async function listRunsForChat(chatId: string): Promise<
-  Array<{
-    id: string
-    status: string
-    created_at: Date
-    finished_at: Date | null
-    duration_ms: number | null
-    pipeline_id: string | null
-    flow_name: string | null
-  }>
-> {
-  const { records } = await runQuery<{
-    id: string
-    status: string
-    created_at: Date
-    finished_at: Date | null
-    duration_ms: number | null
-    pipeline_id: string | null
-    flow_name: string | null
-  }>(
-    `SELECT r.id, r.status, r.created_at, r.finished_at, r.duration_ms,
-            r.pipeline_id, f.name AS flow_name
-       FROM runs r
-       LEFT JOIN flows f ON f.id::text = r.pipeline_id::text
-      WHERE r.chat_id = $1::text
-      ORDER BY r.created_at DESC
-      LIMIT 50`,
-    [chatId],
-  )
-  return records
-}
-
 export interface RunHistoryRow {
   id: string
   flow_id: string | null
@@ -381,52 +348,6 @@ export async function initAsyncWorkflowRunRow(input: {
       input.startedAt,
       input.directoryId ?? null,
       input.source ?? null,
-    ],
-  )
-}
-
-/** chat 流式路径的终态落库（best-effort；含 chat_id 关联）。 */
-export async function upsertChatWorkflowRunRow(input: {
-  runId: string
-  flowId: string
-  chatId: string
-  status: string
-  inputJson: string
-  outputJson: string
-  startedAtIso: string
-  durationMs: number
-  /** 2026-09-19 P0：chat 起源运行的目录锚继承自 chats.directory_id。 */
-  directoryId?: string | null
-  /** 2026-10-07 R10：触发来源（chat 流式路径恒 'chat'）。 */
-  source?: string | null
-  /** 2026-10-07 R3（design-recover §3.3(c)）：chat 流式路径 cancelled→stopped
-   *  写新的中止来源（user/superseded，classifyAbortReason 判定）。 */
-  stopReason?: string | null
-}): Promise<void> {
-  await runQuery(
-    `INSERT INTO runs (id, identifier, pipeline_id, chat_id, status, input, output, started_at, finished_at, duration_ms, cost, directory_id, source, stop_reason)
-     VALUES ($1::uuid, $2::text, $3::uuid, $4::text, $5, $6, $7, $8, NOW(), $9, 0, $10::uuid, $11, $12)
-     ON CONFLICT (id) DO UPDATE SET
-       status = EXCLUDED.status,
-       output = EXCLUDED.output,
-       finished_at = EXCLUDED.finished_at,
-       duration_ms = EXCLUDED.duration_ms,
-       directory_id = COALESCE(EXCLUDED.directory_id, runs.directory_id),
-       source = COALESCE(EXCLUDED.source, runs.source),
-       stop_reason = EXCLUDED.stop_reason`,
-    [
-      input.runId,
-      input.runId,
-      input.flowId,
-      input.chatId,
-      input.status,
-      input.inputJson,
-      input.outputJson,
-      input.startedAtIso,
-      input.durationMs,
-      input.directoryId ?? null,
-      input.source ?? 'chat',
-      input.stopReason ?? null,
     ],
   )
 }

@@ -106,7 +106,9 @@ export function ToastProvider({ children }: { children: ReactNode }): React.Reac
     <ToastContext.Provider value={api}>
       {children}
       {/* Toast container — fixed bottom-right, above all other content */}
-      <div className="toast-container" role="region" aria-label={t('通知')} aria-live="polite">
+      {/* 地标名用「通知消息」：设置页的「通知」tab 区块也是 role=region、同名 —— 同页两个
+          同名地标，读屏器与定位器都分不清（2026-11-30 走查逮出）。 */}
+      <div className="toast-container" role="region" aria-label={t('通知消息')} aria-live="polite">
         {toasts.map((item) => (
           <div
             key={item.id}

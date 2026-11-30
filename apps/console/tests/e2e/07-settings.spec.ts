@@ -6,53 +6,42 @@ import { createSeedContext, type SeedContext } from './helpers/seed'
  *
  * ## Module
  *
- * Settings (`/settings`) — the 6-tab admin surface rendered by
+ * Settings (`/settings`) — the tabbed admin surface rendered by
  * `app/settings/page.tsx` → `<SettingsView />` (components/settings-view.tsx).
  * A sticky left sub-nav (`role="tablist"` aria-label="设置分组") groups the
- * six tabs as the design's sub-nav renders them — 密钥 / 模型 / 治理 / 账户 —
- * and switches the visible `<section>`. Each tab button carries the long
- * design label as visible text and a short design name via `aria-label`
- * (TAB_A11Y); the active affordance is `aria-selected`.
+ * tabs — 通用 / 密钥 / 治理 — and switches the visible `<section>`; the
+ * trailing 「规划中」 tab sits after the groups without a heading. Each tab
+ * button carries the long label as visible text and a short name via
+ * `aria-label` (TAB_A11Y); the active affordance is `aria-selected`.
  *
  * ## UC range & status summary (from gap-analysis)
  *
  *   UC-SET-01  管理 API Key        ✅ implemented  (live CRUD: LLM Provider 管理)
- *   UC-SET-02  配置默认模型        ✅ implemented  (read-only shell, shape-aligned to design)
+ *   UC-SET-02  配置默认模型        ⬇ withdrawn     (2026-11-30：设计占位 tab 撤下；非规划内功能，不设 tab)
  *   UC-SET-03  用量与成本          ✅ implemented  (2026-08-22 方案 D 账单页，live /api/usage/summary)
- *   UC-SET-04  配置通知            ✅ implemented  (tab exposed, read-only shell)
+ *   UC-SET-04  配置通知            ✅ implemented  (桌面通知与提示音；多渠道占位列表 2026-11-30 撤下)
  *   UC-SET-05  规划中              ✅ implemented  (2026-08-22 方案 F：原 预算配额/账户团队/危险区 三个占位 tab 收拢)
  *   UC-SET-CLI CLI 运行时          ✅ implemented  (2026-11：kind 收敛到 claude / openclaw，表只剩两行)
  *
- * Tally: 6 ✅ / 0 ⚠️ / 0 ❌. All six cases are real `test()`s with assertions
- * on visible elements (tab labels, tab switching, section content).
+ * Tally: 5 ✅ / 0 ⚠️ / 0 ❌ / 1 ⬇. Every tab is live-wired or the honest
+ * 「规划中」 page — 设计占位 tab 与假数据全部撤下（占位假数据是开源产品的
+ * 负资产），这些用例同时钉住「它们不再出现」。
  *
- * Architecture §4.4 marks Settings as "保留不变" — the 6 tabs all exist and
- * keep their design-aligned DOM shape. Only the API Key tab has live wiring
- * (new-api token CRUD); the other five are faithful read-only shells of
- * design/settings.html. Deep data integration per tab is out of scope for the
- * Chat-First redesign — see `docs/superpowers/specs/2026-07-08-prototype-
- * coverage-analysis.md` §2.2/2.3 for the deferred milestones (默认模型→workflow
- * config, 熔断→scheduler, 成本→资源面板聚合 API, 通知/账户/团队推迟到 MVP 后).
- *
- * These tests verify the page renders and tabs switch — they do NOT verify
- * deep data flow per tab.
+ * These tests verify the page renders, tabs switch and the live surfaces show
+ * their structural contract — they do NOT verify deep data flow per tab.
  *
  * ## Prerequisites
  *
- * The dev stack must be up — Postgres :15432, Redis :16479, gateway :8080 —
- * so the API Key tab's `/api/tokens` + `/api/gateway-health` proxies resolve.
- * The five read-only tabs render design placeholder data and need no backend.
- * The webServer in playwright.config.ts only owns the Next dev process; the
- * rest must be brought up first (see infra/README.md).
+ * The dev stack must be up — Postgres :15432, gateway :8080 — so the provider
+ * and usage proxies resolve. The webServer in playwright.config.ts only owns
+ * the Next dev process; the rest must be brought up first (see infra/README.md).
  *
  * ## Seed
  *
- * Settings has no data dependency of its own (the read-only tabs ship design
- * placeholder data; the API Key tab reads from new-api, not the shared
- * Postgres). `beforeAll` still mints a `SeedContext` for suite consistency —
- * matching the pattern every other Chat-First spec uses — and `afterAll`
- * calls `ctx.dispose()`. The dispose is a no-op here (no rows seeded) but
- * keeps the harness uniform if a later case needs to seed token_meta rows.
+ * `beforeAll` mints a `SeedContext` and seeds two `usage_events` rows for
+ * UC-SET-03 (the billing cards render only when `summary.totals.events > 0` —
+ * a clean DB shows the empty state instead). `afterAll` removes them and
+ * disposes the context.
  */
 
 test.describe('Settings module (UC-SET-01 ~ 06)', () => {
@@ -62,15 +51,11 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
   let ctx: SeedContext | null = null
 
   test.beforeAll(async () => {
-    // No rows seeded — Settings reads new-api (tokens) or design placeholder
-    // data (other 5 tabs). The context is created for suite-shape consistency
-    // and so dispose() is always safe to call.
     ctx = await createSeedContext()
-    // UC-SET-03 例外：账单卡的渲染条件是 summary.totals.events > 0——
-    // 干净库里没有 usage_events 时整块让位给空态，「Token 用量」等卡
-    // 永不出现（2026-10-05 CI 首次确定性复跑暴露：此前本用例在开发机
-    // 恒过是本地库有历史账单的巧合）。自种两行（已计价 + 未计价）让
-    // 用例确定性成立；afterAll 清理。
+    // UC-SET-03：账单卡的渲染条件是 summary.totals.events > 0——干净库里没有
+    // usage_events 时整块让位给空态，「Token 用量」等卡永不出现（2026-10-05 CI
+    // 首次确定性复跑暴露：此前本用例在开发机恒过是本地库有历史账单的巧合）。
+    // 自种两行（已计价 + 未计价）让用例确定性成立；afterAll 清理。
     await ctx!.db.runQuery(`DELETE FROM usage_events WHERE model = 'e2e-usage-model'`)
     await ctx!.db.runQuery(
       `INSERT INTO usage_events (id, source, model, usage, cost, priced, created_at)
@@ -78,7 +63,7 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
          (gen_random_uuid(), 'workflow_run', 'e2e-usage-model',
           '{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150}'::jsonb,
           '0.012300', true, now()),
-         (gen_random_uuid(), 'chat', 'e2e-usage-model',
+         (gen_random_uuid(), 'workflow_run', 'e2e-usage-model',
           '{"prompt_tokens":40,"completion_tokens":10,"total_tokens":50}'::jsonb,
           NULL, false, now())`,
     )
@@ -100,19 +85,23 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
   test('UC-SET-01: API Key tab renders token CRUD surface (default active tab)', async ({
     page,
   }) => {
-    // The sub-nav tablist (role=tablist, aria-label="设置分组") exposes all
-    // six tabs. Assert structural shape once here; per-tab tests below assert
-    // the switching behavior.
+    // The sub-nav tablist (role=tablist, aria-label="设置分组"). Assert
+    // structural shape once here; per-tab tests below assert the switching.
     const tablist = page.getByRole('tablist', { name: '设置分组' })
     await expect(tablist).toBeVisible()
-    // 2026-08-22（方案 F）：占位 tab（预算配额/账户团队/危险区）已收拢为「规划中」，
-    // 新增真功能 tab「用量与成本」（方案 D）。
-    for (const shortName of ['LLM Provider', '默认模型', '通知', '规划中']) {
+    // 三个分组 + 分组之外的尾部 tab；每个 tab 都接线（占位 tab 2026-11-30 全部撤下）
+    for (const group of ['通用', '密钥', '治理']) {
+      await expect(tablist.locator('.settings-grp', { hasText: group })).toBeVisible()
+    }
+    await expect(tablist.locator('.settings-grp')).toHaveCount(3)
+    for (const shortName of ['LLM Provider', '通知', '规划中']) {
       await expect(tablist.getByRole('tab', { name: shortName, exact: true })).toBeVisible()
     }
-    for (const removed of ['预算配额', '账户团队', '危险区']) {
-      await expect(tablist.getByRole('tab', { name: removed, exact: true })).toHaveCount(0)
+    for (const gone of ['默认模型', '预算配额', '账户团队', '危险区']) {
+      await expect(tablist.getByRole('tab', { name: gone, exact: true })).toHaveCount(0)
     }
+    // 「未接入」降权后缀随占位机制一并消失
+    await expect(tablist.getByText('未接入')).toHaveCount(0)
 
     // LLM Provider is the default active tab — aria-selected is the tab
     // mark it active (settings-view.tsx:116-117).
@@ -131,9 +120,10 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     // 表头 + 工具栏即结构契约。
 
     // Toolbar（2026-08-19：Token CRUD 已换为 LLM Provider 管理）：搜索框 +
-    // active/disabled 两个筛选 chip + 新建 Provider 按钮。
+    // active/disabled 两个状态筛选 chip + 新建 Provider 按钮（状态态词条
+    // 「已启用 / 已禁用」，与行内动作的「启用 / 禁用」分开）。
     await expect(section.getByLabel('搜索 Provider')).toBeVisible()
-    for (const chip of ['启用', '禁用']) {
+    for (const chip of ['已启用', '已禁用']) {
       await expect(section.getByRole('button', { name: chip, exact: true })).toBeVisible()
     }
     await expect(section.getByRole('button', { name: '+ 新建 Provider' })).toBeVisible()
@@ -175,29 +165,8 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     await expect(section.getByRole('columnheader', { name: '分组' })).toHaveCount(0)
   })
 
-  // ── UC-SET-02: 配置默认模型 (✅ implemented, read-only shell) ─────────────
-  test('UC-SET-02: 默认模型 tab renders role-assignment + fallback chain', async ({ page }) => {
-    const tablist = page.getByRole('tablist', { name: '设置分组' })
-    const modelsTab = tablist.getByRole('tab', { name: '默认模型', exact: true })
-
-    // Clicking the tab flips aria-selected and swaps the
-    // visible section.
-    await modelsTab.click()
-    await expect(modelsTab).toHaveAttribute('aria-selected', 'true')
-
-    const section = page.getByRole('region', { name: '默认模型' })
-    await expect(section).toBeVisible()
-    await expect(section.getByText('默认模型', { exact: true })).toBeVisible()
-
-    // 按角色分派 card — design §models. Five model-row primitives.
-    await expect(section.getByText('按角色分派', { exact: true })).toBeVisible()
-    // Sample role row (placeholder data from design/settings.html).
-    await expect(section.getByText('阅读 / reader', { exact: true })).toBeVisible()
-
-    // 回退链 card — three-step fallback (主 / 回退 / 兜底).
-    await expect(section.getByText('回退链', { exact: true })).toBeVisible()
-    await expect(section.getByText('1. Anthropic claude-sonnet-4', { exact: true })).toBeVisible()
-  })
+  // ── UC-SET-02: 配置默认模型 → 2026-11-30 撤下（设计占位 tab；非规划内功能）。
+  //    「不再出现」由 UC-SET-01 的 tab 清单断言把守，此处不设独立用例。
 
   // ── UC-SET-03: 用量与成本 (✅ implemented, live billing summary) ──────────
   test('UC-SET-03: 用量与成本 tab renders usage summary (实测账单，2026-08-22)', async ({
@@ -222,34 +191,45 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     await expect(section.getByText('Token 用量', { exact: true })).toBeVisible({ timeout: 15_000 })
     await expect(section.getByText('未计价 Token', { exact: true })).toBeVisible({ timeout: 15_000 })
 
-    // 三个维度区块：按天 / 按 Agent / 按 Flow。
+    // 两个维度区块：按天 / 按 Flow（「按 Agent」2026-11-30 随对话路径下线 ——
+    // usage_events.agent_id 只有已移除的对话路径写过，该表对新数据永远为空）。
     await expect(section.getByText('按天成本', { exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(section.getByText('按 Agent', { exact: true })).toBeVisible({ timeout: 15_000 })
     await expect(section.getByText('按 Flow', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect(section.getByText('按 Agent', { exact: true })).toHaveCount(0)
+    await expect(section.getByText('工作流运行的终态记账条数')).toBeVisible()
   })
 
-  // ── UC-SET-04: 配置通知 (✅ implemented, read-only shell) ─────────────────
-  test('UC-SET-04: 通知 tab renders event toggles + channel list', async ({ page }) => {
+  // ── UC-SET-04: 配置通知 (✅ implemented：桌面通知与提示音，已接线) ─────────
+  test('UC-SET-04: 通知 tab renders the live desktop-notification card only', async ({ page }) => {
     const tablist = page.getByRole('tablist', { name: '设置分组' })
     const notifyTab = tablist.getByRole('tab', { name: '通知', exact: true })
 
     await notifyTab.click()
     await expect(notifyTab).toHaveAttribute('aria-selected', 'true')
 
-    // 2026-08-19：隐藏 tab 的 section 也带同名 aria-label —— 取 active 的那个
-    const section = page.getByRole('region', { name: '通知' }).first()
+    // 设置页的「通知」区块（toast 容器也是 role=region，按 section 元素限定）
+    const section = page.locator('section.settings-section[aria-label="通知"]')
     await expect(section).toBeVisible()
     await expect(section.getByText('通知', { exact: true })).toBeVisible()
 
-    // 通知事件 (toggle-row primitives, disabled read-only).
-    await expect(section.getByText('Run 失败', { exact: true })).toBeVisible()
-    await expect(section.getByText('成本熔断', { exact: true })).toBeVisible()
-    await expect(section.getByText('Human Input 等待', { exact: true })).toBeVisible()
+    // 已接线：桌面通知 / 通知声音 / 仅失焦时通知 三个开关 + 测试通知按钮
+    await expect(section.getByText('桌面通知与提示音')).toBeVisible()
+    // 开关是视觉隐藏的原生 checkbox + 可见的 .switch 轨道：断言三个开关在 DOM 里、可用，
+    // 且可见的标题文字各出现一次
+    const toggles = section.locator('.notif-toggle-row')
+    await expect(toggles).toHaveCount(3)
+    for (const label of ['桌面通知', '通知声音', '仅标签页失焦时通知']) {
+      await expect(section.getByText(label, { exact: true })).toBeVisible()
+    }
+    for (const box of await section.getByRole('checkbox').all()) {
+      await expect(box).toBeEnabled()
+    }
+    await expect(section.getByRole('button', { name: '测试通知' })).toBeVisible()
 
-    // 通知渠道 card — 站内 / 邮件 / Webhook.
-    await expect(section.getByText('通知渠道', { exact: true })).toBeVisible()
-    await expect(section.getByText('站内', { exact: true })).toBeVisible()
-    await expect(section.getByText('邮件', { exact: true })).toBeVisible()
+    // 设计占位的通知事件 / 渠道死开关列表已撤下，不再渲染没接线的开关
+    for (const gone of ['通知事件', '通知渠道', 'Run 失败', '成本熔断', '占位 — 未接线']) {
+      await expect(section.getByText(gone, { exact: true })).toHaveCount(0)
+    }
   })
 
   // ── UC-SET-05(+06): 规划中 (2026-08-22 方案 F：三个占位 tab 收拢) ─────────

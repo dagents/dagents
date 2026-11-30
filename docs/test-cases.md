@@ -17,6 +17,11 @@
 > 现行页面与导航以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准，可自动化的执行态用例见 `e2e-test-plan.md` 与
 > `apps/console/tests/e2e/README.md`。
 
+> **增量说明（2026-11-30）**：重构收尾走查移除了智能体的「生命周期状态」与「活动」模型（daemon 退役后 `agents.status` /
+> `agents.activity` 无人写入，界面恒为空闲 / 零）——下列用例的对象已不存在：A-029~A-032（状态筛选）、A-053（状态显示）、
+> D-010 / D-020 / D-021（「活动」tab 的 KPI 与趋势线）与 §6.3 的趋势线相关项；Agent 详情页现为 指令 / Skills 两个 tab。
+> 设置页的「默认模型」占位 tab 同日撤下，UC-SET-02 随之撤下（e2e `07-settings.spec.ts` 文首有记录）。
+
 ### 已知问题追踪
 
 > 以下 Bug 在项目技能文档中记录并已修复。§16 专门覆盖回归测试。

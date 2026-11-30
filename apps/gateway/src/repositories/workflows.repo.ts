@@ -96,17 +96,6 @@ export async function getFlowById(id: string): Promise<FlowRow | null> {
   return records[0] ?? null
 }
 
-/** 只取 flow_data（chat 流式 / @flow 执行的轻量读取）。 */
-export async function getFlowDataById(
-  flowId: string,
-): Promise<{ flow_data: unknown; context_md: string | null } | null> {
-  const { records } = await runQuery<{ flow_data: unknown; context_md: string | null }>(
-    `SELECT flow_data, context_md FROM flows WHERE id = $1::uuid`,
-    [flowId],
-  )
-  return records[0] ?? null
-}
-
 export async function createFlow(input: {
   name: string
   description?: string | null
@@ -197,15 +186,6 @@ export async function deleteFlow(id: string): Promise<string | null> {
   const { records } = await runQuery<{ id: string }>(
     `DELETE FROM flows WHERE id = $1 RETURNING id`,
     [id],
-  )
-  return records[0]?.id ?? null
-}
-
-/** @flow 按名解析（archived 不可运行）。 */
-export async function findRunnableFlowIdByName(name: string): Promise<string | null> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM flows WHERE name = $1 AND status IN ('draft', 'published') LIMIT 1`,
-    [name],
   )
   return records[0]?.id ?? null
 }

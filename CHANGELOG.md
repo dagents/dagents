@@ -8,6 +8,13 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **i18n 词典卫生护栏**（2026-11-30 重构收尾走查）— `apps/console/src/i18n/__tests__/dict-hygiene.test.ts`：
+  §0 每个词典文件都登记在测试里；§1 同一个 key 不出现在两个 en 词典（词典 spread 合并、同名键静默覆盖——
+  实测 15 个键带着互相冲突的译文互相覆盖：「启用」被 settings 的 Enabled 盖掉 agents 的 Enable、动作按钮读起来像状态，
+  「思考」被 Thinking 盖掉，「失败」变小写 failed）；§2 每个词条都有字面量消费面（删功能连词条一起删）。
+- **画布节点说明按语言显示** — 引擎注册表的 `description` 是面向开发者的中英混排文案，此前原样上屏（中文界面里
+  节点卡写着 "Entry point of an agent flow"）。`registry/node-spec.ts` 新增 `NODE_DESCRIPTIONS`（自然键），
+  节点卡 / 节点面板 / 面板检索走 `t()`；引擎 HumanInput 节点说明里过期的 "answer in the chat" 同步改为 run panel。
 - **后台工作流（2026-11-29，真相源 `docs/background-workflows.md`）** — 让流程在没人盯着时也能起跑，并回答「现在有什么在跑」：
   - **定时触发**：流程级 cron 调度（新表 `flow_schedules`；游标 `next_run_at` 由 `croner` 推算）。
     调度器 `lib/scheduler.ts` 每 30s tick，读到 → 原子认领（`UPDATE … WHERE next_run_at = $expected`）→ 起跑 → 记结果；
@@ -270,6 +277,26 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Fixed
 
+- **重构收尾走查（2026-11-30，设计师 + 项目经理视角）** — 大重构之后逐页截图走查（空态 / 有数据 / 英文 / 深色 / 移动端）
+  逮出的界面缺陷：
+  - 设置页分组标题没有间距：shell.css 的 `.settings-grp:first-child` 意在只让第一组贴顶，但每个分组各包一层 div、组组都是
+    first-child，「密钥」「治理」与上一组末项挤成一行，层级读不出来。改为 `.settings-nav > div:first-child .settings-grp`。
+  - 窄屏（≤860px）设置页整体不可用：settings.css 的 `.settings-layout { grid-template-columns: 200px 1fr }` 晚于 shell.css
+    加载、盖掉了它的窄屏媒体查询，两列布局在手机上把 tab 压成一字一行、内容顶出视口。settings.css 自带单列媒体查询，
+    右列改 `minmax(0, 1fr)` 不让宽表格撑破网格。
+  - 窄屏汉堡按钮 fixed 悬浮，压在各页第一行（scope tabs / 画布标题）上；壳改纵向、按钮进文档流占一行。
+  - 画布顶栏按钮在窄屏被均分压成一字一行（「另存为模板」竖排）、流程标题被挤到 0 宽：按钮不收缩不折行、靠横向滚动；
+    ≤768px 标题独占一行（规则带 `.fc-header-slot` 提特异性，否则被后加载的 flow-canvas.css 盖回 56px）。
+  - CLI 运行时页：页脚裸露模板占位符 `which <binary>`；「1 个已安装」胶囊被压成三行；协议列 `stream-json` 折行。
+  - 审计日志：「操作者」筛选标签贴死在「操作动作」输入框上；目标类型下拉只有 token / pipeline_version / llm_provider
+    三个早已不再写入的类型，网关实际写入的 `workflow` 筛不出来（现覆盖 CHECK 约束全部六值）；占位符与空态文案还在讲「令牌」。
+  - 首页空态的内置模板卡名被省略号截断（「三步开发链：规划 → 实现 →…」）→ 允许两行。
+  - 人工确认节点预供答案的提示指向已移除的聊天路径（「其答案需走聊天运行路径」）→ 改为运行到该节点时挂起、在运行面板应答。
+  - 英文界面：运行页「进行中」小写、「续跑」小写；导航「Workflow」单数与「Agents」不一致（运行页筛选标签改用独立 key
+    「所属工作流」）；Provider 状态筛选项英文被动作词条覆盖成 Enable / Disable（状态态改「已启用 / 已禁用」）；
+    新建 Agent 对话框「执行」分区与运行洞察表列名同词异性（英文一个要 Execution 一个要 Runs），源文案拆成「执行方式」。
+    内置快速开始库的中文分区标签「快速开始」未译（部门标签渲染处补 `t()`）。
+
 - **AI 生成工作流节点互相叠放**：LLM 坐标本就不可信（分叉挤同一 y、直接叠放、无视
   间距要求——历史 prompt 的 "~250px" 软约束连一个节点宽度 280px 都放不下），归一化
   又只在缺 position 时兜 grid，数字型重叠坐标原样透传画布。修复为成功产物一律按图
@@ -400,6 +427,23 @@ All notable changes to Dagents are documented here. The format follows
 
 
 ### Removed
+
+- **重构收尾走查（2026-11-30）清出的残留** —
+  - **英文词典死词条 220 条 + 跨词典重复 78 条**（997 条里 15% 无任何引用：聊天面 / 旧 Flow 详情页 / 设计占位页留下的）。
+  - **设置页最后两处设计占位**：「默认模型」tab（假模型分派表 + 假回退链）与通知 tab 下半段的通知事件 / 渠道死开关列表
+    —— 方案 F「占位假数据是开源产品的负资产」的收尾；「规划中」不再带「未接入」降权后缀，作为分组之外的信息页。
+  - **用量页「按 Agent」表与 `GET /api/v1/usage/summary` 的 `byAgent`**：`usage_events.agent_id` 只有已移除的对话路径写过，
+    工作流 run 记账不带 agent，该表对新数据永远为空（按 Agent 分摊待节点级记账，见 `docs/product-plan.md`）。
+  - **智能体页的 daemon 时代残留**：四个永远筛不出东西的状态筛选项（运行 / 排队 / 空闲 / 失败）、每张卡片底部的「● 空闲」、
+    详情页默认打开的「活动」tab（30 天总运行 / 成功率 / 失败次数 / 趋势线——数据源 `agents.activity` 自 daemon 移除后无人写入，
+    恒为零）与属性面板的 状态 / 并发 / 负责人 三行。网关 DTO 字段保留（API 契约不动），console 不再读取。
+  - **内置快速开始库里三个已退役适配器的人格**（codex-coder / qwen-coder / copilot-assistant）：启用后只会得到「不支持的类型」
+    的智能体。快速开始库剩 claude sonnet 通用 / claude opus 专家两档。
+  - **无引用代码**：console 的 `useSelectorDropdown`（选择器族随聊天面删除后失去全部调用方）、`formatClock*`、`fetchDirectory`、
+    `getLlmProvider`、`DEFAULT_FLOW_ID`（聊天视图的默认流程 id）等；gateway 的 `listRunsForChat` / `upsertChatWorkflowRunRow`
+    / `getFlowDataById` / `findRunnableFlowIdByName`（@flow 按名解析）/ `recordVersionLockAudit` / `listExpiredAwaiting`；
+    workflow 包的 `utils/memory.ts`（"stub for Plan A"，从未被引用）；shared 的 `AppError`。
+  - 占位专属 CSS：`.model-row` / `.danger-zone` / `.settings-stub` / `.settings-tab-stub*`。
 
 聚焦「后台工作流 + 可视化编排」的简化重构（2026-11-29）。移除的都是与主线无关或没有消费者的面；数据库表与数据一律保留，不写破坏性迁移。
 

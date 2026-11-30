@@ -193,12 +193,6 @@ export interface RunsFilter {
   flowId: string | null
 }
 
-export const DEFAULT_RUNS_FILTER: RunsFilter = {
-  statuses: [],
-  source: 'all',
-  flowId: null,
-}
-
 /** 分组 key + 来源 + 流程 → 过滤条件（组件 state 的单一出口）。 */
 export function buildRunsFilter(
   opts: {

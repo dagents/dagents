@@ -10,7 +10,7 @@
  *     shape it is mapped from (`AgentDto`)
  *   - thin `fetch` wrappers (`fetchAgents` / `fetchAgentDetail` / `createAgent`)
  *     that throw on non-2xx
- *   - **pure** mappers / derivations (`resolveKind`, `deriveStatus`,
+ *   - **pure** mappers / derivations (`resolveKind`, `deriveAvailability`,
  *     `mapDtoToCatalogAgent`, `filterAgents`). Pure = no network, no React —
  *     so they are unit-testable with no jsdom.
  *
@@ -23,6 +23,11 @@
  * name, so the UI renders a neutral「不支持的类型」chip and the row stays
  * findable by search. There is no daemon any more — nothing here is derived
  * from a host / heartbeat / dispatch task.
+ *
+ * 2026-11-30：daemon 时代的「生命周期状态 / 活动」模型随本次收口一并退役。
+ * `agents.status` 网关从不更新（恒为 idle）、`agents.activity` 从不写入
+ * （恒为空），派生出的状态筛选 / 卡片状态胶囊 / 30 天活动曲线全是永远
+ * 零值的占位。本模块不再读这两个字段（网关 DTO 照发，控制台不读）。
  */
 
 import type { AgentType } from '@dagents/contracts'
@@ -123,38 +128,6 @@ export function kindBinary(kind: CatalogKind): string {
   return kind === UNSUPPORTED_KIND ? '' : AGENT_KIND_MAP[kind].binary
 }
 
-/** Lifecycle status rendered in the list + detail inspector. `paused` / `done`
- *  are in the design's vocabulary; only the stored column is read. */
-export type AgentStatus = 'running' | 'queued' | 'idle' | 'failed' | 'paused' | 'done'
-
-const AGENT_STATUSES: readonly AgentStatus[] = [
-  'running',
-  'queued',
-  'idle',
-  'failed',
-  'paused',
-  'done',
-]
-
-/** 状态中文词条（t() 的 key，en 词典翻译）—— 列表卡片与详情 Inspector
- *  共用的单一来源。 */
-export const AGENT_STATUS_LABEL: Record<AgentStatus, string> = {
-  running: '运行',
-  queued: '排队',
-  idle: '空闲',
-  failed: '失败',
-  paused: '人工暂停',
-  done: '完成',
-}
-
-/** Stored `agents.status` → the status vocabulary the UI renders. An unknown
- *  or missing value reads as `idle` (the honest "no lifecycle event" state). */
-export function deriveStatus(status: unknown): AgentStatus {
-  return typeof status === 'string' && (AGENT_STATUSES as readonly string[]).includes(status)
-    ? (status as AgentStatus)
-    : 'idle'
-}
-
 /** Presence pill. The gateway derives `availability` from the kind
  *  (`online` for supported kinds, `offline` for legacy ones); the console only
  *  reads it — there is no daemon heartbeat behind it. */
@@ -166,18 +139,6 @@ export function deriveAvailability(availability: unknown): AgentAvailability {
   return availability === 'online' ? 'online' : 'offline'
 }
 
-/** One day-bar in the 30-day activity sparkline. */
-export interface AgentActivityBucket {
-  total: number
-  ok: number
-  fail: number
-}
-
-/** The fixed window the sparkline axis assumes (30 天前 → 今天). */
-export const ACTIVITY_BUCKET_COUNT = 30
-
-const ZERO_BUCKET: AgentActivityBucket = { total: 0, ok: 0, fail: 0 }
-
 /** Finite non-negative integer from a JSONB value, or `null` when absent. */
 function count(v: unknown): number | null {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null
@@ -186,32 +147,6 @@ function count(v: unknown): number | null {
 /** Coerce a JSONB value into a `string[]`, tolerating any stored shape. */
 function toStringArray(v: unknown): string[] {
   return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []
-}
-
-/**
- * Normalise the stored `activity` buckets to the fixed 30-day window the
- * sparkline axis assumes. Buckets are daily, oldest→newest (the design's
- * `buckets()` helper); `ok` is taken when stored, else derived as
- * `total - fail` — the same rule the gateway applies when stamping
- * `runCount` / `failCount`. A shorter array is left-aligned and zero-padded
- * (missing trailing days read as no activity); a longer one keeps the most
- * recent 30. Always returns exactly {@link ACTIVITY_BUCKET_COUNT} buckets.
- */
-export function normalizeActivityBuckets(raw: unknown): AgentActivityBucket[] {
-  const buckets: AgentActivityBucket[] = []
-  if (Array.isArray(raw)) {
-    for (const entry of raw) {
-      if (!entry || typeof entry !== 'object') continue
-      const b = entry as { total?: unknown; ok?: unknown; fail?: unknown }
-      const total = count(b.total) ?? 0
-      const fail = Math.min(total, count(b.fail) ?? 0)
-      const storedOk = count(b.ok)
-      buckets.push({ total, ok: storedOk ?? Math.max(0, total - fail), fail })
-    }
-  }
-  const window = buckets.slice(-ACTIVITY_BUCKET_COUNT)
-  while (window.length < ACTIVITY_BUCKET_COUNT) window.push(ZERO_BUCKET)
-  return window
 }
 
 /** One row of the agents catalogue — the domain model the views render. */
@@ -224,7 +159,6 @@ export interface CatalogAgent {
   rawKind: string
   /** Role tags (`tags`). */
   roles: string[]
-  status: AgentStatus
   availability: AgentAvailability
   /** Stored `runtime` column, plain text ('' when unset) — not derived. */
   runtime: string
@@ -240,16 +174,13 @@ export interface CatalogAgent {
   skills: string[]
   inputSchema: string
   outputSchema: string
-  /** 30 daily buckets, oldest→newest (see `normalizeActivityBuckets`). */
-  activity: AgentActivityBucket[]
-  runCount: number
-  failCount: number
 }
 
-/** One agent as `GET /api/v1/agents` (list item) and
- *  `GET /api/v1/agents/:id` (`data.agent`) return it — the complete field set;
- *  the gateway sends nothing else. Text columns arrive as strings ('' when
- *  unset), never null. */
+/** The agent fields the console reads off `GET /api/v1/agents` (list item) and
+ *  `GET /api/v1/agents/:id` (`data.agent`). Not the complete wire shape: the
+ *  gateway also sends `status` / `activity` / `runCount` / `failCount`, which
+ *  it never updates (see the module note) and the console no longer reads.
+ *  Text columns arrive as strings ('' when unset), never null. */
 export interface AgentDto {
   id: string
   name: string
@@ -263,10 +194,6 @@ export interface AgentDto {
   model: string
   runtime: string
   owner: string
-  /** Daily buckets oldest→newest; `ok` may be absent (derived then). */
-  activity: { total: number; ok?: number; fail: number }[]
-  /** Stored lifecycle status (running / queued / idle / failed / paused). */
-  status: string
   /** Kind-derived on the gateway: `online` for supported kinds. */
   availability: string
   summary: string
@@ -276,8 +203,6 @@ export interface AgentDto {
   /** ISO timestamp. */
   created: string
   lastActiveDays: number
-  runCount: number
-  failCount: number
   /** Projection of the same columns (summary / roles / schemas) in the
    *  design's descriptor shape. */
   capability: {
@@ -297,7 +222,6 @@ export function mapDtoToCatalogAgent(dto: AgentDto): CatalogAgent {
     kind: resolveKind(dto.kind),
     rawKind: typeof dto.kind === 'string' ? dto.kind : '',
     roles: toStringArray(dto.roles),
-    status: deriveStatus(dto.status),
     availability: deriveAvailability(dto.availability),
     runtime: dto.runtime ?? '',
     visibility: dto.visibility ?? null,
@@ -310,29 +234,24 @@ export function mapDtoToCatalogAgent(dto: AgentDto): CatalogAgent {
     skills: toStringArray(dto.skills),
     inputSchema: dto.inputSchema ?? '',
     outputSchema: dto.outputSchema ?? '',
-    activity: normalizeActivityBuckets(dto.activity),
-    runCount: count(dto.runCount) ?? 0,
-    failCount: count(dto.failCount) ?? 0,
   }
 }
 
 /** Filter model — single-select-within-group. */
 export interface AgentFilters {
   kind: CatalogKind | null
-  status: AgentStatus | null
   role: string | null
   /** Free-text over name / id / raw kind. */
   q: string
 }
 
-export const NO_FILTERS: AgentFilters = { kind: null, status: null, role: null, q: '' }
+export const NO_FILTERS: AgentFilters = { kind: null, role: null, q: '' }
 
 /** Apply the filter model to a fetched list (client-side, MVP-scale). */
 export function filterAgents(agents: CatalogAgent[], filters: AgentFilters): CatalogAgent[] {
   const q = filters.q.trim().toLowerCase()
   return agents.filter((a) => {
     if (filters.kind && a.kind !== filters.kind) return false
-    if (filters.status && a.status !== filters.status) return false
     if (filters.role && !a.roles.includes(filters.role)) return false
     if (q) {
       const hay = `${a.name} ${a.id} ${a.rawKind}`.toLowerCase()

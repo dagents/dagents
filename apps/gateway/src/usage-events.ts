@@ -2,8 +2,8 @@
  * usage-events.ts — `usage_events` 追加式账单写入器（AD-3 / 方案 D）。
  *
  * docs/product-architecture.md AD-3：usage_events 是成本账单的**唯一真相源**
- * —— chat / workflow run / dispatch task 三条执行路径在终态各写一条，
- * 账单页只读此表。设计要点：
+ * —— workflow run 在终态写一条，账单页只读此表（已移除的 chat / dispatch
+ * 路径留下的历史行仍在表里，source 类型与表 CHECK 约束保留其值）。设计要点：
  *
  *   - **不造假**：单价未知时 `cost=NULL` + `priced=false`（token 照记），
  *     价格表更新后可离线回算；绝不拿别家价格折算。

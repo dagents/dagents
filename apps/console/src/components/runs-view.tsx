@@ -446,7 +446,7 @@ export function RunsView(): React.ReactElement {
           </div>
           {flows ? (
             <label className="runs-flow-filter">
-              <span className="runs-filter-label">{t('工作流')}</span>
+              <span className="runs-filter-label">{t('所属工作流')}</span>
               <select
                 className="select runs-flow-select"
                 aria-label={t('按工作流筛选')}
@@ -557,7 +557,7 @@ export function RunsView(): React.ReactElement {
                 <thead>
                   <tr>
                     <th className="runs-col-time">{t('时间')}</th>
-                    <th>{t('工作流')}</th>
+                    <th>{t('所属工作流')}</th>
                     <th className="runs-col-source">{t('触发源')}</th>
                     <th className="runs-col-status">{t('状态')}</th>
                     <th className="runs-col-duration">{t('耗时')}</th>

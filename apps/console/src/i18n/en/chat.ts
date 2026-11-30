@@ -7,14 +7,7 @@
  */
 export const chat: Record<string, string> = {
   // ── 跨模块共用（原 chat-detail / 上下文面板 / 选择器族留下的公共词条） ──
-  '加载失败：{error}': 'Failed to load: {error}',
   '未知错误': 'Unknown error',
-  '执行失败': 'Execution failed',
-  '重试': 'Retry',
-  '编辑': 'Edit',
-  '状态': 'Status',
-  '创建中…': 'Creating…',
-  '未安装': 'Not installed',
 
   // ── command-palette（命令面板） ──
   '命令面板': 'Command palette',
@@ -26,13 +19,9 @@ export const chat: Record<string, string> = {
   '开合面板': 'Toggle palette',
   '跳转': 'Go to',
   '页面': 'Pages',
-  '操作': 'Actions',
-  '新建 Agent': 'New agent',
-  '新建 Flow': 'New flow',
 
   // ── keyboard-shortcuts（快捷键说明） ──
   '键盘快捷键': 'Keyboard shortcuts',
-  '关闭': 'Close',
   '搜索和导航（命令面板）': 'Search and navigate (command palette)',
   '显示快捷键帮助': 'Show keyboard shortcuts help',
   '关闭弹窗 / 菜单': 'Close dialog / menu',
@@ -46,14 +35,12 @@ export const chat: Record<string, string> = {
 
   // ── 画布运行 ──
   '运行完成 · {n}s': 'Run finished · {n}s',
-  '▶ 运行': '▶ Run',
   '▶ 再次运行': '▶ Run again',
   '▶ 重试运行': '▶ Retry run',
   '在画布上运行此工作流，节点将实时显示执行进度': 'Run this workflow on the canvas — nodes show live execution progress',
 
   // ── 画布旁观入口 ──
   '运行完成': 'Run finished',
-  '已取消': 'Cancelled',
   '运行失败': 'Run failed',
 
   // ── 画布运行输入/结果面板 ──
@@ -65,9 +52,6 @@ export const chat: Record<string, string> = {
   '运行结果（{n}）': 'Results ({n})',
   '未执行任何节点': 'no node was executed',
   '查看每个节点的执行状态与产出': 'Inspect per-node status and output',
-  完成: 'Done',
-  '（无产出）': '(no output)',
-  产出: 'Output',
 
   // ── 异步运行/失败即时检测 ──
   '启动失败 · {reason}': 'Failed to start · {reason}',
@@ -76,8 +60,6 @@ export const chat: Record<string, string> = {
   '运行失败 · {node}': 'Run failed · {node}',
   '运行失败 — 详见「运行结果」面板中红色节点': 'Run failed — see the red node in the results panel',
   '节点 {node} 失败 — 展开运行结果查看详情': 'Node {node} failed — expand results for details',
-  失败: 'failed',
-  输入: 'Input',
   '已取消 · {n}s': 'Cancelled · {n}s',
 
   // ── 运行目录选择 ──
@@ -102,11 +84,9 @@ export const chat: Record<string, string> = {
     'View the full process as a terminal (thinking / tool calls / full outputs)',
   '运行终端': 'Run terminal',
   '回到最新': 'Jump to latest',
-  '复制': 'Copy',
   '复制本段过程实录': 'Copy section transcript',
 
   // ── 可操作终端：stdin 行（2026-09-08 run-message）──
-  '重跑': 'Re-run',
   '该运行不可插话 — 仅 CLI Agent 执行支持运行中输入':
     'This run cannot receive input — only CLI Agent executions accept mid-run input',
   '（当前没有运行中的 CLI 节点）': '(no CLI node currently running)',
@@ -119,9 +99,7 @@ export const chat: Record<string, string> = {
   '运行中插话': 'Mid-run input',
 
   // ── 执行卡 / 结果面板的权限受限标注 ──
-  '工作流': 'Workflow',
   '疑似权限受限': 'Possible permission refusal',
-  'Agent': 'Agent',
 
   // ── 运行面板：添加项目目录 ──
   '添加项目目录失败': 'Failed to add project directory',

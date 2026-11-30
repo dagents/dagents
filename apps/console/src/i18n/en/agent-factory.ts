@@ -48,7 +48,6 @@ export const agentFactory: Record<string, string> = {
   '正在理解任务与圈选名单…': 'Understanding the task and your picks…',
   '正在设计分工与协作策略…': 'Designing roles and collaboration strategy…',
   '正在编译工作流拓扑…': 'Compiling the workflow topology…',
-  '仍在生成，CLI 实跑可能需要 1-3 分钟…': 'Still generating — a real CLI run can take 1-3 minutes…',
   已点阵容: 'Your lineup',
   '{n} / {max}': '{n} / {max}',
   已圈选: 'Picked',
@@ -58,7 +57,6 @@ export const agentFactory: Record<string, string> = {
     'Use AI draft picks, apply a preset, or click the list below',
   名单池: 'Candidate pool',
   人格库: 'Persona Library',
-  已启用: 'Enabled',
   '搜索名称或简介…': 'Search name or description…',
   按部门过滤: 'Filter by division',
   全部部门: 'All divisions',
@@ -81,7 +79,6 @@ export const agentFactory: Record<string, string> = {
   按反馈优化方案: 'Refine plan with feedback',
   '优化中…': 'Refining…',
   创建专属工作流: 'Create my workflow',
-  '创建中…': 'Creating…',
   '点将后点「生成协作方案」，方案在这里即时呈现——分工、并行与验收一屏可见，可反复优化':
     'After drafting picks, hit “Generate plan” — the plan lands right here: roles, parallelism and review at a glance, refinable with feedback',
   '智能体工厂 · {n} 名成员协作方案': 'Agent Factory · collaboration plan of {n} members',

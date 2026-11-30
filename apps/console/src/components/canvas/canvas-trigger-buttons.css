@@ -29,3 +29,29 @@
 .canvas-header .canvas-header-actions::-webkit-scrollbar {
   display: none;
 }
+/* 按钮不收缩、文案不折行 —— 窄屏（≤480px）下靠上面的横向滚动看完按钮组，
+   此前按钮被均分压成一字一行（「另存为模板」竖排）。 */
+.canvas-header .canvas-header-actions > * {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ≤768px：标题独占一行，按钮组在其下从左缘起横向滚动（固定 56px 高度放开）——
+   此前标题被按钮组挤到 0 宽，窄屏上完全看不出在编辑哪个流程。 */
+@media (max-width: 768px) {
+  /* 选择器带 .fc-header-slot 提特异性：flow-canvas.css 的 .canvas-header { height: 56px }
+     加载顺序在本文件之后，单类名同特异性会被它盖回去。 */
+  .fc-header-slot > .canvas-header {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .fc-header-slot > .canvas-header > .canvas-header-title {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .canvas-header .canvas-header-actions {
+    flex: 1 0 100%;
+    margin-left: 0;
+  }
+}

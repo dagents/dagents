@@ -1,0 +1,134 @@
+import { describe, it, expect } from 'vitest'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { common } from '@/i18n/en/common'
+import { agents } from '@/i18n/en/agents'
+import { flows } from '@/i18n/en/flows'
+import { settings } from '@/i18n/en/settings'
+import { chat } from '@/i18n/en/chat'
+import { agentFactory } from '@/i18n/en/agent-factory'
+import { runs } from '@/i18n/en/runs'
+import { zh } from '@/i18n/zh'
+
+/**
+ * 词典卫生护栏（2026-11-30 重构收尾走查新增）。此前这三件事全靠人眼：
+ *
+ *   §0 每个词典文件都登记在本测试里 —— 新增词典文件必须来这里报到；
+ *   §1 一个 key 只在一个词典里 —— 词典 spread 合并、同名键静默覆盖，曾让
+ *      15 个键带着互相冲突的译文互相覆盖（「启用」被 settings 的 Enabled 盖掉
+ *      agents 的 Enable，动作按钮读起来像状态；「思考」被 Thinking 盖掉）；
+ *   §2 没有死词条 —— 每个 key 都得能在源码里按字面找到。删功能不删词条是
+ *      大重构后的头号残留（聊天面 / 旧详情页 / 设计占位页留下 220 条）。
+ *
+ * §2 的判定与删除脚本同口径：key 以引号字面量出现在 i18n/ 之外的非测试源码
+ * （components/ app/ lib/）即算在用 —— 经映射表渲染的词条（渲染处 t(label)）
+ * 其 label 也是源码里的字面量，照样找得到。真找不到的进 DYNAMIC_KEYS 并写明原因。
+ */
+
+const srcRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
+
+/** 词典文件（相对 i18n/）→ 导出对象。新增词典文件时在此登记（§0 拦漏登记）。 */
+const DICTIONARIES: Record<string, Record<string, string>> = {
+  'en/common.ts': common,
+  'en/agents.ts': agents,
+  'en/flows.ts': flows,
+  'en/settings.ts': settings,
+  'en/chat.ts': chat,
+  'en/agent-factory.ts': agentFactory,
+  'en/runs.ts': runs,
+  'zh.ts': zh,
+}
+
+/**
+ * 源码里没有字面量、却确有消费面的 key（渲染处走 t(变量)，变量值来自运行时数据）。
+ * 新增前先确认真的无法按字面找到。
+ */
+const DYNAMIC_KEYS: string[] = [
+  // 内置快速开始库的分区标签：值在 apps/gateway/quickstart-library/divisions.json，
+  // console 经 t(d.label) / t(divisionLabel(key)) 渲染（agent-plaza / factory-pool）。
+  '快速开始',
+]
+
+/** 去掉纯注释行 —— 注释里引号包着的旧文案（如 format.ts 注释里的「"30 天前"」）
+ *  不算消费面，否则死词条能借一句注释活下来。 */
+function stripCommentLines(source: string): string {
+  return source
+    .split('\n')
+    .filter((line) => {
+      const t = line.trim()
+      return !(t.startsWith('//') || t.startsWith('/*') || t.startsWith('*'))
+    })
+    .join('\n')
+}
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === 'i18n' || entry.name === '__tests__') continue
+    const p = path.join(dir, entry.name)
+    if (entry.isDirectory()) walk(p, out)
+    else if (/\.(tsx?|ts)$/.test(entry.name) && !/\.(test|spec)\./.test(entry.name)) out.push(p)
+  }
+  return out
+}
+
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+describe('i18n 词典卫生', () => {
+  const haystack = walk(srcRoot)
+    .map((f) => stripCommentLines(fs.readFileSync(f, 'utf8')))
+    .join('\n')
+
+  it('§0 i18n/ 下的每个词典文件都登记在本测试里', () => {
+    const onDisk = [
+      ...fs.readdirSync(path.join(srcRoot, 'i18n', 'en')).map((f) => `en/${f}`),
+      'zh.ts',
+    ]
+      .filter((f) => f.endsWith('.ts') && f !== 'en/index.ts')
+      .sort()
+    expect(Object.keys(DICTIONARIES).sort()).toEqual(onDisk)
+  })
+
+  it('§1 同一个 key 不出现在两个 en 词典里（spread 合并会静默覆盖译文）', () => {
+    // zh.ts 是另一个 locale（英文源串 → 中文），同一个 key 与 en 并存是设计使然，不在比对范围
+    const owner = new Map<string, string[]>()
+    for (const [file, dict] of Object.entries(DICTIONARIES)) {
+      if (!file.startsWith('en/')) continue
+      for (const key of Object.keys(dict)) {
+        owner.set(key, [...(owner.get(key) ?? []), file])
+      }
+    }
+    const clashes = [...owner]
+      .filter(([, files]) => files.length > 1)
+      .map(([key, files]) => `${JSON.stringify(key)} <- ${files.join(' + ')}`)
+    expect(
+      clashes,
+      '以下 key 在多个词典里重复定义 —— 后 spread 的会静默覆盖先前的译文。只保留一处（模块专属词条归各自词典，跨模块的归 common.ts）；同一个中文词在不同处词性不同（如「启用」既是动作又是状态），改源文案拆成两个 key，不要靠覆盖。\n',
+    ).toEqual([])
+  })
+
+  it('§2 每个词条都有消费面（没有死词条）', () => {
+    const dead: string[] = []
+    for (const [file, dict] of Object.entries(DICTIONARIES)) {
+      for (const key of Object.keys(dict)) {
+        if (DYNAMIC_KEYS.includes(key)) continue
+        if (!new RegExp(`['"\`]${escapeRe(key)}['"\`]`).test(haystack))
+          dead.push(`${file}: ${JSON.stringify(key)}`)
+      }
+    }
+    expect(
+      dead,
+      '以下词条在源码里找不到任何引用 —— 删功能请连词条一起删（或把新增的 t() 调用写上）。\n',
+    ).toEqual([])
+  })
+
+  it('§2b DYNAMIC_KEYS 里没有已经能按字面找到或已删除的 key（清单保持诚实）', () => {
+    const allKeys = new Set(Object.values(DICTIONARIES).flatMap((dict) => Object.keys(dict)))
+    const stale = DYNAMIC_KEYS.filter(
+      (key) => !allKeys.has(key) || new RegExp(`['"\`]${escapeRe(key)}['"\`]`).test(haystack),
+    )
+    expect(stale).toEqual([])
+  })
+})

@@ -8,7 +8,8 @@
  *   - 'list'      avatar + title 40% + subtitle + right meta chips (default,
  *                 skills/usage 行式列表)
  *   - 'flow-card' chev + glyph 方块 + 标题 40% + meta 圆点短条 + 右侧按钮块
- *   - 'agent-card' 头像圆 + 标题 40% + 描述条 + meta 圆点短条
+ *   - 'agent-card' 头像圆 + 标题 40% + 描述条（卡片底部的状态 meta 行已于
+ *                 2026-11-30 随生命周期状态模型下线，骨架同步收口）
  *
  * Shimmer 基座（.skeleton/.skeleton-text）在 shell.css；形状行样式与
  * 800ms shimmer 收紧在 flows.css 的 PX-F09 分区（本组件 import）。
@@ -61,10 +62,6 @@ function SkeletonShapeRow({ shape }: { shape: 'list' | 'flow-card' | 'agent-card
         <div className="skel-info">
           <div className="skeleton-text" style={{ width: '40%', maxWidth: '220px' }} />
           <div className="skeleton-text" style={{ width: '100%', height: '10px' }} />
-          <div className="skel-meta">
-            <span className="skeleton dot" />
-            <span className="skeleton-text" style={{ width: '20%', maxWidth: '140px', height: '10px' }} />
-          </div>
         </div>
       </div>
     )

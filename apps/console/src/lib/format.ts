@@ -11,20 +11,6 @@
 
 type TFn = (key: string, params?: Record<string, string | number>) => string
 
-/** Local HH:MM for message meta lines. */
-export function formatClock(dateStr: string): string {
-  return new Date(dateStr).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
-/** Local HH:MM:SS for log lines. */
-export function formatClockSeconds(dateStr: string): string {
-  return new Date(dateStr).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  })
-}
-
 /** Local date + HH:MM for run/log tables (date omitted same-day is NOT
  * desired here — run history spans days, keep the date). */
 export function formatDateTime(dateStr: string): string {

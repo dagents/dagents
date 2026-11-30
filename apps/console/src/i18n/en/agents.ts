@@ -4,19 +4,18 @@
  * （自然键），zh-CN 模式直接显示 key，无需中文词典。
  */
 export const agents: Record<string, string> = {
-  // ── agents-view（列表页） ──
+  // ── 状态词（lib/flows.ts 的运行状态映射表经 t() 渲染；智能体卡片不再带状态） ──
   运行: 'Run',
   排队: 'Queued',
-  空闲: 'Idle',
-  失败: 'Failed',
   人工暂停: 'Paused (manual)',
   完成: 'Done',
+
+  // ── agents-view（列表页） ──
   我的: 'Mine',
   全部: 'All',
   已归档: 'Archived',
   'agent 范围': 'agent scope',
   '{n} / {total} 个 agent': '{n} / {total} agents',
-  刷新: 'Refresh',
   从模板创建: 'Create from template',
   '新建 Agent': 'New agent',
   '搜索名称 / ID / 类型…': 'Search name / ID / kind…',
@@ -25,15 +24,11 @@ export const agents: Record<string, string> = {
   重试: 'Retry',
   '还没有 Agent': 'No agents yet',
   '没有匹配的 Agent': 'No matching agents',
-  '创建你的第一个 Agent，定义它的提示词、工具和模型。':
-    'Create your first agent — define its prompt, tools, and model.',
   '试试调整筛选条件或清除搜索。': 'Try adjusting the filters or clearing the search.',
   清除过滤器: 'Clear filters',
   '查看 agent {name} 详情': 'View agent {name} details',
-  查看详情: 'View details',
 
   // ── agent-detail-view（详情页） ──
-  活动: 'Activity',
   指令: 'Instructions',
   日志: 'Logs',
   '返回 Agent 列表': 'Back to agents',
@@ -48,36 +43,20 @@ export const agents: Record<string, string> = {
   离线: 'Offline',
   编辑: 'Edit',
   归档: 'Archive',
-  删除: 'Delete',
   属性: 'Properties',
-  类型: 'Kind',
+  类型: 'Type',
   模型: 'Model',
   运行时: 'Runtime',
-  并发: 'Concurrency',
   可见性: 'Visibility',
   公开: 'Public',
   工作区: 'Workspace',
-  负责人: 'Owner',
   创建于: 'Created',
-  无: 'None',
-  '30 天总运行': 'Runs in 30 days',
-  成功率: 'Success rate',
-  失败次数: 'Failures',
-  '运行趋势（30 天）': 'Run trend (30 days)',
-  '30 天前': '30 days ago',
-  今天: 'Today',
-  '30 天运行趋势，总 {total} 次，失败 {fail} 次': '30-day run trend — {total} runs, {fail} failed',
-  '近 7 天 {n} 次运行 · 失败 {fail} 次': '{n} runs in the last 7 days · {fail} failed',
   '{n} 天前': '{n} days ago',
-  '{day} · {n} 次': '{day} · {n} runs',
-  最近活动: 'Recent activity',
-  暂无活动: 'No activity yet',
   系统提示词: 'System prompt',
   能力描述符: 'Capability descriptor',
   '输入 schema': 'Input schema',
   '输出 schema': 'Output schema',
   '已挂载 Skills（{n}）': 'Mounted skills ({n})',
-  已保存: 'Saved',
   '保存中…': 'Saving…',
   保存挂载: 'Save mounts',
   '保存失败（HTTP {status}）': 'Save failed (HTTP {status})',
@@ -94,13 +73,13 @@ export const agents: Record<string, string> = {
     'No skills available locally (~/.agents/skills is empty). Add <name>/SKILL.md to make one discoverable.',
 
   // ── create-agent-dialog（新建对话框） ──
-  关闭: 'Close',
   身份: 'Identity',
   '名称 *': 'Name *',
   '例如 claude-code': 'e.g. claude-code',
   描述: 'Description',
   '一句话说明这个 agent 做什么': 'One line on what this agent does',
-  执行: 'Execution',
+  // 「执行方式」：新建对话框里选 kind 的分区标题（运行洞察表里的列名「执行」在 flows.ts）
+  执行方式: 'Execution',
   // 只读信息：所选 kind 的 CLI 二进制由网关从 PATH 解析（不再是表单字段）
   'CLI 二进制 {binary} — 由网关按类型从 PATH 解析，无需填写路径':
     'CLI binary {binary} — resolved from PATH by the gateway per kind; no path to enter',
@@ -115,18 +94,13 @@ export const agents: Record<string, string> = {
   // 存量旧 kind（已退役适配器的 agents 行）的中性 chip 文案
   不支持的类型: 'Unsupported kind',
 
+  // 内置快速开始库（quickstart-library/divisions.json）的分区标签，渲染处走 t(label)
+  快速开始: 'Quick start',
+
   // ── agent-template-gallery（模板库） ──
-  '从模板创建 Agent': 'Create agent from template',
-  '已从模板创建「{name}」': 'Created from template “{name}”',
-  默认: 'Default',
-  角色: 'Roles',
   模板分类: 'Template categories',
-  热门: 'Popular',
-  编码: 'Coding',
-  专家: 'Specialist',
   '加载模板失败：{error}': 'Failed to load templates: {error}',
   '该分类暂无模板。': 'No templates in this category yet.',
-  '从模板 {name} 创建': 'Create from template {name}',
   返回: 'Back',
 
   // ── agent-plaza（Agent 广场；原 agent-library-gallery modal 于 2026-10-01 升格页面） ──
@@ -171,13 +145,11 @@ export const agents: Record<string, string> = {
   双方已改: 'Diverged',
   库中已移除: 'Removed upstream',
   '加载人格库失败：{error}': 'Failed to load persona library: {error}',
-  预览: 'Preview',
   内置: 'Built-in',
   人格文件体积: 'Persona file size',
   返回广场: 'Back to plaza',
   '想要完整库（282+ 人格）？': 'Want the full library (282+ personas)?',
   复制命令: 'Copy command',
-  已复制: 'Copied',
   '复制失败，请手动复制': 'Copy failed — please copy manually',
 
   // 共用键：流程模板画廊（确认步「创建工作流」）/ 运行对话框与画布运行面板（「示例」）。

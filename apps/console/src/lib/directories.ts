@@ -28,11 +28,6 @@ export async function pickDirectory(): Promise<string | null> {
   return data.path
 }
 
-export async function fetchDirectory(id: string, signal?: AbortSignal): Promise<Directory> {
-  const data = await apiFetch<{ directory: Directory }>(`/api/directories/${encodeURIComponent(id)}`, { signal }, 'directory detail')
-  return data.directory
-}
-
 export async function createDirectory(body: {
   path: string
   name?: string

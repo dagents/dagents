@@ -171,7 +171,9 @@ export function CreateAgentDialog({
 
           {/* Execution */}
           <div className="form-section">
-            <div className="form-section-label">{t('执行')}</div>
+            {/* 「执行方式」而非「执行」：后者在运行洞察表里是列名（英文 Runs），
+                同一词两处词性不同，英文没法一词两译。 */}
+            <div className="form-section-label">{t('执行方式')}</div>
             <div className="field">
               {/* Segmented kind chips (dialog.css .kind-option) — same visual
                  language as the persona library's profile picker (PX-A02).

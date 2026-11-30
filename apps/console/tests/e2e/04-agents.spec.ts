@@ -16,11 +16,15 @@ import { createSeedContext, seedAgent, type SeedContext } from './helpers/seed'
  *       agents/[id]/page.tsx exists; /api/agents/[id]/route.ts exists.
  *       UC-AGT-02b pins the legacy-kind contract (2026-11): a stored row
  *       whose kind is retired renders a neutral「不支持的类型」chip.
+ *       2026-11-30：overview 收为 2 tab（指令 默认 / 技能）——「活动」tab
+ *       读自网关从不更新的 status / activity（恒为零值），随 daemon 时代的
+ *       生命周期状态模型一并退役；属性里的 状态 / 并发 / 负责人 三行同下。
+ *       列表页同理：无状态筛选 chips，卡片无状态胶囊。
  *   - UC-AGT-03 配置 agent                ⚠️ partial
  *       routes + components exist, BUT architecture did not 细化 agent config
  *       fields. The detail view renders read-only 属性 rows + an Instructions
- *       tab; there is no dedicated editable config form (model / runtime /
- *       concurrency / visibility / owner / instructions are pinned to M9 per
+ *       tab (default since 2026-11-30); there is no dedicated editable config
+ *       form (model / runtime / instructions are pinned to M9 per
  *       agent-detail-view.tsx "Backend-contract honesty").
  *   - UC-AGT-04 在 chat 中通过 selector    ❌ unimplemented
  *       选择 agent                           composer's agent selector is a
@@ -103,7 +107,7 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
 
   // ── UC-AGT-02: 查看单个 agent 详情 (✅ implemented) ─────────────────────
 
-  test('UC-AGT-02: agent detail renders identity + 属性 + 3-tab overview', async ({ page }) => {
+  test('UC-AGT-02: agent detail renders identity + 属性 + 2-tab overview', async ({ page }) => {
     await page.goto(`/agents/${encodeURIComponent(seededAgentId)}`)
 
     // Back link (agent-detail-view.tsx).
@@ -119,15 +123,20 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
     await expect(page.getByText('属性', { exact: true })).toBeVisible()
     await expect(page.getByText('Agent ID', { exact: true })).toBeVisible()
 
-    // 3-tab overview (活动 / 指令 / 技能) — role=tablist aria-label="agent 详情标签页".
+    // 2-tab overview (指令 / 技能) — role=tablist aria-label="agent 详情标签页".
     // 2026-11：「日志」tab 读自派遣任务日志端点，已随 daemon 派遣模型移除。
+    // 2026-11-30：「活动」tab 读自网关从不更新的 status / activity（恒为零值），
+    // 随生命周期状态模型退役，「指令」接任默认 tab。
     const tablist = page.getByRole('tablist', { name: 'agent 详情标签页' })
     await expect(tablist).toBeVisible()
-    await expect(tablist.getByRole('tab', { name: '活动' })).toBeVisible()
-    await expect(tablist.getByRole('tab', { name: '指令' })).toBeVisible()
+    const instructionsTab = tablist.getByRole('tab', { name: '指令' })
+    await expect(instructionsTab).toBeVisible()
+    // 「指令」是默认选中的 tab
+    await expect(instructionsTab).toHaveAttribute('aria-selected', 'true')
     // i18n：Skills 在 zh 词典映射为「技能」
     await expect(tablist.getByRole('tab', { name: '技能' })).toBeVisible()
-    await expect(tablist.getByRole('tab')).toHaveCount(3)
+    await expect(tablist.getByRole('tab')).toHaveCount(2)
+    await expect(tablist.getByRole('tab', { name: '活动' })).toHaveCount(0)
     await expect(tablist.getByRole('tab', { name: '日志' })).toHaveCount(0)
     // 浏览器 PTY 终端的「交互式会话」入口已随终端下线
     await expect(page.getByRole('link', { name: '交互式会话' })).toHaveCount(0)
@@ -181,7 +190,9 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
     await expect(page.getByRole('link', { name: '返回 Agent 列表' })).toBeVisible()
 
     // The Instructions tab is the closest thing to a config surface today —
-    // it surfaces the system prompt + capability descriptor schema.
+    // it surfaces the system prompt + capability descriptor schema. It is the
+    // default tab since 2026-11-30 (the 活动 tab retired), so the click below
+    // only re-selects it; the wait still matters for the panel content.
     // 2026-08-19：先等详情 fetch 完成（.ins-name 挂载、骨架 tablist 卸载）
     // 再点 tab —— 否则点击落在骨架的非交互 span 上，面板不会切换。
     await expect(page.locator('.ins-name')).toBeVisible({ timeout: 10_000 })
@@ -196,8 +207,8 @@ test.describe('Agents module (UC-AGT-01 ~ 04)', () => {
 
   test.fixme('UC-AGT-03 (config fields): verify editable agent config form fields', async ({ page }) => {
     // ⚠️ Gap: architecture did not 细化 agent config fields. The detail view
-    // renders read-only 属性 prop-rows (Agent ID / 类型 / 模型 / 运行时 / 并发 /
-    // 可见性 / 负责人 / 创建于) + an Instructions tab, but there is no
+    // renders read-only 属性 prop-rows (Agent ID / 类型 / 模型 / 运行时 /
+    // 可见性 / 创建于) + an Instructions tab, but there is no
     // dedicated editable config form. The `GET /agents/:id` payload
     // pins model/owner/concurrency/instructions to M9 (per agent-detail-view.tsx
     // header "Backend-contract honesty"), so those fields render as honest `—`

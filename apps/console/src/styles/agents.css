@@ -2,12 +2,12 @@
    Design principles: 克制即高级, 层次靠灰度, 字号纪律 (text-sm primary),
    间距 > 分割线, hover vs active distinction.
 
-   Card rhythm (PX-A01): 标题块 →(8px) 描述 →(12px) meta 行; card vertical
-   padding 16px. Status dots use the shell.css `.status` baseline primitive —
-   no per-page dot CSS. The legacy agent-drawer styles (agent-detail-head /
-   instructions-block / task-history-table / capability-card / task-card /
-   mini-spark / drawer-wide) were removed with the drawer itself; the detail
-   page owns agent-detail.css. */
+   Card rhythm (PX-A01): 标题块 →(8px) 描述; card vertical padding 16px.
+   （描述行下方的状态 meta 行已于 2026-11-30 随生命周期状态模型下线 ——
+   网关从不更新 `agents.status`，胶囊恒为「空闲」。）
+   The legacy agent-drawer styles (agent-detail-head / instructions-block /
+   task-history-table / capability-card / task-card / mini-spark / drawer-wide)
+   were removed with the drawer itself; the detail page owns agent-detail.css. */
 
 /* ─── scope tabs + actions row ─── */
 .scope-tabs-row {
@@ -77,7 +77,7 @@
   box-shadow: var(--focus-ring);
 }
 
-/* head = avatar + title block + actions (meta row sits 12px below) */
+/* head = avatar + title block + actions */
 .agent-card-head {
   display: flex;
   align-items: flex-start;
@@ -150,15 +150,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   min-height: 17px; /* cards without a summary keep the same rhythm */
-}
-
-/* meta row — 状态胶囊（描述 → meta 行：12px）。运行 id / 负载估计 / 成本
-   chip 读自 daemon 派遣上下文，已随 daemon 移除（2026-11）。 */
-.agent-card-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
 }
 
 /* ─── spinner (button loading state) ─── */

@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest'
 import {
-  ACTIVITY_BUCKET_COUNT,
   AGENT_KINDS,
   type AgentDto,
   type CatalogAgent,
@@ -9,7 +8,6 @@ import {
   NO_FILTERS,
   UNSUPPORTED_KIND,
   deriveAvailability,
-  deriveStatus,
   fetchAgentDetail,
   fetchAgents,
   filterAgents,
@@ -17,7 +15,6 @@ import {
   kindBinary,
   kindLabel,
   mapDtoToCatalogAgent,
-  normalizeActivityBuckets,
   resolveKind,
 } from './agents-catalog'
 
@@ -29,9 +26,22 @@ import {
  * is pinned here: the agent object is the `agents` row's own columns, kinds
  * are `claude` / `openclaw`, and legacy rows with a retired kind surface as
  * the explicit unsupported marker (never normalised into a runnable kind).
+ * 2026-11-30：daemon 时代的 `status` / `activity` 列不再映射（见
+ * `DAEMON_ERA_WIRE_FIELDS`）。
  */
 
-/** One gateway DTO — the complete field set `GET /api/v1/agents[/:id]` sends. */
+/** The daemon-era columns the gateway STILL sends on every agent but never
+ *  updates (`status` is always idle, `activity` always empty in practice —
+ *  the values here are deliberately non-zero so "ignored" is observable). */
+const DAEMON_ERA_WIRE_FIELDS = {
+  status: 'running',
+  activity: [{ total: 4, ok: 3, fail: 1 }],
+  runCount: 4,
+  failCount: 1,
+}
+
+/** One gateway DTO — the fields the console reads off `GET /api/v1/agents[/:id]`
+ *  (the wire shape also carries `DAEMON_ERA_WIRE_FIELDS`). */
 function dto(overrides: Partial<AgentDto> = {}): AgentDto {
   return {
     id: 'agent-1',
@@ -45,8 +55,6 @@ function dto(overrides: Partial<AgentDto> = {}): AgentDto {
     model: '',
     runtime: '',
     owner: 'local',
-    activity: [],
-    status: 'idle',
     availability: 'online',
     summary: '阅读论文并抽取核心论点。',
     flow: null,
@@ -54,8 +62,6 @@ function dto(overrides: Partial<AgentDto> = {}): AgentDto {
     outputSchema: '{summary}',
     created: '2026-07-09T10:00:00Z',
     lastActiveDays: 0,
-    runCount: 0,
-    failCount: 0,
     capability: {
       summary: '阅读论文并抽取核心论点。',
       tags: ['reader', 'analysis'],
@@ -129,24 +135,6 @@ describe('resolveKind', () => {
   })
 })
 
-describe('deriveStatus', () => {
-  it('keeps the stored lifecycle statuses', () => {
-    expect(deriveStatus('running')).toBe('running')
-    expect(deriveStatus('queued')).toBe('queued')
-    expect(deriveStatus('idle')).toBe('idle')
-    expect(deriveStatus('failed')).toBe('failed')
-    expect(deriveStatus('paused')).toBe('paused')
-    expect(deriveStatus('done')).toBe('done')
-  })
-
-  it('reads an unknown or missing value as idle', () => {
-    expect(deriveStatus('archived-ish')).toBe('idle')
-    expect(deriveStatus('')).toBe('idle')
-    expect(deriveStatus(undefined)).toBe('idle')
-    expect(deriveStatus(null)).toBe('idle')
-  })
-})
-
 describe('deriveAvailability', () => {
   it('only an explicit online reads online — presence is never invented', () => {
     expect(deriveAvailability('online')).toBe('online')
@@ -157,54 +145,10 @@ describe('deriveAvailability', () => {
   })
 })
 
-describe('normalizeActivityBuckets', () => {
-  it('always returns exactly the fixed 30-day window', () => {
-    expect(normalizeActivityBuckets([])).toHaveLength(ACTIVITY_BUCKET_COUNT)
-    expect(normalizeActivityBuckets(undefined)).toHaveLength(ACTIVITY_BUCKET_COUNT)
-    expect(normalizeActivityBuckets([{ total: 3, fail: 1 }])).toHaveLength(ACTIVITY_BUCKET_COUNT)
-  })
-
-  it('left-aligns the stored buckets and zero-pads the trailing days', () => {
-    const buckets = normalizeActivityBuckets([
-      { total: 3, fail: 1 },
-      { total: 2, ok: 2, fail: 0 },
-    ])
-    expect(buckets[0]).toEqual({ total: 3, ok: 2, fail: 1 }) // ok derived as total - fail
-    expect(buckets[1]).toEqual({ total: 2, ok: 2, fail: 0 }) // stored ok wins
-    expect(buckets.slice(2).every((b) => b.total === 0 && b.fail === 0)).toBe(true)
-  })
-
-  it('keeps only the most recent 30 when more are stored', () => {
-    const raw = Array.from({ length: 40 }, (_, i) => ({ total: i + 1, fail: 0 }))
-    const buckets = normalizeActivityBuckets(raw)
-    expect(buckets).toHaveLength(ACTIVITY_BUCKET_COUNT)
-    expect(buckets[0]!.total).toBe(11) // entries 1..10 dropped
-    expect(buckets[29]!.total).toBe(40)
-  })
-
-  it('tolerates malformed entries without throwing', () => {
-    const buckets = normalizeActivityBuckets([
-      null,
-      'x',
-      { total: 'many', fail: -3 },
-      { total: 2.9, fail: 5 },
-      {},
-    ])
-    expect(buckets).toHaveLength(ACTIVITY_BUCKET_COUNT)
-    // invalid numbers read as 0; fail never exceeds total; totals are floored
-    expect(buckets[0]).toEqual({ total: 0, ok: 0, fail: 0 })
-    expect(buckets[1]).toEqual({ total: 2, ok: 0, fail: 2 })
-    expect(buckets[2]).toEqual({ total: 0, ok: 0, fail: 0 })
-  })
-})
-
 describe('mapDtoToCatalogAgent', () => {
-  it('maps the agents-row columns 1:1 and pads the activity window', () => {
+  it('maps the agents-row columns 1:1', () => {
     const a = mapDtoToCatalogAgent(
       dto({
-        activity: [{ total: 4, fail: 1 }],
-        runCount: 4,
-        failCount: 1,
         concurrency: 2,
         model: 'claude-sonnet-4-5',
       }),
@@ -214,14 +158,23 @@ describe('mapDtoToCatalogAgent', () => {
     expect(a.rawKind).toBe('claude')
     expect(a.roles).toEqual(['reader', 'analysis'])
     expect(a.skills).toEqual(['agent-reach'])
-    expect(a.status).toBe('idle')
     expect(a.availability).toBe('online')
     expect(a.concurrency).toBe(2)
     expect(a.model).toBe('claude-sonnet-4-5')
-    expect(a.runCount).toBe(4)
-    expect(a.failCount).toBe(1)
-    expect(a.activity).toHaveLength(ACTIVITY_BUCKET_COUNT)
-    expect(a.activity[0]).toEqual({ total: 4, ok: 3, fail: 1 })
+  })
+
+  it('ignores the daemon-era status / activity columns the wire still carries', () => {
+    // 2026-11-30：网关从不更新这几列；控制台不再读，映射结果上没有这些键
+    const wire = { ...dto(), ...DAEMON_ERA_WIRE_FIELDS } as AgentDto
+    const a = mapDtoToCatalogAgent(wire)
+    expect(a).not.toHaveProperty('status')
+    expect(a).not.toHaveProperty('activity')
+    expect(a).not.toHaveProperty('runCount')
+    expect(a).not.toHaveProperty('failCount')
+    // 其余列照常映射
+    expect(a.id).toBe('agent-1')
+    expect(a.availability).toBe('online')
+    expect(a.concurrency).toBe(1)
   })
 
   it('renders a legacy row whose kind is retired: unsupported marker + raw kind kept', () => {
@@ -239,24 +192,20 @@ describe('mapDtoToCatalogAgent', () => {
       dto({
         roles: 'not-an-array' as unknown as string[],
         skills: null as unknown as string[],
-        activity: { total: 3 } as unknown as AgentDto['activity'],
         concurrency: 'x' as unknown as number,
-        runCount: undefined as unknown as number,
       }),
     )
     expect(a.roles).toEqual([])
     expect(a.skills).toEqual([])
-    expect(a.activity).toHaveLength(ACTIVITY_BUCKET_COUNT)
     expect(a.concurrency).toBe(0)
-    expect(a.runCount).toBe(0)
   })
 })
 
 describe('filterAgents', () => {
   const agents = [
-    agent({ id: '1', name: 'a', roles: ['reader'], status: 'running' }),
-    agent({ id: '2', name: 'b', kind: 'openclaw', roles: ['coding'], status: 'idle' }),
-    agent({ id: '3', name: 'c', kind: 'codex', roles: ['verify'], status: 'failed' }),
+    agent({ id: '1', name: 'a', roles: ['reader'] }),
+    agent({ id: '2', name: 'b', kind: 'openclaw', roles: ['coding'] }),
+    agent({ id: '3', name: 'c', kind: 'codex', roles: ['verify'] }),
   ]
 
   it('returns all when no filters set', () => {
@@ -275,9 +224,9 @@ describe('filterAgents', () => {
     expect(filterAgents(agents, f)).toEqual([agents[2]])
   })
 
-  it('filters by status', () => {
-    const f: AgentFilters = { ...NO_FILTERS, status: 'failed' }
-    expect(filterAgents(agents, f)).toEqual([agents[2]])
+  it('has no status filter — the filter model carries kind / role / q only', () => {
+    // 2026-11-30：状态筛选随生命周期状态模型退役
+    expect(Object.keys(NO_FILTERS).sort()).toEqual(['kind', 'q', 'role'])
   })
 
   it('filters by role', () => {
@@ -293,9 +242,9 @@ describe('filterAgents', () => {
   })
 
   it('combines filters with AND', () => {
-    const f: AgentFilters = { ...NO_FILTERS, kind: UNSUPPORTED_KIND, status: 'failed' }
+    const f: AgentFilters = { ...NO_FILTERS, kind: UNSUPPORTED_KIND, role: 'verify' }
     expect(filterAgents(agents, f)).toEqual([agents[2]])
-    const none: AgentFilters = { ...NO_FILTERS, kind: 'claude', status: 'failed' }
+    const none: AgentFilters = { ...NO_FILTERS, kind: 'claude', role: 'coding' }
     expect(filterAgents(agents, none)).toEqual([])
   })
 })

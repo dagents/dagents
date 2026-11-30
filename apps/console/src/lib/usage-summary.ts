@@ -24,16 +24,6 @@ export interface UsageByDay {
   tokens: number
 }
 
-/** 按 Agent 一行（agentName 为 null = agent 已删除）。 */
-export interface UsageByAgent {
-  agentId?: string
-  agentName?: string | null
-  cost: number
-  tokens: number
-  /** 该组内全部事件是否都已计价（false = 含未计价 token）。 */
-  priced: boolean
-}
-
 /** 按 Flow 一行（flowName 为 null = flow 已删除）。 */
 export interface UsageByFlow {
   flowId?: string
@@ -46,7 +36,6 @@ export interface UsageByFlow {
 export interface UsageSummary {
   totals: UsageTotals
   byDay: UsageByDay[]
-  byAgent: UsageByAgent[]
   byFlow: UsageByFlow[]
 }
 

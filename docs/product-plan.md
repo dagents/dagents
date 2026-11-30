@@ -158,7 +158,7 @@ WHERE a.outcome = 'success';
 1. **新表 `usage_events`**：`source(chat|workflow_run|dispatch_task) + chat_id/run_id/task_id/agent_id/model + usage jsonb + cost + priced bool`；chat / workflow run / dispatch 终态各写一条，账单页只读此表。`priced=false`（单价未知）的行在价格表更新后**可回算重定价**——「不造假」原则的数据模型表达。旧 4 处 usage 数据不回填，账单页标注起点。
 2. **runs 补 writer**：workflow run 完成时聚合 node spans 写 `runs.cost`（消灭死列）；`@flow` 聊天路径写 usage_event 即可，不补 runs。
 3. **价格表扩展**：`ANTHROPIC_MODEL_PRICES` 代码常量 → 多厂商基线（openai / deepseek / moonshot / qwen 至少覆盖主流模型）+ `llm_providers` 加 JSONB per-model 单价覆写；无价格模型显式显示「单价未知」。
-4. **账单页**：`/settings` 下新增「用量与成本」：按时间（日/周/月）、按 Agent、按 Flow 三个维度，含「单价未知」的 token 单列。CLI Agent 的成本来自 usage×价格表，HTTP Provider 成本来自响应 usage。
+4. **账单页**：`/settings` 下新增「用量与成本」：按时间（日/周/月）、按 Agent、按 Flow 三个维度，含「单价未知」的 token 单列。（2026-11-30 注：「按 Agent」维度随对话路径移除——`usage_events.agent_id` 只有对话路径写过；工作流 run 记账不带 agent，按 Agent 分摊要等节点级记账落地。）CLI Agent 的成本来自 usage×价格表，HTTP Provider 成本来自响应 usage。
 5. **删假估算**：`agents-catalog.ts` 的 flat 折算层删除，Agent 列表 cost 统一走 gateway 真值；「估」标记只在数据真缺失时出现。
 
 ### 验收标准

@@ -16,8 +16,9 @@
 export const runs: Record<string, string> = {
   // ── 来源 / 分组 / 状态词（lib/runs 映射表 + 页面共用）──
   全部来源: 'All sources',
+  所属工作流: 'Workflow', // 运行页的筛选标签与列头（单数）；导航里的「工作流」在 common.ts 译作 Workflows
   手动: 'Manual',
-  定时: 'Schedule',
+  定时: 'Scheduled',
   Webhook: 'Webhook',
   历史: 'Legacy',
   // STOP_REASON_LABEL 里此前缺译的三词（扫描测试只看字面量，映射表词条不在其内）

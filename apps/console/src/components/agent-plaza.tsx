@@ -141,9 +141,14 @@ export function AgentPlaza(): React.ReactElement {
     return counts
   }, [entries])
 
+  // 部门标签是库目录（divisions.json）里的数据：内置库的中文标签经 t() 译出
+  // （「快速开始」→ Quick start），用户自挂库的标签没有词条、原样回退。
   const divisionLabel = useCallback(
-    (key: string): string => catalog?.divisions.find((d) => d.key === key)?.label ?? key,
-    [catalog],
+    (key: string): string => {
+      const label = catalog?.divisions.find((d) => d.key === key)?.label ?? key
+      return t(label)
+    },
+    [catalog, t],
   )
 
   /** 分区陈列：搜索 = 单块无题结果网格；选中部门 = 单分区；全部 =
@@ -422,7 +427,7 @@ export function AgentPlaza(): React.ReactElement {
                     className={`alib-chip${division === d.key ? ' active' : ''}`}
                     onClick={() => setDivision(d.key)}
                   >
-                    {d.label}
+                    {t(d.label)}
                     <span className="alib-chip-count">{divisionCounts.get(d.key)}</span>
                   </button>
                 ))}

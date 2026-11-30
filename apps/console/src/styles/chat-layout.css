@@ -80,12 +80,17 @@
     backdrop-filter: blur(2px);
     cursor: pointer;
   }
-  /* Mobile-only hamburger (fixed top-left; desktop hides it). Sits below the
-     backdrop so an open drawer naturally covers it. */
+  /* 窄屏下壳改为纵向：汉堡按钮在文档流里占一行（sticky 贴顶），内容区从它
+   * 下面开始 —— 此前是 fixed 悬浮，压在各页第一行（scope tabs / 画布标题）上。
+   * z 序低于 backdrop，抽屉打开时自然被盖住。 */
+  .chat-layout { flex-direction: column; }
+  .chat-layout-main { flex: 1; min-height: 0; }
   .chat-mobile-nav-toggle {
-    position: fixed;
-    top: 10px;
-    left: 10px;
+    position: sticky;
+    top: 0;
+    flex: 0 0 auto;
+    align-self: flex-start;
+    margin: var(--space-2) 0 0 var(--space-2);
     z-index: 90;
     display: flex;
     align-items: center;

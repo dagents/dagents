@@ -7,7 +7,7 @@
 import { useMemo, useState } from 'react'
 import { useI18n } from '@/i18n'
 import { NodeIcon } from '../registry/icons'
-import { specGroups, type NodeSpec } from '../registry/node-spec'
+import { nodeDescription, specGroups, type NodeSpec } from '../registry/node-spec'
 
 export const PALETTE_DND_TYPE = 'application/x-dagents-node'
 
@@ -32,7 +32,9 @@ export function Palette({
             !q ||
             s.label.toLowerCase().includes(q) ||
             s.name.toLowerCase().includes(q) ||
-            (s.description ?? '').toLowerCase().includes(q),
+            // 说明按界面文案检索（中文键 + 当前语言译文都算命中）
+            (nodeDescription(s) ?? '').toLowerCase().includes(q) ||
+            t(nodeDescription(s) ?? '').toLowerCase().includes(q),
         ),
       }))
       .filter((g) => g.specs.length > 0)
@@ -40,7 +42,7 @@ export function Palette({
     return stickyHit ? [...nodeGroups, { key: 'canvas', label: t('画布'), specs: [] as NodeSpec[] }] : nodeGroups
     // t() 依赖语言 —— 语言切换需重算分组
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query])
+  }, [query, t])
 
   return (
     <div className={`fc-palette${open ? ' is-open' : ''}`}>
@@ -73,7 +75,7 @@ export function Palette({
                     type="button"
                     className="fc-palette-item"
                     draggable
-                    title={s.description ?? s.label}
+                    title={nodeDescription(s) ? t(nodeDescription(s)!) : s.label}
                     onDragStart={(e) => {
                       e.dataTransfer.setData(PALETTE_DND_TYPE, s.name)
                       e.dataTransfer.effectAllowed = 'move'

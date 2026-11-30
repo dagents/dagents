@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * AgentDetailView — agent-detail 左右分栏 + 3 tabs.
+ * AgentDetailView — agent-detail 左右分栏 + 2 tabs.
  *
  * Ports design/agent-detail.html to React. The design read its data from a
  * static `window.OD_AGENTS` fixture keyed by `?id=`; the console binds to the
@@ -14,9 +14,9 @@
  * `.detail-layout` = CSS grid `320px minmax(0,1fr)`. Left `.inspector` (sticky;
  * ≤1024px collapses to a stacked single column): identity head (kind-tinted
  * avatar + name + summary + presence pill), 属性 prop-rows (Agent ID / 类型 /
- * 模型 / 运行时 / 状态 / 并发 / 可见性 / 负责人 / 创建于), Skills chip rail.
- * Right `.overview` = `role="tablist"` 3 tabs — Activity (default) /
- * Instructions / Skills — with `.tab-body` swapping on click + keyboard
+ * 模型 / 运行时 / 可见性 / 创建于), Skills chip rail.
+ * Right `.overview` = `role="tablist"` 2 tabs — Instructions (default) /
+ * Skills — with `.tab-body` swapping on click + keyboard
  * ArrowLeft/Right/Home/End (design agent-detail.html:327-337),
  * `aria-selected`/`tabindex` roving.
  *
@@ -26,6 +26,13 @@
  * 「交互式会话」入口（浏览器 PTY 终端）、`agent-updated` WS 监听与断线轮询
  * —— 这些全部依赖 daemon 心跳 / 派遣任务 / 终端会话，数据源已删除。详情页
  * 现在是一次快照：挂载拉取一次，不猜不补。
+ *
+ * ## 2026-11-30：随生命周期状态 / 活动模型移除的部分
+ *
+ * 「活动」tab（30 天总运行 / 成功率 / 失败次数 + 逐日趋势线）与 属性 里的
+ * 状态 / 并发 / 负责人 三行 —— 读自网关从不更新的 `agents.status` /
+ * `activity`（恒为 idle / 空），渲染出来的永远是零值占位。「指令」接任
+ * 默认 tab。
  *
  * ## 存量旧 kind
  *
@@ -42,7 +49,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
-  AGENT_STATUS_LABEL,
   UNSUPPORTED_KIND,
   fetchAgentDetail,
   kindLabel,
@@ -52,10 +58,8 @@ import {
   derivePageModel,
   availabilityClass,
   availabilityLabel,
-  successRate,
   type AgentDetailPageModel,
 } from '@/lib/agent-detail'
-import { AgentActivitySparkline } from '@/components/agent-activity-sparkline'
 import { fetchSkills, type SkillSummary } from '@/lib/skills'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
@@ -64,10 +68,9 @@ import { formatDateTime } from '@/lib/format'
 import '@/styles/agents.css' // shared agents-domain primitives (.kind-badge)
 import '@/styles/agent-detail.css'
 
-type TabKey = 'activity' | 'instructions' | 'skills'
+type TabKey = 'instructions' | 'skills'
 
 const TABS: readonly { key: TabKey; label: string }[] = [
-  { key: 'activity', label: '活动' },
   { key: 'instructions', label: '指令' },
   { key: 'skills', label: 'Skills' },
 ]
@@ -84,7 +87,7 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<TabKey>('activity')
+  const [activeTab, setActiveTab] = useState<TabKey>('instructions')
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // In-flight guards for the destructive actions (no double-PATCH/DELETE,
   // and failures surface instead of silently keeping the user on the page).
@@ -378,9 +381,6 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
         <PropRow label={t('类型')} value={kindText} pick />
         <PropRow label={t('模型')} value={model.model} pick />
         <PropRow label={t('运行时')} mono value={model.runtime} />
-        {/* Lifecycle status — same concept the list badges on every card. */}
-        <PropRow label={t('状态')} value={t(AGENT_STATUS_LABEL[model.status])} />
-        <PropRow label={t('并发')} value={model.concurrency} />
         <PropRow
           label={t('可见性')}
           value={
@@ -389,7 +389,6 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
             : t('工作区')
           }
         />
-        <PropRow label={t('负责人')} value={model.owner} />
         <PropRow label={t('创建于')} mono value={formatDateTime(model.createdAt)} />
       </div>
       <div>
@@ -474,7 +473,6 @@ function Overview({
         ))}
       </div>
       <div className="tab-body">
-        {activeTab === 'activity' ? <ActivityPanel model={model} /> : null}
         {activeTab === 'instructions' ? <InstructionsPanel model={model} /> : null}
         {activeTab === 'skills' ? (
           <SkillsPanel model={model} agentId={agentId} onSkillsSaved={onSkillsSaved} />
@@ -503,36 +501,6 @@ function onTabKeyDown(
   e.preventDefault()
   onSelectTab(TABS[nextIdx]!.key)
   refs.current[nextIdx]?.focus()
-}
-
-/** 活动 tab：30 天运行的三个 KPI（总运行 / 成功率 / 失败次数，读网关的
- *  runCount / failCount）+ 逐日趋势线（读 `activity` 桶）。 */
-function ActivityPanel({ model }: { model: AgentDetailPageModel }): React.ReactElement {
-  const { t } = useI18n()
-  const rate = successRate(model.runCount, model.failCount)
-  return (
-    <>
-      <div className="act-kpi-row">
-        <div className="act-kpi">
-          <div className="v">{model.runCount}</div>
-          <div className="l">{t('30 天总运行')}</div>
-        </div>
-        <div className="act-kpi">
-          <div className="v detail-v-accent">
-            {rate}
-            {rate === '—' ? '' : '%'}
-          </div>
-          <div className="l">{t('成功率')}</div>
-        </div>
-        <div className="act-kpi">
-          <div className="v detail-v-danger">{model.failCount}</div>
-          <div className="l">{t('失败次数')}</div>
-        </div>
-      </div>
-      <div className="ins-section-label">{t('运行趋势（30 天）')}</div>
-      <AgentActivitySparkline buckets={model.activity} />
-    </>
-  )
 }
 
 function InstructionsPanel({ model }: { model: AgentDetailPageModel }): React.ReactElement {

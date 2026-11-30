@@ -25,11 +25,9 @@ import { useI18n } from '@/i18n'
 import '@/styles/agents.css'
 import {
   type AgentFilters,
-  type AgentStatus,
   type CatalogAgent,
   type CatalogKind,
   AGENT_KINDS,
-  AGENT_STATUS_LABEL,
   NO_FILTERS,
   UNSUPPORTED_KIND,
   filterAgents,
@@ -41,8 +39,9 @@ import {
 // unsupported fallback. Legacy rows whose stored kind is no longer runnable
 // are never normalised into a runnable kind — they land on the fallback chip
 // and stay findable by their raw kind name through the search box.
+// （2026-11-30：daemon 时代的状态筛选 chips 随生命周期状态模型退役 ——
+// 网关从不更新 `agents.status`，按它筛永远只有「空闲」。）
 const KIND_FILTERS: readonly CatalogKind[] = [...AGENT_KINDS.map((m) => m.kind), UNSUPPORTED_KIND]
-const STATUS_FILTERS: AgentStatus[] = ['running', 'queued', 'idle', 'failed']
 
 type Scope = 'mine' | 'all' | 'archived'
 const SCOPE_TABS: { key: Scope; label: string }[] = [
@@ -144,15 +143,12 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
     return [...filtered].sort((a, b) => a.name.localeCompare(b.name) * dir)
   }, [scoped, filters, sortDir])
 
-  const toggleFilter = useCallback(
-    <K extends 'kind' | 'status' | 'role'>(key: K, value: string) => {
-      setFilters((prev) => ({
-        ...prev,
-        [key]: prev[key] === value ? null : (value as AgentFilters[K]),
-      }))
-    },
-    [],
-  )
+  const toggleFilter = useCallback(<K extends 'kind' | 'role'>(key: K, value: string) => {
+    setFilters((prev) => ({
+      ...prev,
+      [key]: prev[key] === value ? null : (value as AgentFilters[K]),
+    }))
+  }, [])
 
   const handleCreated = useCallback(
     (id: string) => {
@@ -270,17 +266,6 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
                 {t(kindLabel(k))}
               </button>
             ))}
-            {STATUS_FILTERS.map((s) => (
-              <button
-                key={s}
-                type="button"
-                className="filter-chip"
-                aria-pressed={filters.status === s}
-                onClick={() => toggleFilter('status', s)}
-              >
-                {t(AGENT_STATUS_LABEL[s])}
-              </button>
-            ))}
             <div className="grow" />
             {/* Sort toggle — name is the only sort key; clicking flips the
              * direction (the arrow in the label is the state). */}
@@ -307,7 +292,7 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
           {/* card list — mirrors flow-card visual language */}
           <div className="agent-cards">
             {loading && agents.length === 0 ? (
-              /* PX-F09：骨架复刻 agent 卡真实分区（头像+标题+描述+meta） */
+              /* PX-F09：骨架复刻 agent 卡真实分区（头像+标题+描述） */
               <SkeletonList rows={5} shape="agent-card" />
             ) : visibleSorted.length === 0 && !error ? (
               <div className="empty-state">
@@ -417,15 +402,7 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
                         </button>
                       </div>
                     </div>
-                    {/* meta row — status via the shell .status baseline primitive.
-                     * (运行 id / 负载估计 / 成本 chip 读自 daemon 派遣上下文，
-                     * 已随 daemon 移除。) */}
-                    <div className="agent-card-meta">
-                      <span className={`status ${a.status}`}>
-                        <span className="dot" />
-                        {t(AGENT_STATUS_LABEL[a.status])}
-                      </span>
-                    </div>
+                    {/* 状态 meta 行已随生命周期状态模型下线（2026-11-30） */}
                   </div>
                 )
               })
