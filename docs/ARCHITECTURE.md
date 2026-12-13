@@ -91,6 +91,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
   每步独立容错。
 - **调度器**：启动即 tick 一次承接重启后的游标（停机期间错过的不补跑），之后每
   `DAGENTS_SCHEDULER_TICK_MS`（默认 30s）；`DAGENTS_SCHEDULER_DISABLED=1` 关闭。
+- **run 事件出口**（2026-12-14）：`DAGENTS_RUN_WEBHOOK_URL` 指向 HTTP 端点时，run 终态 / 待输入 / 定时触发没起来各 POST 一条 JSON（`lib/run-events-webhook.ts`，可选 HMAC 签名，落库之后组装载荷）；`lib/awaiting-reaper.ts` 每分钟把应答窗超时的挂起收敛为 failed。控制台侧通知链挂应用壳经通配订阅收任何 run 的帧。
 - **错误出口**：`DAGENTS_ERROR_WEBHOOK` 指向 HTTP 端点时，未捕获错误 POST 一条 JSON；
   未配置 = 显式 no-op。
 

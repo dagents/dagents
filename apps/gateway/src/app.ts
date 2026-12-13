@@ -20,6 +20,7 @@ import { flowScheduleRoutes, scheduleRoutes } from './routes/schedules.js'
 import { webhookRoutes, webhookIngestRoutes } from './routes/webhooks.js'
 import { runsRoutes } from './routes/runs.js'
 import { usageRoutes } from './routes/usage.js'
+import { runEventsRoutes } from './routes/run-events.js'
 import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
 import { skillsRoutes } from './routes/skills.js'
 import { runQuery } from '@dagents/db'
@@ -235,6 +236,8 @@ app.route('/api/v1/runs', runsRoutes)
  * 用量与成本 tab reads this via its BFF proxy.
  */
 app.route('/api/v1/usage', usageRoutes)
+// 站外 run 事件出口的状态面与自检（案例盈利轮 R3）
+app.route('/api/v1/run-events', runEventsRoutes)
 
 /**
  * CLI Runtime detection (open-design parity): scans the gateway host's PATH

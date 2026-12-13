@@ -8,6 +8,21 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3；真相源 `docs/background-workflows.md`）** —
+  此前 run 的完成 / 失败 / 待输入只有进程内 WS 帧一个出口，且只有「画布正开着并旁观这个 run」的
+  浏览器才会把它变成桌面通知：定时 / Webhook 触发的运行没人看就是静默的。
+  - **应用内**：通知链从画布页移到应用壳（`lib/use-run-event-notifications.ts`，通配订阅收**任何** run 的帧）；
+    `awaiting_input` 同样通知（此前归为「非终态」零通知）。只要应用开着，停在列表页、窗口在后台都会说话。
+  - **应用外**：`lib/run-events-webhook.ts` —— 设了 `DAGENTS_RUN_WEBHOOK_URL` 时，`run.finished` /
+    `run.awaiting_input` / `schedule.failed_to_start`（定时触发被运行门拒绝 / 预检失败）各 POST 一条 JSON；
+    载荷在落库之后组装（状态 / `stopReason` / 来源 / 耗时 / `cost`·`priced`·`tokens` / 首个失败节点错误 /
+    产出预览）；可选 HMAC-SHA256 签名（`DAGENTS_RUN_WEBHOOK_SECRET`）；fire-and-forget，网络错误 / 5xx /
+    429 重试一次；试运行与 superseded 不发。指标 `dagents_run_events_total{event, result}`。
+  - **应答窗超时的运行期收敛**：`lib/awaiting-reaper.ts` 每分钟把挂起超过 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`
+    仍无人应答的 run 收敛为 failed（挂起节点 span 标注「应答窗口超时…」）并通知——此前只有「有人来应答」
+    与「网关重启」两个收敛点，长活网关上会永远停在「待输入」。
+  - 设置 → 通知 →「站外通知」：出口状态（目标 host、是否签名）+「发送测试事件」
+    （`GET /api/v1/run-events/config`、`POST /api/v1/run-events/test`）。
 - **成本记账接通生产（2026-12-14，案例盈利轮 R2；进化函数见 `docs/case-profit.md`）** — 此前价格表 `pricing.ts` 与
   `computeCost()` 只有单测调用：全库 1382 条用量记录 0 条计价、`runs.cost` 恒 0。
   - 计价单源 `priceModelUsage`：优先级 `DAGENTS_PRICE_OVERRIDES` 覆写 → **CLI 上报的厂商金额**（claude 结果帧

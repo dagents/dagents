@@ -23,6 +23,7 @@ import { persistWorkflowRunRow } from '../repositories/runs.repo.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { tryAcquireRunSlot, recordRunFinished } from '../lib/run-gate.js'
 import { notifyRunFinished, notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import {
   assembleWorkflowEngine,
   toRunStatus,
@@ -438,16 +439,18 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
        * （`{usage, cost, priced}`）当 usage 传——`hasTokens` 在顶层找不到
        * 计数器，续跑段烧掉的 token **一条账都没记**（账单与谱系累计双双少记）。
        */
-      const settleUsage = (): { cost: number } => {
+      // 入账本身逐项容错（recordUsageEvent 内部吞 DB 错误），这里 await 是
+      // 为了让紧随其后的 runs 行与站外事件读到完整的账单。
+      const settleUsage = async (): Promise<{ cost: number }> => {
         const usageRollup = aggregateExecutedNodesUsage(result.executedNodes)
-        void recordUsageEvent({
+        await recordUsageEvent({
           source: 'workflow_run',
           runId: req.runId,
           flowId: req.flowId,
           usage: usageRollup.usage,
           cost: usageRollup.cost,
           model: rollupPrimaryModel(result.executedNodes),
-        }).catch(() => {})
+        })
         return { cost: usageRollup.cost ?? 0 }
       }
 
@@ -458,8 +461,10 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         // 续跑/应答回流后再遇 HumanInput 属同一条持久 checkpoint 轨。
         const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
         checkpointHook.suspend({ ...result.awaiting, deadlineAt })
-        const suspendedUsage = settleUsage()
+        const suspendedUsage = await settleUsage()
         await persistRunRow('awaiting_input', { cost: suspendedUsage.cost })
+        // 站外事件：挂起等待人工输入（落库之后发）
+        emitRunEvent(req.runId, 'run.awaiting_input')
         finalStatus = 'awaiting_input'
         notifyRunUpdated({ runId: req.runId, flowId: req.flowId, status: 'awaiting_input' })
         return
@@ -493,13 +498,15 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         return Object.keys(modelsMap).length > 0 ? modelsMap : null
       })()
       // 用量入账（本执行段）先于 runs 行落库：runs.cost 累加这一段的真实成本
-      const segmentUsage = settleUsage()
+      const segmentUsage = await settleUsage()
       await persistRunRow(runStatus, {
         output: result.finalOutput,
         durationMs: Date.now() - startedAt,
         stopReason: stopReason ?? null,
         cost: segmentUsage.cost,
       })
+      // 站外事件（案例盈利轮 R3）：落库之后发
+      emitRunEvent(req.runId, 'run.finished')
     } catch (err) {
       log.error('resume execution crashed', { runId: req.runId, error: String(err) })
       const stopReason = classifyFailureReason(err)

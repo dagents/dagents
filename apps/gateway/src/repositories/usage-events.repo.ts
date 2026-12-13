@@ -27,6 +27,23 @@ const TOKENS_SQL = `(
   COALESCE((u.usage->>'completion_tokens')::numeric, 0)
 )`
 
+/**
+ * 「一个 run 的账单」聚合片段（runs 列表 / 站外 run 事件共用，别名固定：
+ * 外层表 `r`，片段别名 `bill`）。产出三列：cost（USD，各执行段相加）/
+ * tokens（输入 + 输出，不含缓存）/ priced（全部记账行都已计价）。没有
+ * 记账行的 run 三列都是 NULL——null 与「未计价」是两件事，读侧别混。
+ */
+export const RUN_BILL_LATERAL_SQL = `LEFT JOIN LATERAL (
+  SELECT CASE WHEN COUNT(*) = 0 THEN NULL
+              ELSE COALESCE(SUM(u.cost), 0) END::float8 AS cost,
+         CASE WHEN COUNT(*) = 0 THEN NULL
+              ELSE COALESCE(SUM(COALESCE((u.usage->>'inputTokens')::numeric, 0)
+                               + COALESCE((u.usage->>'outputTokens')::numeric, 0)), 0) END::float8 AS tokens,
+         BOOL_AND(u.priced) AS priced
+    FROM usage_events u
+   WHERE u.run_id = r.id
+) bill ON true`
+
 /** 1. Totals: cost / events / tokens（priced 与 unpriced 分列）。 */
 export async function getUsageTotals(days: number): Promise<{
   cost: number

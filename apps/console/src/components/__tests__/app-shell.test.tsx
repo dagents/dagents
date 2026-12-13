@@ -27,6 +27,9 @@ vi.mock('@/components/app-nav-sidebar', () => ({
 vi.mock('@/components/command-palette', () => ({
   CommandPalette: ({ open }: { open: boolean }) => (open ? <div data-testid="palette" /> : null),
 }))
+vi.mock('@/lib/use-run-event-notifications', () => ({
+  useRunEventNotifications: () => {},
+}))
 vi.mock('@/components/keyboard-shortcuts', () => ({
   KeyboardShortcuts: () => null,
 }))

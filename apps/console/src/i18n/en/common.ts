@@ -56,6 +56,13 @@ export const common: Record<string, string> = {
   // 成本口径（运行页 / 画布结果面板共用）
   '未计价': 'Unpriced',
   '有 token 用量但单价未知': 'Tokens were used but the unit price is unknown',
+  // run 通知（应用壳通配订阅：任何 run 的终态 / 等待输入）
+  '✅ 工作流运行完成': '✅ Workflow run completed',
+  '❌ 工作流运行失败': '❌ Workflow run failed',
+  '⏸ 工作流等待输入': '⏸ Workflow awaiting input',
+  '运行 {id} {label}': 'Run {id} {label}',
+  '运行 {id} 等待输入': 'Run {id} is awaiting input',
+  '预算超限停机': 'Stopped: budget exceeded',
 
   // ── 主题 ──
   '跟随系统': 'Follow system',

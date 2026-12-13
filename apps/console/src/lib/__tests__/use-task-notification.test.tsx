@@ -93,14 +93,45 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
     expect(document.querySelector('.toast-item')).toBeNull()
   })
 
-  it('非终态（awaiting_input/running）零通知', async () => {
+  it('running 零通知（既不是终态也不是等待输入）', async () => {
     const { result } = renderNotifier()
-    result.current.notifyOnRunUpdated(terminalFrame({ status: 'awaiting_input' }))
     result.current.notifyOnRunUpdated(terminalFrame({ status: 'running' }))
     await flushBroadcast()
     expect(playSuccessSound).not.toHaveBeenCalled()
     expect(playErrorSound).not.toHaveBeenCalled()
     expect(document.querySelector('.toast-item')).toBeNull()
+  })
+
+  it('等待输入（awaiting_input）→ 警示 toast + 提示音（案例盈利轮 R3：无人应答的挂起就是漏发）', async () => {
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'wait1234-0000' }),
+    )
+    await waitFor(() => {
+      expect(playErrorSound).toHaveBeenCalledTimes(1)
+    })
+    expect(playSuccessSound).not.toHaveBeenCalled()
+    const msg = document.querySelector('.toast-item .toast-message')?.textContent ?? ''
+    expect(msg).toContain('wait1234')
+    expect(msg).toContain('等待输入')
+    // 同一 run 的等待输入帧重复到达只通知一次
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'wait1234-0000' }),
+    )
+    await flushBroadcast()
+    expect(playErrorSound).toHaveBeenCalledTimes(1)
+  })
+
+  it('同一个 run 先等待输入、后到终态：两次都通知（claim 键分开）', async () => {
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'gate-run-1' }),
+    )
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'completed', runId: 'gate-run-1' }))
+    await waitFor(() => {
+      expect(playErrorSound).toHaveBeenCalledTimes(1)
+      expect(playSuccessSound).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('同 runId 重复帧只通知一次（claim 幂等）；不同 runId 各自通知', async () => {

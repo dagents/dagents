@@ -11,6 +11,8 @@ import { createScheduler, startScheduler } from './lib/scheduler.js'
 import { triggerRun } from './lib/run-trigger-fire.js'
 import { sweepDanglingExecutions } from './boot-sweep.js'
 import { reportErrorToSink } from './lib/error-sink.js'
+import { startAwaitingReaper } from './lib/awaiting-reaper.js'
+import { emitScheduleFailedEvent } from './lib/run-events-webhook.js'
 import { retryUntilDeadline, DB_INIT_RETRY_MS } from './lib/db-init-retry.js'
 
 const tracing = startTracing('gateway')
@@ -65,9 +67,17 @@ if (process.env.DAGENTS_SCHEDULER_DISABLED === '1') {
           if (!result.ok) throw new Error(`${result.error} (HTTP ${result.status})`)
           return result.runId
         }),
+      // 起跑失败（运行门 429 / 预检 422 / 流程不存在 404）：站外事件
+      // schedule.failed_to_start —— 没人盯着时这是唯一会说出来的通道。
+      onFireFailed: (schedule, error) => emitScheduleFailedEvent(schedule, error),
     }),
   )
 }
+
+// 应答窗超时的运行期收敛（lib/awaiting-reaper.ts）：挂起超过
+// HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS 仍无人应答的 run 收敛为 failed 并通知——
+// 此前只有「有人来应答」与「网关重启」两个收敛点，长活网关上会永远停在待输入。
+const stopAwaitingReaper = startAwaitingReaper()
 
 
 /**
@@ -83,6 +93,7 @@ async function shutdown(signal: string, server: ServerType | undefined): Promise
   if (shuttingDown) return
   shuttingDown = true
   stopScheduler?.()
+  stopAwaitingReaper()
   log.warn('gateway shutting down', { signal, activeExecutions: executionRegistry.activeCount() })
   // 硬退出看门狗：优雅路径任何一步（连接排空/trace flush/池销毁）挂起
   // 也不能让进程赖着不死 —— tsx watch/编排器的强杀窗口不等人

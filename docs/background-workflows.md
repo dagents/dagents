@@ -159,6 +159,62 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 打开（画布旁观 `?run=`）/ 去应答（挂起时）/ 续跑（checkpoint 可续时）/ 重跑（暖缓存
 `warmFromRunId`）/ 取消。全部复用既有端点，运行页不引入新的运行控制面。
 
+## 出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3）
+
+「没人盯着时谁来起跑」有了定时与 Webhook 之后，缺的是另一半——**出事了谁会知道**。此前 run 的
+完成 / 失败 / 待输入只有进程内 WebSocket 帧一个出口，而且只有「画布正开着并旁观这个 run」的
+浏览器才会把它变成桌面通知：定时 / Webhook 触发的运行没人看就是静默的。
+
+### 应用内（控制台开着的时候）
+
+通知链挂在应用壳上（`components/app-shell.tsx` → `lib/use-run-event-notifications.ts`），持有一条
+通配 WS 订阅——**任何** run 的帧都走 `notifyOnRunUpdated`：终态 → 桌面通知 / 提示音 / toast；
+`awaiting_input` 同样通知（claim 键与终态分开：同一个 run 先「等待输入」后到终态会通知两次）。
+只要应用开着，停在列表页、窗口在后台，运行出事都会说话。通知设置（桌面 / 声音 / 仅失焦时）与
+跨标签页 claim（同一 run 同一类通知至多一次）不变。
+
+### 应用外（控制台没开的时候）：站外事件出口
+
+网关的 `lib/run-events-webhook.ts`：设了 `DAGENTS_RUN_WEBHOOK_URL`，每次事件 POST 一条 JSON
+（Slack / 飞书 / 企业微信机器人、n8n、自建收集器均可）；未配置 = 显式 no-op。
+
+| 事件 | 何时 | 载荷要点 |
+|---|---|---|
+| `run.finished` | 任何非试运行 run 到达终态（含应答窗超时收敛） | `run`：状态、`stopReason`、来源、耗时、`cost` / `priced` / `tokens`、首个失败节点的 `error`、`outputPreview`（≤4000 字） |
+| `run.awaiting_input` | run 挂起等待人工输入 | 同上；有人应答才会继续 |
+| `schedule.failed_to_start` | 定时触发被运行门拒绝 / 预检失败（429 / 422 / 404） | `schedule`：调度 id、流程 id、cron、错误 |
+| `ping` | 设置页「发送测试事件」 | 无 run |
+
+- 载荷在**落库之后**组装（状态 / 成本 / 错误都是终值）；试运行（`source=trial`）与被取代的旧 run
+  （`stopReason=superseded`）不发。
+- 投递是 fire-and-forget，绝不阻塞执行与落库；网络错误 / 5xx / 429 重试一次，4xx 不重试。
+- 签名：设了 `DAGENTS_RUN_WEBHOOK_SECRET` 时带 `X-Dagents-Signature: sha256=<hex>`
+  （HMAC-SHA256 over 原始请求体）。
+- **去重键 = `run.runId + run.status`**：终态每个 run 至多一次，但重试可能造成重复投递。
+- 指标 `dagents_run_events_total{event, result}`。
+- 设置 → 通知 →「站外通知」：状态行（目标 host、是否签名）+「发送测试事件」
+  （`GET/POST /api/v1/run-events/config|test`；只回 host，完整 URL 不回浏览器）。
+
+接收端验签（Node）：
+
+```js
+import { createHmac } from 'node:crypto'
+export function verify(req, rawBody) {
+  const got = req.headers['x-dagents-signature'] ?? ''
+  const want = `sha256=${createHmac('sha256', process.env.DAGENTS_RUN_WEBHOOK_SECRET).update(rawBody).digest('hex')}`
+  return got.length === want.length && createHmac('sha256', want).update(got).digest('hex')
+    === createHmac('sha256', got).update(want).digest('hex') // 定长比较
+}
+```
+
+### 应答窗超时的运行期收敛
+
+人工输入节点的应答窗（`HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`，缺省 24h）过期后，此前只有「有人来
+应答」（answer 端点自愈）与「网关重启」（boot sweep）两个收敛点——长活的网关上，没人应答的挂起
+会**永远**停在「待输入」：既不算失败，也没人知道。`lib/awaiting-reaper.ts` 补上运行期的第三个：
+每分钟扫一次到期挂起，逐个收敛为 failed（挂起节点的 span 标注「应答窗口超时…」，运行页的「错误」
+列因此有解释）→ 完成通知 → 站外事件。
+
 ## 内部信任：触发源怎么把 source 标到 run 上
 
 `runs.source` 是运行页按来源筛选的依据，但它不该是外部调用方能随意写的标签。做法
@@ -176,6 +232,7 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 
 - `dagents_scheduler_fires_total{outcome=started|skipped|failed}`
 - `dagents_webhook_requests_total{status}`
+- `dagents_run_events_total{event, result}`（站外事件投递：ok / rejected / failed）
 
 ## 环境变量
 
@@ -183,6 +240,9 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 |---|---|---|
 | `DAGENTS_SCHEDULER_DISABLED` | 未设 | 置 `1` 关闭调度器（只想手动跑、或改由外部调度器经 Webhook 触发） |
 | `DAGENTS_SCHEDULER_TICK_MS` | `30000` | 调度器扫描间隔（下限 1000） |
+| `DAGENTS_RUN_WEBHOOK_URL` | 未设 | 站外 run 事件出口（未设 = 关闭）；见上文「通知的两半」 |
+| `DAGENTS_RUN_WEBHOOK_SECRET` | 未设 | 设了即对站外事件体做 HMAC-SHA256 签名 |
+| `DAGENTS_AWAITING_REAP_INTERVAL_MS` | `60000` | 应答窗超时收敛的扫描间隔（下限 5000） |
 
 ## 已知取舍
 
@@ -191,8 +251,10 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 - **错过不补跑、失败不重试**。对「每天早上生成一份报告」这类任务这是更安全的行为；
   需要重试的调用方应该用 Webhook 自己控制。
 - **cron 只到分钟精度**；秒级与年份字段不支持（`croner` 的五字段模式）。
-- **Webhook 不做签名校验**（HMAC、时间戳防重放）。token 是高熵随机值且只走 sha-256，
-  对本机模式够用；对外暴露且载荷敏感时应在反向代理层加签。
+- **入站 Webhook 不做签名校验**（HMAC、时间戳防重放）。token 是高熵随机值且只走 sha-256，
+  对本机模式够用；对外暴露且载荷敏感时应在反向代理层加签。（出站事件可选签名，见上文。）
+- **站外事件是至多一次语义**：进程在投递途中退出会丢事件，重试又可能重复——接收端按
+  `runId + status` 去重；需要更强保证的调用方以 `runs` 表为准。
 - **调度/webhook 行随流程删除级联**（外键 `ON DELETE CASCADE`）；历史 run 行不受影响
   （`runs.source` 保留，`flowName` 在流程删除后为 null）。
 
@@ -201,5 +263,7 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 - 单测（`apps/gateway/src/__tests__/`）：`scheduler.test.ts`（依赖全注入的 tick 语义 9 例）、
   `cron-schedule.test.ts`（推算/校验 7 例）、`flow-triggers.test.ts`（真库：调度 CRUD、
   原子认领、Webhook 入口到真实起跑、伪造来源头被拒、调度器对真库的三种结果，22 例）、
-  `runs-page.test.ts`（运行页数据面 8 例）、`run-notify-ws.test.ts`（通配订阅与停机帧）。
+  `runs-page.test.ts`（运行页数据面 8 例）、`run-notify-ws.test.ts`（通配订阅与停机帧）、
+  `run-events-webhook.test.ts`（投递语义 / 签名 / 载荷终值 16 例）、`awaiting-reaper.test.ts`
+  （应答窗超时收敛 4 例）、`run-events-routes.test.ts`。
 - e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule` / `30-webhook`。

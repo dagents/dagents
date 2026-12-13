@@ -16,6 +16,7 @@ import { usePathname } from 'next/navigation'
 import { AppNavSidebar } from '@/components/app-nav-sidebar'
 import { CommandPalette } from '@/components/command-palette'
 import { KeyboardShortcuts } from '@/components/keyboard-shortcuts'
+import { useRunEventNotifications } from '@/lib/use-run-event-notifications'
 import '@/styles/chat-layout.css'
 
 const COLLAPSE_KEY = 'od:chat-sidebar'
@@ -29,6 +30,8 @@ export function AppShell({ children }: { children: React.ReactNode }): React.Rea
   // existed already; this state is the missing JS trigger that makes the
   // sidebar REACHABLE on narrow viewports.
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  // 任何 run 的完成 / 失败 / 等待输入都走通知链（通配订阅，挂一次）
+  useRunEventNotifications()
 
   useEffect(() => {
     setCollapsed(localStorage.getItem(COLLAPSE_KEY) === 'collapsed')

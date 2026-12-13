@@ -25,10 +25,16 @@
  * location assignment, which keeps this decoupled from next/navigation (a
  * router instance we don't own here). Frames without a `flowId` only focus.
  *
- * Usage:
- *   const { notifyOnRunUpdated } = useTaskNotification()
- *   useWsRun(runId, notifyOnRunUpdated)
+ * Usage（2026-12 案例盈利轮 R3 起）：通知链挂在应用壳上，经通配订阅
+ * （`runId: '*'`）收**任何** run 的帧——此前挂在画布页、只订阅正在旁观的那
+ * 一个 run，定时 / Webhook 触发的运行没人打开画布就永远不会通知：
  *
+ *   useRunEventNotifications()            // components/app-shell.tsx，挂一次
+ *
+ * 等待输入（awaiting_input）同样通知：无人应答的挂起对无人值守的交付就是
+ * 漏发，此前它被归为「非终态」而零通知。通知权限的自动请求仍留在画布页
+ * （`useNotificationPermissionRequest`，首次点击发生在用户正要跑流程的语境里）。
+
  * History: the hook also used to wrap the chat WS handler (`notifyOnFrame` /
  * `wrapHandler` over chat:done / chat:error, routing clicks to /chats/:id).
  * That half retired with the chat surface (2026-11); the run branch keeps its
@@ -37,6 +43,7 @@
 
 import { useCallback, useEffect } from 'react'
 import { useToast } from '@/components/toast'
+import { useI18n } from '@/i18n'
 import {
   playSuccessSound,
   playErrorSound,
@@ -113,9 +120,12 @@ export interface UseTaskNotificationResult {
   }) => void
 }
 
-export function useTaskNotification(): UseTaskNotificationResult {
-  const toast = useToast()
-
+/**
+ * 首次点击时请求通知权限（浏览器要求 requestPermission 在用户手势内调用）。
+ * 由画布页挂载——用户在画布上点击时正要跑流程，是请求权限的合适语境；
+ * 不挂在应用壳上，免得刚进产品点一下导航就弹权限框。
+ */
+export function useNotificationPermissionRequest(): void {
   // Auto-request Notification permission the first time the user clicks
   // anywhere on a page that mounts this hook (today: the canvas) — the first
   // interaction implies the user wants to hear about runs they start. We arm
@@ -134,6 +144,11 @@ export function useTaskNotification(): UseTaskNotificationResult {
     window.addEventListener('click', onClick)
     return () => window.removeEventListener('click', onClick)
   }, [])
+}
+
+export function useTaskNotification(): UseTaskNotificationResult {
+  const toast = useToast()
+  const { t } = useI18n()
 
   /** Focus the tab, then open `href` when there is one to open and it isn't
    *  already on screen. Uses a location assignment so this stays decoupled
@@ -191,6 +206,33 @@ export function useTaskNotification(): UseTaskNotificationResult {
       // superseded 抑制（R3.5 客户端兜底）：被新执行取代的 run 不产生用户
       // 可见通知——服务端已抑制为主，这里是帧标注层的第二道闸。
       if (frame.stopReason === 'superseded') return
+
+      const settings = readNotificationSettings()
+      const isHidden = typeof document !== 'undefined' && document.hidden
+      // run 通知没有「活跃会话」代理——只在页面隐藏或用户允许前台提醒时发。
+      const shouldNotify = isHidden || !settings.onlyWhenHidden
+
+      // 等待输入（案例盈利轮 R3）：挂起的 run 要有人应答才会继续——无人值守
+      // 的交付停在这里就是漏发。claim 键与终态分开：同一个 run 之后到终态
+      // 还要再通知一次。
+      if (frame.status === 'awaiting_input') {
+        const awaitingClaim = sharedRunNotifyClaim()
+        if (awaitingClaim && !awaitingClaim.claim(`${frame.runId}:awaiting`)) return
+        if (!shouldNotify) return
+        const body = t('运行 {id} 等待输入', { id: frame.runId.slice(0, 8) })
+        if (settings.desktopEnabled) {
+          showDesktop(
+            t('⏸ 工作流等待输入'),
+            body,
+            'dagents-task-awaiting',
+            canvasRunHref(frame.flowId, frame.runId),
+          )
+        }
+        if (settings.soundEnabled) playErrorSound()
+        toast.warning(body, 8000)
+        return
+      }
+
       const TERMINAL = new Set([
         'completed',
         'failed',
@@ -204,15 +246,10 @@ export function useTaskNotification(): UseTaskNotificationResult {
       // 跨标签页 claim：BroadcastChannel 上 per-runId 首个 claim 者发通知。
       const claim = sharedRunNotifyClaim()
       if (claim && !claim.claim(frame.runId)) return
-
-      const settings = readNotificationSettings()
-      const isHidden = typeof document !== 'undefined' && document.hidden
-      // run 通知没有「活跃会话」代理——只在页面隐藏或用户允许前台提醒时发。
-      const shouldNotify = isHidden || !settings.onlyWhenHidden
       if (!shouldNotify) return
 
       const ok = frame.status === 'completed' || frame.status === 'partial_success'
-      const title = ok ? '✅ 工作流运行完成' : '❌ 工作流运行失败'
+      const title = ok ? t('✅ 工作流运行完成') : t('❌ 工作流运行失败')
       const statusLabel: Record<string, string> = {
         completed: '已完成',
         partial_success: '部分成功',
@@ -221,7 +258,7 @@ export function useTaskNotification(): UseTaskNotificationResult {
         cancelled: '已取消',
         failed: '失败',
       }
-      const body = `运行 ${frame.runId.slice(0, 8)} ${statusLabel[frame.status] ?? frame.status}`
+      const body = t('运行 {id} {label}', { id: frame.runId.slice(0, 8), label: t(statusLabel[frame.status] ?? frame.status) })
       if (settings.desktopEnabled) {
         showDesktop(title, body, 'dagents-task-done', canvasRunHref(frame.flowId, frame.runId))
       }
@@ -232,7 +269,7 @@ export function useTaskNotification(): UseTaskNotificationResult {
       if (ok) toast.success(body, { duration: 5000 })
       else toast.error(body, 6000)
     },
-    [showDesktop, toast],
+    [showDesktop, toast, t],
   )
 
   return { notifyOnRunUpdated }

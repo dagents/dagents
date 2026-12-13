@@ -8,6 +8,7 @@
  * 服务，本层提供批量补写与读路径）。
  */
 import { runQuery, type NodeSpanStatus } from '@dagents/db'
+import { RUN_BILL_LATERAL_SQL } from './usage-events.repo.js'
 
 export interface NodeSpanRow {
   node_id: string
@@ -211,16 +212,7 @@ export async function listRunsHistory(opts: {
             bill.cost, bill.priced, bill.tokens
        FROM runs r
        LEFT JOIN flows f ON f.id::text = r.pipeline_id
-       LEFT JOIN LATERAL (
-         SELECT CASE WHEN COUNT(*) = 0 THEN NULL
-                     ELSE COALESCE(SUM(u.cost), 0) END::float8 AS cost,
-                CASE WHEN COUNT(*) = 0 THEN NULL
-                     ELSE COALESCE(SUM(COALESCE((u.usage->>'inputTokens')::numeric, 0)
-                                      + COALESCE((u.usage->>'outputTokens')::numeric, 0)), 0) END::float8 AS tokens,
-                BOOL_AND(u.priced) AS priced
-           FROM usage_events u
-          WHERE u.run_id = r.id
-       ) bill ON true
+       ${RUN_BILL_LATERAL_SQL}
        ${whereSql}
       ORDER BY r.created_at DESC
       LIMIT $${limitIdx} OFFSET $${params.length}`,

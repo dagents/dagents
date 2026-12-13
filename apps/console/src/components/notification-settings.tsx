@@ -42,6 +42,8 @@ import {
   playSoftBeep,
   setSoundEnabled,
 } from '@/lib/notification-sound'
+import { fetchRunEventsConfig, sendRunEventsTest, type RunEventsConfig } from '@/lib/run-events'
+import { ApiError } from '@/lib/api'
 import '@/styles/notification-settings.css'
 
 type PermissionState = 'default' | 'granted' | 'denied' | 'unsupported'
@@ -63,11 +65,19 @@ export function NotificationSettings(): React.ReactElement {
   const [settings, setSettings] = useState<NotificationSettingsState>(SSR_DEFAULT_SETTINGS)
   const [permission, setPermission] = useState<PermissionState>('unsupported')
   const [testHint, setTestHint] = useState<string | null>(null)
+  // 站外通知出口（案例盈利轮 R3）：应用没开着时唯一会把「运行出事了」说出去
+  // 的通道。null = 首拉在途 / 网关不可达（此时不渲染状态行，不冒充「未配置」）。
+  const [outbound, setOutbound] = useState<RunEventsConfig | null>(null)
+  const [outboundHint, setOutboundHint] = useState<string | null>(null)
+  const [outboundBusy, setOutboundBusy] = useState(false)
 
   // Hydrate from storage / browser AFTER mount (see SSR_DEFAULT_SETTINGS).
   useEffect(() => {
     setSettings(readNotificationSettings())
     setPermission(getPermission())
+    fetchRunEventsConfig()
+      .then(setOutbound)
+      .catch(() => setOutbound(null))
   }, [])
 
   // Re-sync permission state when the tab regains focus (the browser's
@@ -148,6 +158,23 @@ export function NotificationSettings(): React.ReactElement {
     }
   }, [settings.desktopEnabled, settings.soundEnabled, t])
 
+  const handleOutboundTest = useCallback(async (): Promise<void> => {
+    setOutboundBusy(true)
+    setOutboundHint(null)
+    try {
+      await sendRunEventsTest()
+      setOutboundHint(t('测试事件已送达'))
+    } catch (err) {
+      setOutboundHint(
+        err instanceof ApiError && err.status === 409
+          ? t('未配置 DAGENTS_RUN_WEBHOOK_URL')
+          : t('测试事件投递失败——查看网关日志'),
+      )
+    } finally {
+      setOutboundBusy(false)
+    }
+  }, [t])
+
   const permissionVariant =
     permission === 'granted'
       ? 'granted'
@@ -224,6 +251,52 @@ export function NotificationSettings(): React.ReactElement {
           <span className="notif-perm-hint notif-test-hint" role="status">{testHint}</span>
         ) : null}
       </div>
+
+      {outbound ? (
+        <div className="notif-outbound">
+          <div className="notif-settings-head">
+            <div className="notif-settings-title">{t('站外通知')}</div>
+            <div className="notif-settings-desc">
+              {t(
+                '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。',
+              )}
+            </div>
+          </div>
+          <div className="notif-settings-permission">
+            <span className="notif-settings-permission-label">{t('状态')}</span>
+            {outbound.configured ? (
+              <>
+                <span className="notif-perm-badge notif-perm-granted" role="status" data-testid="run-events-status">
+                  {t('已配置：{host}', { host: outbound.urlHost ?? '' })}
+                  {outbound.signed ? ' · HMAC' : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm notif-perm-request"
+                  disabled={outboundBusy}
+                  onClick={() => void handleOutboundTest()}
+                >
+                  {t('发送测试事件')}
+                </button>
+              </>
+            ) : (
+              <span className="notif-perm-badge notif-perm-default" role="status" data-testid="run-events-status">
+                {t('未配置')}
+              </span>
+            )}
+          </div>
+          {outbound.configured ? null : (
+            <div className="notif-perm-hint">
+              {t(
+                '在网关的 .env 里设置 DAGENTS_RUN_WEBHOOK_URL（可选 DAGENTS_RUN_WEBHOOK_SECRET 启用签名）并重启网关。',
+              )}
+            </div>
+          )}
+          {outboundHint ? (
+            <span className="notif-perm-hint notif-test-hint" role="status">{outboundHint}</span>
+          ) : null}
+        </div>
+      ) : null}
     </div>
   )
 }

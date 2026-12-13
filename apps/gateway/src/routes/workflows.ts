@@ -67,6 +67,7 @@ import {
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import { runQuery } from '@dagents/db'
 import {
   tryAcquireRunSlot,
@@ -870,6 +871,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
         log.warn('langfuse export failed', { id, runId, error: langfuse.error })
       }
     }
+
+    // 站外事件（案例盈利轮 R3「值守」）：落库**之后**发——载荷从库里读终值
+    // （状态 / 成本 / 错误）。挂起也算事件：无人应答的交付会一直停在这里。
+    emitRunEvent(runId, runStatus === 'awaiting_input' ? 'run.awaiting_input' : 'run.finished')
   } // ← runAndPersist 闭包结束
 
   // ── 异步模式：立即返回，后台执行（画布/长流程用） ──

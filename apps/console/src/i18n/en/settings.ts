@@ -102,6 +102,17 @@ export const settings: Record<string, string> = {
   '按天成本': 'Cost by day',
   '{n} 天窗口': '{n}-day window',
   '（已删除）': '(deleted)',
+  // 站外通知（设置 → 通知：网关 DAGENTS_RUN_WEBHOOK_URL 的状态面）
+  '站外通知': 'Outbound notifications',
+  '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。':
+    'When the app is closed, push run completion, failure and awaiting-input events to a webhook (a Slack, Lark or WeCom bot, n8n, anything that accepts JSON).',
+  '已配置：{host}': 'Configured: {host}',
+  '发送测试事件': 'Send test event',
+  '在网关的 .env 里设置 DAGENTS_RUN_WEBHOOK_URL（可选 DAGENTS_RUN_WEBHOOK_SECRET 启用签名）并重启网关。':
+    'Set DAGENTS_RUN_WEBHOOK_URL in the gateway .env (optionally DAGENTS_RUN_WEBHOOK_SECRET to enable signing) and restart the gateway.',
+  '测试事件已送达': 'Test event delivered',
+  '测试事件投递失败——查看网关日志': 'Test event delivery failed — check the gateway log',
+  '未配置 DAGENTS_RUN_WEBHOOK_URL': 'DAGENTS_RUN_WEBHOOK_URL is not configured',
   '按 Flow': 'By flow',
   '工作流 run 的执行用量': 'Workflow-run execution usage',
   'Token': 'Tokens',

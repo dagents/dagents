@@ -46,8 +46,7 @@ import { CanvasResultsPanel, type CanvasRunState } from '@/components/canvas/can
 import { TrialRunPanel } from '@/components/canvas/trial-run-panel'
 import { CanvasTriggerButtons } from '@/components/canvas/canvas-trigger-buttons'
 import { useTrialRun } from '@/lib/use-trial-run'
-import { useWsRun } from '@/lib/use-ws-run'
-import { useTaskNotification } from '@/lib/use-task-notification'
+import { useNotificationPermissionRequest } from '@/lib/use-task-notification'
 import { useRunLive } from '@/lib/use-run-live'
 // .kbd（统一 kbd 键帽，shortcuts.css 单一定义、GL03/GL06 全站共用）
 import '@/styles/shortcuts.css'
@@ -172,11 +171,11 @@ export function CanvasKitPage({
   // 既有 watchLoop/结果面板三视图（零新执行编排）。标记条数据源 =
   // node-spans 响应的 runSource（fetchSpans 内置位）。
   const [trialActive, setTrialActive] = useState(false)
-  // run 完成通知（R9b 最小阶段）：旁观中的 run 订阅 run-updated 帧——
-  // 终态触发桌面/声音/toast（superseded 过滤 + 跨标签页 claim 在
-  // notifyOnRunUpdated 内部）。
-  const { notifyOnRunUpdated } = useTaskNotification()
-  useWsRun(runState === 'running' ? (watch?.runId ?? null) : null, notifyOnRunUpdated)
+  // 通知权限的自动请求留在画布（首次点击 = 用户正要跑流程的语境）。run 的
+  // 完成 / 失败 / 等待输入通知 2026-12 起挂在应用壳上经通配订阅收任何 run
+  // 的帧（lib/use-run-event-notifications.ts）——此前只订阅正在旁观的那一个
+  // run，定时 / Webhook 触发的运行没人打开画布就永不通知。
+  useNotificationPermissionRequest()
   const trial = useTrialRun({
     flowId,
     getFlowData: () => editorRef.current?.getDocument() ?? null,

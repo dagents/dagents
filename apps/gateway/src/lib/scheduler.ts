@@ -48,6 +48,9 @@ export interface SchedulerDeps {
   nextRun?: (cron: string, from: Date, timezone: string) => Date | null
   /** 起跑一次，返回 runId；失败抛错（错误文案落 last_error）。 */
   fire: (schedule: FlowScheduleRow) => Promise<string>
+  /** 起跑失败的通知挂点（运行门 429 / 预检 422 / 流程不存在 404）——没有
+   *  run 可挂，站外事件 `schedule.failed_to_start` 在这里发出。 */
+  onFireFailed?: (schedule: FlowScheduleRow, error: string) => void
   missedGraceMs?: number
 }
 
@@ -113,6 +116,12 @@ export function createScheduler(deps: SchedulerDeps): { tick: () => Promise<Tick
           const error = err instanceof Error ? err.message : String(err)
           await record(schedule.id, { status: 'failed', error })
           result.failed += 1
+          // 没起来的定时触发对无人值守的交付是一次静默漏发——经站外出口说出去
+          try {
+            deps.onFireFailed?.(schedule, error)
+          } catch (notifyErr) {
+            log.warn('notify scheduled fire failure crashed', { error: String(notifyErr) })
+          }
           schedulerFiresTotal.inc(1, { outcome: 'failed' })
           log.warn('scheduled run failed to start', {
             scheduleId: schedule.id,

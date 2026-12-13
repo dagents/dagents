@@ -61,6 +61,23 @@ function harness(
   return { scheduler, listDue, claim, record, nextRun, fire }
 }
 
+/** 带 onFireFailed 挂点的最小 harness（案例盈利轮 R3：起跑失败的站外通知）。 */
+function harnessWithNotify(fire: (s: FlowScheduleRow) => Promise<string>) {
+  const onFireFailed = vi.fn()
+  const record = vi.fn(async () => {})
+  const scheduler = createScheduler({
+    now: () => NOW,
+    listDue: async () => [schedule()],
+    claim: async () => schedule(),
+    record,
+    nextRun: () => NEXT,
+    fire,
+    onFireFailed,
+    missedGraceMs: 65_000,
+  })
+  return { scheduler, onFireFailed, record }
+}
+
 describe('scheduler.tick', () => {
   it('到期的启用调度：推进游标 → 起跑 → 记 started', async () => {
     const h = harness({ due: [schedule()] })
@@ -165,5 +182,32 @@ describe('scheduler.tick', () => {
     expect(h.listDue).toHaveBeenCalledTimes(1)
     release()
     expect((await first).fired).toBe(1)
+  })
+})
+
+describe('scheduler.tick — 起跑失败的通知挂点（案例盈利轮 R3）', () => {
+  it('起跑被拒：记 failed 的同时经 onFireFailed 报出（调度 + 错误文案）', async () => {
+    const h = harnessWithNotify(async () => {
+      throw new Error('concurrent run cap reached (HTTP 429)')
+    })
+    const result = await h.scheduler.tick()
+    expect(result).toEqual({ fired: 0, skipped: 0, failed: 1 })
+    expect(h.onFireFailed).toHaveBeenCalledTimes(1)
+    expect(h.onFireFailed).toHaveBeenCalledWith(schedule(), 'concurrent run cap reached (HTTP 429)')
+  })
+
+  it('起跑成功不报；挂点自身抛错不拖累 tick', async () => {
+    const ok = harnessWithNotify(async () => 'run-1')
+    expect(await ok.scheduler.tick()).toEqual({ fired: 1, skipped: 0, failed: 0 })
+    expect(ok.onFireFailed).not.toHaveBeenCalled()
+
+    const crashing = harnessWithNotify(async () => {
+      throw new Error('boom')
+    })
+    crashing.onFireFailed.mockImplementation(() => {
+      throw new Error('notifier down')
+    })
+    expect(await crashing.scheduler.tick()).toEqual({ fired: 0, skipped: 0, failed: 1 })
+    expect(crashing.record).toHaveBeenCalledWith(schedule().id, { status: 'failed', error: 'boom' })
   })
 })
