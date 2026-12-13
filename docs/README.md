@@ -17,6 +17,7 @@
 |---|---|
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | **架构总览（现状真相源）**：分层/执行链路全景/权限模型/数据模型/console 模块地图/测试体系 |
 | [`background-workflows.md`](background-workflows.md) | **后台工作流（真相源）**：定时调度（`flow_schedules`）/ 入站 Webhook（`flow_webhooks`）/ 运行中心 `/runs` 与侧栏角标 / WS 通配订阅 / 调度器环境变量 |
+| [`case-profit.md`](case-profit.md) | **案例盈利 · 进化函数**：自选案例（按周交付的实证稿件）、三个可测量的量（单位成品成本 / 成品率 / 值守时间）、基线与逐轮记录 |
 | [`agent-dev-guide.md`](agent-dev-guide.md) | **Agent 开发手册（cookbook）**：开发红线 + 常见任务（加文案/加页面/改引擎/加 CLI 适配器/技能人格库/运行执行）|
 | [`workflow-engine.md`](workflow-engine.md) | 工作流引擎：执行模型（并行波次/条件路由/循环）、流式、人机协同（持久挂起）、子流程、Langfuse、已知限制 |
 | [`canvas-replacement-architecture.md`](canvas-replacement-architecture.md) | 自研画布（Canvas Kit）替换 vendor/agentflow 的决策与实施记录（2026-09-05）+ 结果面板「轨迹」视图（2026-10-01） |

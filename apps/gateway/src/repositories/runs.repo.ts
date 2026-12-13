@@ -146,6 +146,12 @@ export interface RunHistoryRow {
   source: string | null
   /** 2026-10-07 R3（design-recover §3.3）：中止/失败来源（stopped/failed 行）。 */
   stop_reason: string | null
+  /** 本 run 的账单汇总（usage_events 按 run_id 聚合，各执行段相加）。 */
+  cost: number | null
+  /** 全部记账行都已计价；无记账行 = null。 */
+  priced: boolean | null
+  /** 输入 + 输出 token 合计（不含缓存）；无记账行 = null。 */
+  tokens: number | null
 }
 
 /**
@@ -201,9 +207,20 @@ export async function listRunsHistory(opts: {
             r.resumed_from_run_id, r.source, r.stop_reason,
             (SELECT left(s.error, 160) FROM run_node_spans s
               WHERE s.run_id = r.id AND s.status = 'failed' AND s.error IS NOT NULL
-              ORDER BY s.started_at ASC LIMIT 1) AS first_error
+              ORDER BY s.started_at ASC LIMIT 1) AS first_error,
+            bill.cost, bill.priced, bill.tokens
        FROM runs r
        LEFT JOIN flows f ON f.id::text = r.pipeline_id
+       LEFT JOIN LATERAL (
+         SELECT CASE WHEN COUNT(*) = 0 THEN NULL
+                     ELSE COALESCE(SUM(u.cost), 0) END::float8 AS cost,
+                CASE WHEN COUNT(*) = 0 THEN NULL
+                     ELSE COALESCE(SUM(COALESCE((u.usage->>'inputTokens')::numeric, 0)
+                                      + COALESCE((u.usage->>'outputTokens')::numeric, 0)), 0) END::float8 AS tokens,
+                BOOL_AND(u.priced) AS priced
+           FROM usage_events u
+          WHERE u.run_id = r.id
+       ) bill ON true
        ${whereSql}
       ORDER BY r.created_at DESC
       LIMIT $${limitIdx} OFFSET $${params.length}`,
@@ -270,6 +287,8 @@ export async function persistWorkflowRunRow(input: {
   startedAt: Date
   finishedAt: Date
   durationMs: number
+  /** 本次执行落库的成本（USD）——按段**累加**到 runs.cost：挂起→应答→续跑
+   *  的同一个 run 各段相加，而不是后一段把前一段冲成 0。 */
   cost: number
   /** 2026-09-18：chat 触发的画布运行也落关联（应答回流 join 依赖）。 */
   chatId?: string | null
@@ -296,7 +315,7 @@ export async function persistWorkflowRunRow(input: {
        output = EXCLUDED.output,
        finished_at = EXCLUDED.finished_at,
        duration_ms = EXCLUDED.duration_ms,
-       cost = EXCLUDED.cost,
+       cost = runs.cost + EXCLUDED.cost,
        chat_id = COALESCE(EXCLUDED.chat_id, runs.chat_id),
        resumed_from_run_id = COALESCE(EXCLUDED.resumed_from_run_id, runs.resumed_from_run_id),
        directory_id = COALESCE(EXCLUDED.directory_id, runs.directory_id),

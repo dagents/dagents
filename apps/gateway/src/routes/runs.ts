@@ -128,6 +128,12 @@ runsRoutes.get('/', async (c) => {
         resumedFromRunId: r.resumed_from_run_id ?? null,
         // 中止/失败来源（R3 五值词表；运行页据此区分「用户取消」与「网关重启中断」）。
         stopReason: r.stop_reason ?? null,
+        // 账单（案例盈利轮）：本 run 的成本 / 是否全部计价 / token 合计。
+        // cost=null = 没有记账行（试运行 / 纯本地节点）；priced=false = 有
+        // token 但单价未知（界面标「未计价」，不冒充 $0）。
+        cost: r.cost ?? null,
+        priced: r.priced ?? null,
+        tokens: r.tokens ?? null,
       })),
       offset,
       // 返回条数等于 limit 时可能还有下一页（「加载更多」据此决定是否继续）。

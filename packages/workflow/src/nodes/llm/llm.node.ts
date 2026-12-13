@@ -2,6 +2,7 @@ import type { INode, INodeData, INodeOutput, IExecutionContext } from '../../typ
 import { resolveVariables } from '../../utils/variables.js'
 import { extractJsonFromText, validateAgainstSchema } from '../../utils/json-schema-lite.js'
 import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-budget.js'
+import { addTokenUsage } from '../../utils/token-usage.js'
 
 /**
  * LLM node — calls a large language model with system and user prompts.
@@ -207,8 +208,10 @@ export class LLMNode implements INode {
           ...(responseSchema ? { responseSchema } : {}),
         })
         text = result.text
-        usage = result.usage
-        // resolved model（R8 §3.6(c)）：HTTP = 实际请求 model；CLI = cli:<kind>。
+        // 契约修复重试的两次调用都真金白银——用量累加而不是覆盖（此前第二轮
+        // 直接顶掉第一轮，账单少记一次调用）。
+        usage = addTokenUsage(usage, result.usage)
+        // resolved model（R8 §3.6(c)）：HTTP = 实际请求 model；CLI = 真实主模型。
         resolvedModel = result.model ?? resolvedModel
         if (!responseSchema) break
         // 契约校验（2026-10-04）：解析 + 子集校验；失败带错误清单喂回模型

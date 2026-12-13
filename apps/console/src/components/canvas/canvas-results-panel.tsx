@@ -32,7 +32,8 @@ import { CanvasTraceView } from '@/components/canvas/canvas-trace-view'
 import type { RunLiveMode } from '@/lib/use-run-live'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
-import { dualBasisTokens } from '@/lib/run-tokens'
+import { dualBasisTokens, runFreshCost } from '@/lib/run-tokens'
+import { formatUsdPrecise } from '@/lib/usage-summary'
 import './canvas-results.css'
 
 /** 页面 runState 的共享联合（页面 useState 与本组件 props 同一形状）。
@@ -609,7 +610,15 @@ export function CanvasResultsPanel({
       }
     }
     const fmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+    // 本次新增成本（案例盈利轮）：非 cached 节点的 cost 合计；未计价如实标注
+    const freshCost = runFreshCost(latestSpans)
     return {
+      cost: freshCost
+        ? freshCost.unpriced
+          ? '未计价'
+          : formatUsdPrecise(freshCost.cost)
+        : null,
+      costUnpriced: freshCost?.unpriced ?? false,
       duration:
         totalMs != null && totalMs > 0
           ? totalMs >= 100_000
@@ -696,6 +705,22 @@ export function CanvasResultsPanel({
             <>
               <span className='canvas-results-meta-sep'>·</span>
               <span className='canvas-results-meta-num tnum'>{runSummary.tokens}</span>
+            </>
+          ) : null}
+          {runSummary.cost ? (
+            <>
+              <span className='canvas-results-meta-sep'>·</span>
+              <span
+                className={`canvas-results-meta-num tnum${runSummary.costUnpriced ? ' unpriced' : ''}`}
+                data-testid="results-cost"
+                title={
+                  runSummary.costUnpriced
+                    ? t('有 token 用量但单价未知')
+                    : t('本次新增成本（不含复用的缓存节点）')
+                }
+              >
+                {runSummary.costUnpriced ? t(runSummary.cost) : runSummary.cost}
+              </span>
             </>
           ) : null}
           {runSummary.dual && runSummary.dual.inherited > 0 ? (

@@ -106,8 +106,8 @@ export const settings: Record<string, string> = {
   '工作流 run 的执行用量': 'Workflow-run execution usage',
   'Token': 'Tokens',
   '窗口内没有工作流用量。': 'No workflow usage in this window.',
-  '成本 = 实测 token × 模型单价（内置参考价可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。':
-    'Cost = measured tokens × per-model unit price (built-in reference prices can be corrected via the DAGENTS_PRICE_OVERRIDES env var). Models with unknown prices record tokens only — never a fabricated cost.',
+  '成本 = 实测 token × 模型单价。本地 CLI 的用量优先取 CLI 上报的厂商金额，其余按内置参考价（可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。':
+    'Cost = measured tokens × per-model unit price. Local CLI usage takes the vendor-reported amount from the CLI first; everything else uses built-in reference prices (correctable via the DAGENTS_PRICE_OVERRIDES env var). Models with unknown prices record tokens only — never a fabricated cost.',
 
   // ── 技能库 ──
   '本机 ~/.agents': 'Local ~/.agents',

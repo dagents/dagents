@@ -53,6 +53,10 @@ export const common: Record<string, string> = {
   '内容': 'Content',
   '产出': 'Output',
 
+  // 成本口径（运行页 / 画布结果面板共用）
+  '未计价': 'Unpriced',
+  '有 token 用量但单价未知': 'Tokens were used but the unit price is unknown',
+
   // ── 主题 ──
   '跟随系统': 'Follow system',
   '浅色': 'Light',

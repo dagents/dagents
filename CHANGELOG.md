@@ -8,6 +8,18 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **成本记账接通生产（2026-12-14，案例盈利轮 R2；进化函数见 `docs/case-profit.md`）** — 此前价格表 `pricing.ts` 与
+  `computeCost()` 只有单测调用：全库 1382 条用量记录 0 条计价、`runs.cost` 恒 0。
+  - 计价单源 `priceModelUsage`：优先级 `DAGENTS_PRICE_OVERRIDES` 覆写 → **CLI 上报的厂商金额**（claude 结果帧
+    `modelUsage[model].costUSD`，适配器经 `TokenUsage.costUsd` 透传）→ 内置价格表（含缓存读 / 写档位，快照日期 /
+    `[1m]` 窗口 / 厂商前缀归一）→ 都没有才 `priced=false`（不造假）。
+  - 用量对象升级：`ITokenUsage` 新增 `cacheReadTokens` / `cacheWriteTokens` / `cost` / `models`（按真实模型的明细 +
+    `basis` 来源）；加总单源 `@dagents/workflow` 的 `addTokenUsage`（任一有 token 的一侧未计价 → 整体未计价）。
+    CLI 路径的 `resolvedModel` 是真实主模型（此前是合成名 `cli:<kind>`）。
+  - 引擎把宿主上报的 `usage.cost` 落 `IExecutedNode.cost`（成功与失败节点）；`run_node_spans.cost` 实写。
+  - `GET /api/v1/runs` 行新增 `cost` / `priced` / `tokens`（`usage_events` 按 run 聚合；无记账行 = null）；
+    全局运行页「耗时 / 成本」列与画布结果面板摘要行显示单次运行成本，未计价如实标注。
+  - `scripts/case-baseline.sh`：真实 CLI 跑微缩案例并核对成本落账全链。
 - **i18n 词典卫生护栏**（2026-11-30 重构收尾走查）— `apps/console/src/i18n/__tests__/dict-hygiene.test.ts`：
   §0 每个词典文件都登记在测试里；§1 同一个 key 不出现在两个 en 词典（词典 spread 合并、同名键静默覆盖——
   实测 15 个键带着互相冲突的译文互相覆盖：「启用」被 settings 的 Enabled 盖掉 agents 的 Enable、动作按钮读起来像状态，
@@ -277,6 +289,12 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Fixed
 
+- **用量 2 倍记账**（2026-12-14）：`aggregateExecutedNodesUsage` 对双命名计数器（`inputTokens` 与 `prompt_tokens`，值相同）
+  逐键相加——CLI run 的账单恰为真实用量的 2 倍（实测 span 合计 16.6 万，账单 33.3 万）。改为任一命名取值，落库形状单一 camelCase。
+- **续跑 / 应答 / 再挂起的执行段一条账都没记**（2026-12-14）：`resume-execution.ts` 把 rollup 包装对象当 usage 传，
+  `hasTokens` 恒假。修正为每个执行段各记一条；`runs.cost` 由「后段覆盖前段」改为按执行段累加。
+- PlatformAgent 工具循环的用量累加丢掉 `inputTokens` / `outputTokens` 双命名键（第二次调用起结果面板徽章读不到）；
+  LLM 节点契约修复重试的第二次调用覆盖第一次的用量（少记一次调用）——两处改走 `addTokenUsage`。
 - **重构收尾走查（2026-11-30，设计师 + 项目经理视角）** — 大重构之后逐页截图走查（空态 / 有数据 / 英文 / 深色 / 移动端）
   逮出的界面缺陷：
   - 设置页分组标题没有间距：shell.css 的 `.settings-grp:first-child` 意在只让第一组贴顶，但每个分组各包一层 div、组组都是
@@ -325,6 +343,9 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Changed
 
+- `ModelPrice` 新增可选 `cacheRead` / `cacheWrite`（`DAGENTS_PRICE_OVERRIDES` 同步支持）；Anthropic 基线条目补官方缓存
+  档位，新增 `claude-opus-5`（CLI 2.1.326 实测反推）。`computeCost()` 保留为兼容入口。
+- 设置页「用量与成本」口径说明更新（CLI 用量优先取厂商上报金额）。
 - **设计走查轮五**（异常态审计）：用路由拦截把各视图数据 API 打成 500 /
   慢网，审计错误态与加载态 —— ① 核心修复：`unwrapEnvelope` 非 2xx 时此前
   把原始 body 整段塞进错误消息，用户看到 `{"success":false,…}` 这样的 JSON

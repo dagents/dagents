@@ -24,6 +24,7 @@ import {
 } from '../lib/llm-breaker.js'
 import { acquireCliSlot } from '../lib/cli-spawn-gate.js'
 import { declareCounter } from '../lib/metrics.js'
+import { buildUsageReport, priceOpenAiUsage } from '../lib/usage-report.js'
 import {
   type IExecutionContext,
   type PlatformAgentConfig,
@@ -525,51 +526,17 @@ export function createCliLlmClient(
           const err = new Error(
             `CLI agent 未完成（${result.status}）：${result.error ?? '未知错误'}`,
           )
-          const models = Object.keys(result.usage ?? {})
-          if (models.length > 0) {
-            let usageIn = 0
-            let usageOut = 0
-            for (const m of models) {
-              const u = result.usage![m] as
-                { inputTokens?: number; outputTokens?: number } | undefined
-              usageIn += u?.inputTokens ?? 0
-              usageOut += u?.outputTokens ?? 0
-            }
-            const withUsage = err as Error & { usage?: ITokenUsage }
-            withUsage.usage = {
-              prompt_tokens: usageIn,
-              completion_tokens: usageOut,
-              total_tokens: usageIn + usageOut,
-              inputTokens: usageIn,
-              outputTokens: usageOut,
-            }
-          }
+          const withUsage = err as Error & { usage?: ITokenUsage }
+          withUsage.usage = buildUsageReport(result.usage).usage
           throw err
         }
         // 聚合各模型 usage（claude stream-json 事件携带）—— 结果面板的
-        // token 徽章 / runs 用量聚合都依赖它；此前只返回 text 导致恒空。
-        let usage: ITokenUsage | undefined
-        const models = Object.keys(result.usage ?? {})
-        if (models.length > 0) {
-          let input = 0
-          let output = 0
-          for (const m of models) {
-            const u = result.usage![m] as
-              { inputTokens?: number; outputTokens?: number } | undefined
-            input += u?.inputTokens ?? 0
-            output += u?.outputTokens ?? 0
-          }
-          // 双命名（ITokenUsage 是 prompt_tokens 命名 + 开放索引；结果面板
-          // 的 tokensBadge 读 inputTokens/outputTokens）。此前 completion_tokens
-          // 误写成 input（笔误），输出侧用量被夸大。
-          usage = {
-            prompt_tokens: input,
-            completion_tokens: output,
-            total_tokens: input + output,
-            inputTokens: input,
-            outputTokens: output,
-          }
-        }
+        // token 徽章 / runs 用量聚合都依赖它。buildUsageReport 是形状单源：
+        // 双命名平铺合计 + 按真实模型的 `models` 明细 + `cost`（厂商上报
+        // 金额 / 覆写 / 价格表）。此前这里把各模型抹平成一个合成名
+        // `cli:<kind>` 且丢掉缓存 token——主执行路径永远无法计价。
+        const report = buildUsageReport(result.usage)
+        const usage = report.usage
         // sessionId 回传（2026-10-07 R5 能力披露协议）：本次调用的 CLI 会话
         // id 原样上抛——节点层据此决定修复轮 --resume（同会话）还是 messages
         // 全量回放（逻辑会话）。适配器没采集到 = 缺席 = 无会话延续能力。
@@ -579,8 +546,9 @@ export function createCliLlmClient(
           text: text || result.output || '',
           usage,
           sessionId: result.sessionId,
-          // resolved model（R8 §3.6(c)）：CLI 路径 = cli:<kind> 形态。
-          model: `cli:${kind}`,
+          // resolved model（R8 §3.6(c)）：CLI 路径 = 真实主模型（token 最多的
+          // modelUsage 键）；没有用量可判时退回路由名 `cli:<kind>`。
+          model: report.model ?? `cli:${kind}`,
         }
       } finally {
         if (sink && runId && params.nodeId) {
@@ -623,28 +591,9 @@ export function createCliLlmClient(
           throw new Error(`CLI agent 未完成（${result.status}）：${result.error ?? '未知错误'}`)
         }
         rememberSession(params, result.sessionId)
-        let usage: ITokenUsage | undefined
-        const models = Object.keys(result.usage ?? {})
-        if (models.length > 0) {
-          let input = 0
-          let output = 0
-          for (const m of models) {
-            const u = result.usage![m] as
-              { inputTokens?: number; outputTokens?: number } | undefined
-            input += u?.inputTokens ?? 0
-            output += u?.outputTokens ?? 0
-          }
-          usage = {
-            prompt_tokens: input,
-            completion_tokens: output,
-            total_tokens: input + output,
-            inputTokens: input,
-            outputTokens: output,
-          }
-        }
-        // resolved model（R8 §3.6(c)）：CLI 路径 = cli:<kind>，随末个
-        // usage chunk 上抛（流式路径的 resolvedModel 数据源）。
-        if (usage) yield { usage, model: `cli:${kind}` }
+        // 用量形状与 resolvedModel 同 chat（buildUsageReport 单源）。
+        const report = buildUsageReport(result.usage)
+        if (report.usage) yield { usage: report.usage, model: report.model ?? `cli:${kind}` }
       } finally {
         if (sink && runId && params.nodeId) {
           unregisterRunNodeSink(runId, params.nodeId, params.ordinal, sink)
@@ -989,13 +938,9 @@ export function createLlmClient(
         Array.isArray(rawToolCalls) && rawToolCalls.length > 0
           ? rawToolCalls.map((tc) => ({ id: tc.id, function: tc.function }))
           : undefined
-      const usage: ITokenUsage | undefined = json.usage
-        ? {
-            prompt_tokens: json.usage.prompt_tokens,
-            completion_tokens: json.usage.completion_tokens,
-            total_tokens: json.usage.total_tokens,
-          }
-        : undefined
+      // 计价（案例盈利轮）：HTTP 路径没有厂商金额，按 resolvedModel 查
+      // 覆写 → 内置价格表；查不到 = 未计价（token 照记）。
+      const usage: ITokenUsage | undefined = priceOpenAiUsage(resolvedModel, json.usage)
 
       // resolved model（R8 §3.6(c)）：HTTP 路径 = 实际请求 model（prepareRequest
       // 解析 override.model || params.model || provider.default_model 后的终值）。
@@ -1092,13 +1037,11 @@ export function createLlmClient(
               if (typeof delta === 'string' && delta.length > 0) {
                 yield { delta }
               }
-              if (frame.usage) {
+              // 计价（案例盈利轮）：同非流式路径，按 resolvedModel 查价。
+              const streamUsage = priceOpenAiUsage(resolvedModel, frame.usage)
+              if (streamUsage) {
                 yield {
-                  usage: {
-                    prompt_tokens: frame.usage.prompt_tokens,
-                    completion_tokens: frame.usage.completion_tokens,
-                    total_tokens: frame.usage.total_tokens,
-                  },
+                  usage: streamUsage,
                   // resolved model（R8 §3.6(c)）：随末个 usage chunk 上抛。
                   model: resolvedModel,
                 }

@@ -31,12 +31,45 @@ export type ExecutionStatus =
   | 'cached'
   | 'rejected'
 
-/** Token usage reported by an LLM call. */
+/**
+ * Token usage reported by an LLM call.
+ *
+ * 计数器双命名并存（`prompt_tokens`/`inputTokens` 等）——HTTP 路径只有
+ * snake_case，CLI 路径两套都写；读侧按「任一命名」取值，加总走
+ * `utils/token-usage.ts` 的 `addTokenUsage`（单源，不要手写相加）。
+ * 除计数器外还承载：
+ *   - `cacheReadTokens` / `cacheWriteTokens`：缓存读/写 token（不计入
+ *     inputTokens / total_tokens——预算口径不变，只用于计价与对账）；
+ *   - `cost`：本次用量的成本（USD），**全部模型都有价格时才出现**；
+ *     缺席 = 未计价（引擎据此落 `IExecutedNode.cost = null`）；
+ *   - `models`：按真实模型的用量明细（`ITokenModelUsage`）——CLI 一次调用
+ *     可能跨多个模型（主模型 + 辅助小模型），计价与对账都要按模型拆。
+ */
 export interface ITokenUsage {
   prompt_tokens?: number
   completion_tokens?: number
   total_tokens?: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  cost?: number
+  models?: Record<string, ITokenModelUsage>
   [key: string]: unknown
+}
+
+/** 成本来源（`ITokenModelUsage.basis`）：厂商上报 / 用户覆写 / 内置价格表估算。 */
+export type ITokenCostBasis = 'reported' | 'override' | 'table' | 'mixed'
+
+/** 单个模型的用量明细（`ITokenUsage.models` 的值）。 */
+export interface ITokenModelUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** 该模型的成本（USD）；缺席 = 未计价。 */
+  cost?: number
+  basis?: ITokenCostBasis
 }
 
 /** A single chat message — supports the tool-calling message roles. */

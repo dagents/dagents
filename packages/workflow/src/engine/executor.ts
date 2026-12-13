@@ -12,6 +12,7 @@ import { HumanInputPendingError, SeedHashMismatchError, NodeRejectedError } from
 import { RuntimeState } from './runtime.js'
 import { runUserCode } from '../nodes/custom-function/user-code-exec.js'
 import { computeInputHash } from '../utils/input-hash.js'
+import { tokenUsageCost } from '../utils/token-usage.js'
 import { resolveVariables } from '../utils/variables.js'
 
 /** Result of a DAG execution. */
@@ -762,7 +763,9 @@ export class DagExecutor {
               input: output.input,
               output: output.output,
               tokens: output.usage ?? null,
-              cost: null,
+              // 成本（案例盈利轮）：宿主在 usage 上报（全部模型计价才有值）；
+              // 未计价 → null，span / 账单的诚实标记。
+              cost: tokenUsageCost(output.usage),
               ordinal,
               // resolved model（2026-10-07 R8 §3.6(c)）：节点输出携带
               // （llm/platform-agent 透传；无模型语义的节点缺席）。
@@ -842,6 +845,7 @@ export class DagExecutor {
               input: this.toRecord(nodeInput),
               output: {},
               tokens: errUsage ?? null,
+              cost: tokenUsageCost(errUsage),
               error: message,
               ordinal,
             }

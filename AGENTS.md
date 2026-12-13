@@ -1,6 +1,6 @@
 # Dagents — Agent Guide
 
-> 全景架构：`docs/ARCHITECTURE.md`（现状真相源）· 历史功能流水账：`CHANGELOG.md` · 常见任务 cookbook：`docs/agent-dev-guide.md` · 文档地图：`docs/README.md`
+> 全景架构：`docs/ARCHITECTURE.md`（现状真相源）· 历史功能流水账：`CHANGELOG.md` · 常见任务 cookbook：`docs/agent-dev-guide.md` · 文档地图：`docs/README.md` · 案例盈利进化函数：`docs/case-profit.md`
 
 ## 一键重启
 
@@ -69,6 +69,7 @@ console (Next) → gateway (Hono) → @dagents/workflow engine → 本地 CLI（
 - **样式就近 + 孤儿 CSS 护栏**：console 的 css 必须被某个 ts/tsx **显式 import** 才会生效——组件专属样式随组件文件走（如 `canvas-results-panel.tsx` import 同目录 `canvas-results.css`），勿在 `src/styles/` 里另开同名/相近文件（双真相源曾致 styles/canvas.css 孤儿四天，「重跑」按钮裸渲染成原生样式才被发现）。护栏：`apps/console/scripts/check-orphan-css.mjs` 挂在 console `lint` script，未 import 的 css 直接 fail。另有行内样式棘轮（`inline-style-ratchet` 测试）——不加 `style=`，基线只能下调。
 - **节点体系 10 类**：start / platformAgent（展示名 Agent (CLI)）/ llm / directReply / condition / iteration / humanInput / http / customFunction / **executeFlow（子流程——引擎 DB-free，宿主注入 flowExecutor，深度上限 3 + 祖先链防环，子引擎 spans 并入父 run）**；生成器别名 `agent→llm`、`loop→iteration`、`conditionagent→condition`。**引擎是 DAG 执行器：边不得回指成环**（拓扑排序即拒，零 span 失败）；「循环直到 X」用 iteration 的 `whileCondition`（每项完成后求值，真值停剩余项，user-code-exec 硬化求值）原生表达，或 items 有界轮次逼近；iteration 另有 `concurrency`（1-8 有界并行，项序归并保确定性）；零 span 整体失败的 run 级错误经 node-spans `runError` 暴露（数据源 run_checkpoints.snapshot.failedAt）。**执行语义**：节点级 `isolateFailure`（失败只塌本分支 → run 终态 partial_success）、`finalOutput`（压过拓扑最深默认；模板与工厂生成的协作流程末阶段都标它，`run.output` 是真实产出）、LLM 节点 `outputSchema`（结构化输出契约 + 一轮修复重试 + `{{id.json}}`）、run 级 `tokenBudget`（越线停机 → budget_exceeded）、多入边合并 64KB 截断（`DAGENTS_MERGE_CONTENT_CAP`）。**声明式权限闭环（R4）**：http 节点 `allowedDomains` / customFunction 节点 `allowedCommands`（授权受控 `$exec(cmd, args)` 命令通道——gateway no-shell spawn + CLI spawn 闸；缺席 = 通道不存在）；fail-closed 阶梯（`[]`=全拒、malformed=deny-all，拓扑校验 error + 保存门 422 + 运行时守卫三层）；单源 `packages/workflow/src/utils/flow-permissions.ts`；拒绝档 = `NodeRejectedError` + 首词「节点被拒绝：」→ span `rejected` + isolateFailure → run `partial_success`（详见 workflow-engine.md 对照表）。
 - **异步运行 + 实时进度**：`POST /workflows/:id/run?async=1` 立即返回 runId（同步等待会撞代理层 300s 超时）；`GET /runs/:runId/node-spans` 增量进度，数据源是引擎钩子 `onNodeStart/onNodeEnd/onNodeDelta` → `run_node_spans` 表；运行输入支持 `{{$start.input}}` 与 `{{<节点id>.output}}` 引用；CLI 可注入项目目录（run body `directoryId`）。`runs.source` 记触发来源（canvas / schedule / webhook / trial / resume / answer；chat 为历史值）。
+- **成本记账（案例盈利轮，2026-12-14）**：进化函数与逐轮记录见 `docs/case-profit.md`。计价单源是 `pricing.ts` 的 `priceModelUsage`——`DAGENTS_PRICE_OVERRIDES` 覆写 → **CLI 上报的厂商金额**（结果帧 `modelUsage[model].costUSD`）→ 内置价格表 → 都没有才 `priced=false`。用量对象 `ITokenUsage` 带缓存两档 / `cost` / `models`（按真实模型明细 + `basis`），加总只走 `@dagents/workflow` 的 `addTokenUsage`（**不要手写相加**：双命名计数器逐键相加曾把 CLI run 的账记成 2 倍；任一有 token 的一侧未计价 → 整体未计价）。引擎把宿主上报的 `usage.cost` 落 `IExecutedNode.cost` → `run_node_spans.cost`；每个执行段（含续跑 / 应答 / 再挂起）各写一条 `usage_events`，`runs.cost` 按段累加；`GET /api/v1/runs` 行带 `cost` / `priced` / `tokens`。复现：`scripts/case-baseline.sh`（真实 CLI，约 $0.15 牌价）。
 - **执行可取消 + 超时**：HTTP LLM `LLM_HTTP_TIMEOUT_MS`（默认 120s）；**CLI 不设墙钟上限**，用静默看门狗 `WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS`（默认 300s，逐行输出重置）；取消端点 `/workflows/runs/:runId/cancel` → `execution-registry`（按 runId 索引）→ AbortSignal 贯穿；gateway boot 清扫悬空 running。
 - **运行终端视图（可操作）**：结果面板「摘要/终端/轨迹」切换；运行中终端视图是 **live attach 直播**（`GET /runs/:runId/live` SSE 帧流：引擎钩子在 `assembleWorkflowEngine` 收口旁路进进程内 `run-live-registry`，hello.replay 全量前缀 + 逐帧实时，runEnd 关流；契约 `@dagents/contracts/run-live.ts`；404/断流诚实回退 node-spans 轮询渲染；**帧带服务端 `at` 时间戳**——registry `emit()` 单点打点，truncated 回放标记除外）；`events` 是全量过程日志（保真数据源，条目带 `at`），`activity` 是策展缓存；运行中可插话 `POST /api/v1/workflows/runs/:runId/message`（CLI 会话 stdin 写帧，排队补话语义，回执以 user_input 帧回流直播）；历史行可「重跑」（运行输入按 flowId 记忆 `dagents.canvas.runInput.<flowId>`）。
 - **运行轨迹视图**：结果面板第三视图「轨迹」（`canvas/canvas-trace-view.tsx`）= 节点泳道甘特（拖拽框选过滤台账/滚轮缩放/右键平移复位/hover 起止·时长·状态/运行段随秒级 tick 延伸不造时长）+ 事件台账（节点分区，running/failed 状态驱动自动展开、手动开关优先）+ Inspector 覆盖层（节点概览/输入/输出/用量 + 事件全文，可拖宽）。纯函数投影层 `lib/run-trace-model.ts` 单源：**直播帧与 DB spans 两路产出同一 `RunTraceModel`**（`createLiveTraceBuilder` 吃 run-live 帧、`buildTraceFromSpans` 吃快照；迭代重跑=同 lane 多 segment；sequence/duration/actual 三投影，无时间戳旧数据自动降级 sequence 并提示）；`use-run-live` 同一流解析喂双 builder（终端段 + 轨迹模型——两个视图是同一事件流的两个投影）。
@@ -87,7 +88,7 @@ console (Next) → gateway (Hono) → @dagents/workflow engine → 本地 CLI（
 - **LLM Provider CRUD + 动态代理转发**（AES-GCM 解密；SSRF 防护在位）。
 - **e2e 体系**：`apps/console/tests/e2e/`（UC 用例 + 执行态 + 运行页/调度/Webhook，Mock LLM Provider :4010 是确定性地基；专用测试库 `dagents_e2e`；配方见 `tests/e2e/README.md`——**先迁移再起网关**；CI 在 `.github/workflows/e2e.yml`）。`viewport-matrix.spec.ts` 覆盖真实页面 × 9 视口。**测试中途强杀可能残留 `e2e-mock-%` active provider 行——清理：`DELETE FROM llm_providers WHERE name LIKE 'e2e-mock-%'`**。
 - **gateway 单测专用库**：vitest `globalSetup` 自动建/迁移 `dagents_gw_test`（worker fork 前注入 `POSTGRES_URL`），dev 库零触碰。
-- **运维脚本**：执行轨迹 retention（`DAGENTS_RETENTION_DAYS` 默认 90 天，0 关闭）、备份 `scripts/backup.sh`、清理 `pnpm clean`、dev/build 互踩防护 `scripts/guard-build.mjs`、真机冒烟 `scripts/real-cli-smoke.sh`（claude / openclaw）。
+- **运维脚本**：执行轨迹 retention（`DAGENTS_RETENTION_DAYS` 默认 90 天，0 关闭）、备份 `scripts/backup.sh`、清理 `pnpm clean`、dev/build 互踩防护 `scripts/guard-build.mjs`、真机冒烟 `scripts/real-cli-smoke.sh`（claude / openclaw）、案例基线 `scripts/case-baseline.sh`（真实 CLI 跑微缩案例并核对成本落账全链）。
 - 专题文档：`docs/workflow-engine.md`（执行模型 / 流式 / 已知限制）· `docs/background-workflows.md`（触发源与运行中心）。
 
 ## 已知问题
@@ -110,6 +111,7 @@ console (Next) → gateway (Hono) → @dagents/workflow engine → 本地 CLI（
 - 后台工作流（2026-11-29）：`DAGENTS_SCHEDULER_DISABLED`(置 1 关闭调度器) / `DAGENTS_SCHEDULER_TICK_MS`(30000，下限 1000)
 - HumanInput 应答窗：持久 checkpoint 轨 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`(86400s=24h；直跑与续跑/应答回流同源；超时后 answer 409 并**自愈收敛**为 failed+terminal——`convergeExpiredAwaitingRun`，boot sweep 亦收敛)
 - 上下文管理相关：`DAGENTS_LLM_NODE_CONTEXT_CAP`(131072 字符) / `DAGENTS_FLOW_CONTEXT_CAP`(8192) / `DAGENTS_PERSONA_CONTEXT_CAP`(32000) / `DAGENTS_MERGE_CONTENT_CAP`(65536)
+- 成本记账相关：`DAGENTS_PRICE_OVERRIDES`(JSON：模型 → `{input, output, cacheRead?, cacheWrite?}`，USD / 1M token；优先于厂商上报金额与内置价格表，订阅 / 第三方网关用户用它校正成自己的实际单价)
 - 技能库 / 人格库根：`~/.agents/`（`skills/`、`agent-library/`，可用 `DAGENTS_SKILL_DIRS` / `DAGENTS_AGENT_LIBRARY_DIRS` 覆盖）
 - 认证：无登录（本机模式）。Gateway 默认开放；如需对外暴露可设 `GATEWAY_API_KEY`（16+ 字符 bearer key）。公开路径：`/health` `/livez` `/metrics` 与 Webhook 入口 `/api/v1/hooks/<token>`（token 即凭证）。CLI 权限：`DAGENTS_CLAUDE_PERMISSION_MODE`（claude 档；缺省 bypassPermissions）
 - 代码风格：`.prettierrc`（无分号 / 单引号 / printWidth 100）——新增文件随手格式化，**不要全仓一次性格式化**（会淹没审查 diff；仓库里有不少历史文件本就不是 prettier 风格，只格式化你新建的、或改前就干净的文件）

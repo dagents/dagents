@@ -80,6 +80,10 @@
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
+.canvas-results-meta-num.unpriced {
+  color: var(--muted);
+  text-decoration: underline dotted;
+}
 .canvas-results-meta-inherited {
   font-size: var(--text-2xs);
   color: var(--warn-text);

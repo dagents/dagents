@@ -148,6 +148,8 @@ WHERE a.outcome = 'success';
 
 ## 方案 D（P1）：成本从估算到实测 + 账单页 —— `已交付（2026-08-22：usage_events 三路写入 / runs.cost 补 writer / 多厂商价格表 + DAGENTS_PRICE_OVERRIDES 覆写 / Settings「用量与成本」tab / flat 假估算已删）`
 
+> **2026-12-14 补记**：「已交付」只到数据模型与账单页——价格表与 `computeCost()` 此前**没有生产调用**（全库 1382 条用量 0 条计价）。案例盈利轮 R2 接通计价（CLI 上报的厂商金额优先），并修掉 2 倍记账与续跑漏记账，见 [`case-profit.md`](case-profit.md)。
+
 ### 现状锚点
 
 - 已通：claude 适配器解析 per-model usage（`modelUsage`）；inline-executor `aggregateUsage` + `computeCost`（仅 `ANTHROPIC_MODEL_PRICES`，未知模型诚实返回 undefined 不造假）；usage/cost 写入 `chat_messages.metadata` 并随 `chat:done` 下发。

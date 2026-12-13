@@ -144,6 +144,13 @@ export interface TokenUsage {
   cacheReadTokens?: number
   /** Cache-write (creation) tokens. Mirrors multica `CacheWriteTokens`. */
   cacheWriteTokens?: number
+  /**
+   * Vendor-computed cost of this model's usage (USD), when the backend's
+   * result frame carries one (claude stream-json `modelUsage[model].costUSD`).
+   * Absent = the backend reported no amount; pricing then falls back to the
+   * host's price table.
+   */
+  costUsd?: number
 }
 
 /** Unified execution interface each agent adapter implements. */

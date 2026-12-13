@@ -21,6 +21,7 @@
 
 import { ApiError, apiFetch } from '@/lib/api'
 import { STATUS_LABEL, STOP_REASON_LABEL } from '@/lib/run-status'
+import { formatUsdPrecise } from '@/lib/usage-summary'
 
 /** 「加载更多」页大小（网关单窗上限 200，取 50 平衡首屏与翻页）。 */
 export const RUNS_PAGE_SIZE = 50
@@ -77,6 +78,12 @@ export interface RunItem {
   resumedFromRunId: string | null
   /** 中止 / 失败来源（user / interrupted / superseded / model / provider）。 */
   stopReason: string | null
+  /** 本 run 的成本（USD，各执行段相加）；null = 没有记账行（试运行 / 纯本地节点）。 */
+  cost: number | null
+  /** 全部记账行都已计价；false = 有 token 但单价未知；null = 无记账行。 */
+  priced: boolean | null
+  /** 输入 + 输出 token 合计（不含缓存）；null = 无记账行。 */
+  tokens: number | null
 }
 
 /** `GET /api/v1/runs/stats` 的水位（排除试运行）。 */
@@ -363,7 +370,22 @@ export function normalizeRunItem(raw: unknown): RunItem | null {
     createdAt,
     resumedFromRunId: str(r.resumedFromRunId),
     stopReason: str(r.stopReason),
+    cost: num(r.cost),
+    priced: typeof r.priced === 'boolean' ? r.priced : null,
+    tokens: num(r.tokens),
   }
+}
+
+/**
+ * 运行行的成本展示（案例盈利轮）：null = 没有记账行，不渲染；`unpriced`
+ * = 有 token 但单价未知（文案是 i18n key，渲染处过 t()）。
+ */
+export function runCostLabel(
+  run: Pick<RunItem, 'cost' | 'priced'>,
+): { text: string; unpriced: boolean } | null {
+  if (run.cost == null || run.priced == null) return null
+  if (!run.priced) return { text: '未计价', unpriced: true }
+  return { text: formatUsdPrecise(run.cost), unpriced: false }
 }
 
 function str(v: unknown): string | null {

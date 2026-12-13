@@ -80,6 +80,7 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 - 每次 run 写一行 `runs` + 每个执行节点一行 `run_node_spans`（状态 / 起止 / 耗时 / token / cost / input / output），console Inspector 按节点渲染
 - **Iteration/Loop 终态可见**（2026-08-27）：controller 节点在体内执行完成后重发 `onNodeEnd`，span 的 `output` 落聚合终态（`completedIterations` / `iterations`），`ended_at` = 整轮循环真实完成时刻（此前 span 定格在 start 快照，终态字段永久丢失——6 例既有 e2e 失败的根因）
 - **失败节点也记 tokens**：被看门狗清理/取消的 CLI 调用把已产生 usage 附着到错误对象（`workflow-clients.ts`），executor 失败路径拾取落 span
+- **成本透传**（2026-12-14）：宿主在节点 `usage` 上报 `cost`（全部模型计价才有）→ `IExecutedNode.cost` → `run_node_spans.cost`；`usage.models` 是按真实模型的明细（含 `basis` 来源）。用量加总一律走 `utils/token-usage.ts` 的 `addTokenUsage`，不手写相加
 - **Langfuse 导出已接通**（v2 兼容）：`packages/shared/src/langfuse.ts` 把 executed nodes 组装成 trace + generation/span 事件，POST 到 v2 的 `/api/public/ingestion`（v2 无 OTLP 端点，这是 SDK 同款 REST 路径）；成功后把 trace_id（= runId）回填到 `run_node_spans.trace_id`
 - 开启方式（默认关）：在根 `.env` 填 `LANGFUSE_BASE_URL` / `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`（UI → Settings → API Keys 申请），重启 gateway
 

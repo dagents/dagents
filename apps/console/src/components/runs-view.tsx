@@ -50,6 +50,7 @@ import {
   rerunRunWarm,
   resumeRun,
   runCanvasHref,
+  runCostLabel,
   runSourceLabel,
   runStatusLabel,
   runStatusTone,
@@ -560,7 +561,7 @@ export function RunsView(): React.ReactElement {
                     <th>{t('所属工作流')}</th>
                     <th className="runs-col-source">{t('触发源')}</th>
                     <th className="runs-col-status">{t('状态')}</th>
-                    <th className="runs-col-duration">{t('耗时')}</th>
+                    <th className="runs-col-duration">{t('耗时 / 成本')}</th>
                     <th>{t('输入预览')}</th>
                     <th className="runs-col-error">{t('错误')}</th>
                     <th className="runs-col-actions">{t('操作')}</th>
@@ -581,6 +582,9 @@ export function RunsView(): React.ReactElement {
                     const warmFrom =
                       run.resumedFromRunId && !isResumed ? run.resumedFromRunId : null
                     const stopLabel = run.stopReason ? STOP_REASON_LABEL[run.stopReason] : undefined
+                    // 成本（案例盈利轮）：没有记账行 = 不渲染；有 token 但单价
+                    // 未知 = 标「未计价」（不冒充 $0）
+                    const costLabel = runCostLabel(run)
                     const busy = busyRunId === run.runId
                     return (
                       <tr
@@ -647,6 +651,19 @@ export function RunsView(): React.ReactElement {
                             : live
                               ? t('进行中…')
                               : '—'}
+                          {costLabel ? (
+                            <span
+                              className={`runs-cost${costLabel.unpriced ? ' unpriced' : ''}`}
+                              data-testid="runs-cost"
+                              title={
+                                costLabel.unpriced
+                                  ? t('有 token 用量但单价未知')
+                                  : t('成本按厂商上报金额或内置价格表估算')
+                              }
+                            >
+                              {costLabel.unpriced ? t(costLabel.text) : costLabel.text}
+                            </span>
+                          ) : null}
                         </td>
                         <td className="runs-cell runs-cell-input">
                           <span

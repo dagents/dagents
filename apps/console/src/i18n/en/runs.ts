@@ -153,4 +153,9 @@ export const runs: Record<string, string> = {
   '删除 Webhook？外部系统将无法再触发这个流程。':
     'Delete the webhook? External systems will no longer be able to trigger this flow.',
   '已删除 Webhook': 'Webhook deleted',
+
+  // ── 成本（案例盈利轮：每次运行的实测成本上表） ──
+  '耗时 / 成本': 'Duration / cost',
+  成本按厂商上报金额或内置价格表估算:
+    'Cost is the vendor-reported amount or an estimate from the built-in price table',
 }

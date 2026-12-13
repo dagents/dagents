@@ -21,6 +21,7 @@ import {
   mergeRunsNewestFirst,
   normalizeRunCheckpoint,
   normalizeRunItem,
+  runCostLabel,
   rerunRunWarm,
   resumeRun,
   runCanvasHref,
@@ -62,6 +63,9 @@ function row(partial: Partial<RunItem> & { runId: string }): RunItem {
     createdAt: '2026-11-01T00:00:00.000Z',
     resumedFromRunId: null,
     stopReason: null,
+    cost: null,
+    priced: null,
+    tokens: null,
     ...partial,
   }
 }
@@ -741,5 +745,40 @@ describe('stats / 单 run 动作', () => {
       status: 400,
       message: 'run rerun failed (400): invalid workflow id',
     })
+  })
+})
+
+describe('runCostLabel（案例盈利轮）', () => {
+  it('已计价 → 四位小数金额；未计价 → 「未计价」标记（i18n key）；没有记账行 → null', () => {
+    expect(runCostLabel({ cost: 0.06314, priced: true })).toEqual({
+      text: '$0.0631',
+      unpriced: false,
+    })
+    expect(runCostLabel({ cost: 0.0004, priced: true })).toEqual({
+      text: '$0.0004',
+      unpriced: false,
+    })
+    expect(runCostLabel({ cost: 0, priced: true })).toEqual({ text: '$0.0000', unpriced: false })
+    expect(runCostLabel({ cost: 0, priced: false })).toEqual({ text: '未计价', unpriced: true })
+    expect(runCostLabel({ cost: null, priced: null })).toBeNull()
+    expect(runCostLabel({ cost: 1.5, priced: null })).toBeNull()
+  })
+
+  it('normalizeRunItem 透传网关的账单字段（缺席取 null）', () => {
+    const item = normalizeRunItem({
+      runId: 'r1',
+      status: 'completed',
+      createdAt: '2026-11-01T00:00:00.000Z',
+      cost: 0.02,
+      priced: true,
+      tokens: 240,
+    })!
+    expect(item).toMatchObject({ cost: 0.02, priced: true, tokens: 240 })
+    const bare = normalizeRunItem({
+      runId: 'r2',
+      status: 'completed',
+      createdAt: '2026-11-01T00:00:00.000Z',
+    })!
+    expect(bare).toMatchObject({ cost: null, priced: null, tokens: null })
   })
 })

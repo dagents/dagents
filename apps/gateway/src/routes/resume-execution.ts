@@ -329,6 +329,8 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
       durationMs?: number
       resumedFrom?: string
       stopReason?: string | null
+      /** 本执行段的成本（USD）；runs.cost 按 run 累加各执行段。 */
+      cost?: number
     },
   ): Promise<void> => {
     await persistWorkflowRunRow({
@@ -343,7 +345,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
       startedAt: new Date(startedAt),
       finishedAt: new Date(),
       durationMs: extra?.durationMs ?? Date.now() - startedAt,
-      cost: 0,
+      cost: extra?.cost ?? 0,
       chatId: req.chatId || null,
       directoryId: req.directoryId ?? null,
       resumedFromRunId: extra?.resumedFrom ?? null,
@@ -430,6 +432,25 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         },
       )
 
+      /**
+       * 本执行段的用量入账（对齐 workflows.ts AD-3 路径）。续跑 / 应答 / 再挂起
+       * 每个执行段各记一条 usage_events。此前这里把 rollup 的包装对象
+       * （`{usage, cost, priced}`）当 usage 传——`hasTokens` 在顶层找不到
+       * 计数器，续跑段烧掉的 token **一条账都没记**（账单与谱系累计双双少记）。
+       */
+      const settleUsage = (): { cost: number } => {
+        const usageRollup = aggregateExecutedNodesUsage(result.executedNodes)
+        void recordUsageEvent({
+          source: 'workflow_run',
+          runId: req.runId,
+          flowId: req.flowId,
+          usage: usageRollup.usage,
+          cost: usageRollup.cost,
+          model: rollupPrimaryModel(result.executedNodes),
+        }).catch(() => {})
+        return { cost: usageRollup.cost ?? 0 }
+      }
+
       if (result.status === 'awaiting' && result.awaiting) {
         // 持久挂起（§6.3）：经钩子串行链写 awaiting —— 直连写会被在途波次
         // 快照（status=running）后发覆盖（RM-03 全量 e2e 实测竞态）。
@@ -437,7 +458,8 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         // 续跑/应答回流后再遇 HumanInput 属同一条持久 checkpoint 轨。
         const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
         checkpointHook.suspend({ ...result.awaiting, deadlineAt })
-        await persistRunRow('awaiting_input')
+        const suspendedUsage = settleUsage()
+        await persistRunRow('awaiting_input', { cost: suspendedUsage.cost })
         finalStatus = 'awaiting_input'
         notifyRunUpdated({ runId: req.runId, flowId: req.flowId, status: 'awaiting_input' })
         return
@@ -470,22 +492,14 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         }
         return Object.keys(modelsMap).length > 0 ? modelsMap : null
       })()
+      // 用量入账（本执行段）先于 runs 行落库：runs.cost 累加这一段的真实成本
+      const segmentUsage = settleUsage()
       await persistRunRow(runStatus, {
         output: result.finalOutput,
         durationMs: Date.now() - startedAt,
         stopReason: stopReason ?? null,
+        cost: segmentUsage.cost,
       })
-
-      // usage rollup（对齐 workflows.ts AD-3 路径）；model（R8 §3.6(c)）=
-      // rollup 主模型（用量最大节点的 resolvedModel）。
-      const usageRollup = aggregateExecutedNodesUsage(result.executedNodes)
-      void recordUsageEvent({
-        source: 'workflow_run',
-        runId: req.runId,
-        flowId: req.flowId,
-        usage: usageRollup as unknown as object,
-        model: rollupPrimaryModel(result.executedNodes),
-      }).catch(() => {})
     } catch (err) {
       log.error('resume execution crashed', { runId: req.runId, error: String(err) })
       const stopReason = classifyFailureReason(err)

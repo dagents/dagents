@@ -72,6 +72,15 @@ export function formatUsd(value: number | null | undefined): string {
 }
 
 /**
+ * 单次 run 的成本（案例盈利轮）：账单页的两位小数对单次运行太粗（一次
+ * LLM 调用常常是几美分）——百美元以下给四位小数，以上回落两位。
+ */
+export function formatUsdPrecise(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  return value >= 100 ? `$${value.toFixed(2)}` : `$${value.toFixed(4)}`
+}
+
+/**
  * Format a token count with k/M suffixes（12,340 → 「12.3k」）。0 → 「0」；
  * null/undefined → '—'.
  */

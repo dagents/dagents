@@ -75,6 +75,7 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
       finishedAt?: Date
       durationMs?: number
       tokens?: string | null
+      cost?: number | null
       error?: string | null
       input?: string | null
       output?: string | null
@@ -87,12 +88,13 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
         // started_at 保留首次值（running 行先落库的时间戳）。
         await runQuery(
           `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, node_type, status, started_at, finished_at, duration_ms, tokens, cost, error, input, output)
-           VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, NULL, $11, $12, $13)
+           VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $14::numeric, $11, $12, $13)
            ON CONFLICT (run_id, node_id) DO UPDATE SET
              status = EXCLUDED.status,
              finished_at = EXCLUDED.finished_at,
              duration_ms = EXCLUDED.duration_ms,
              tokens = COALESCE(EXCLUDED.tokens, run_node_spans.tokens),
+             cost = COALESCE(EXCLUDED.cost, run_node_spans.cost),
              error = EXCLUDED.error,
              input = COALESCE(EXCLUDED.input, run_node_spans.input),
              output = COALESCE(EXCLUDED.output, run_node_spans.output)`,
@@ -110,6 +112,7 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
             extra.error ?? null,
             extra.input ?? null,
             extra.output ?? null,
+            extra.cost ?? null,
           ],
         )
       } catch (err) {
@@ -227,6 +230,9 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
         finishedAt: finished,
         durationMs: Math.max(0, finished.getTime() - started.getTime()),
         tokens: en.tokens ? JSON.stringify(en.tokens) : null,
+        // 节点成本（案例盈利轮）：引擎从宿主上报的 usage.cost 透传；未计价
+        // / 缓存命中的种子节点为 null（不是本次新增花销）。
+        cost: typeof en.cost === 'number' && Number.isFinite(en.cost) ? en.cost : null,
         error: en.error ?? null,
         input: Object.keys(en.input ?? {}).length > 0 ? JSON.stringify(en.input) : null,
         output: outputJson,

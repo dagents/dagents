@@ -17,6 +17,8 @@ export type {
   IExecutedNode,
   IExecutionContext,
   ITokenUsage,
+  ITokenModelUsage,
+  ITokenCostBasis,
   PlatformAgentConfig,
   IChatMessage,
   IToolCall,
@@ -74,6 +76,8 @@ export { resolveVariables } from './utils/variables.js'
 // 2026-10-07 可恢复性地基：inputHash 单源（引擎种子校验与 gateway 暖缓存/
 // resume 校验共用，不得出现第二套 hash——PRD R2 风险条款）
 export { canonicalJson, computeInputHash, NON_DETERMINISTIC_KEYS } from './utils/input-hash.js'
+// 用量加总单源（节点内多次调用 / gateway run 级 rollup 共用；成本诚实传播规则见文件头）
+export { addTokenUsage, hasTokenCounters, tokenUsageCost } from './utils/token-usage.js'
 export { parseFlowData, flowDataSchema } from './utils/flow-data.js'
 export { findAgentReferences, isPlatformAgentNode, readNodeAgentId } from './utils/agent-refs.js'
 export {

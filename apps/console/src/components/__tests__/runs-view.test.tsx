@@ -46,6 +46,9 @@ function run(partial: Partial<RunItem> & { runId: string }, minute: number): Run
     createdAt: `2026-11-01T00:${String(minute).padStart(2, '0')}:00.000Z`,
     resumedFromRunId: null,
     stopReason: null,
+    cost: null,
+    priced: null,
+    tokens: null,
     ...partial,
   }
 }
@@ -609,5 +612,27 @@ describe('RunsView — §7 流程已删', () => {
     expect(gone.querySelector('a')).toBeNull()
     expect(within(gone).queryByRole('button', { name: '重跑' })).not.toBeInTheDocument()
     expect(within(gone).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RunsView — 成本（案例盈利轮：每次运行的实测成本上表）', () => {
+  it('已计价显示四位小数成本；有 token 但单价未知标「未计价」；没有记账行不渲染', async () => {
+    installFetch({
+      rows: [
+        run({ runId: 'r-priced', cost: 0.0631, priced: true, tokens: 1200 }, 59),
+        run({ runId: 'r-unpriced', cost: 0, priced: false, tokens: 55 }, 58),
+        run({ runId: 'r-bare', cost: null, priced: null, tokens: null }, 57),
+      ],
+    })
+    render(<RunsView />)
+    await screen.findByText('已加载 3 条')
+
+    expect(screen.getByRole('columnheader', { name: '耗时 / 成本' })).toBeInTheDocument()
+    const priced = within(row('r-priced')).getByTestId('runs-cost')
+    expect(priced).toHaveTextContent('$0.0631')
+    expect(within(row('r-unpriced')).getByTestId('runs-cost')).toHaveTextContent('未计价')
+    // 不冒充 $0：未计价不是零成本
+    expect(row('r-unpriced')).not.toHaveTextContent('$0.0000')
+    expect(row('r-bare').querySelector('[data-testid="runs-cost"]')).toBeNull()
   })
 })
