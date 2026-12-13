@@ -28,6 +28,7 @@ import teamCampusTwin from './team-campus-twin.json' with { type: 'json' }
 import teamLandingPageSprint from './team-landing-page-sprint.json' with { type: 'json' }
 import teamFullAgencyDiscovery from './team-full-agency-discovery.json' with { type: 'json' }
 import teamBookChapter from './team-book-chapter.json' with { type: 'json' }
+import caseWeeklyDeliverable from './case-weekly-deliverable.json' with { type: 'json' }
 import {
   isTemplateCategory,
   type FlowTemplateSpec,
@@ -54,6 +55,9 @@ const FILES: Array<{ slug: string; file: BuiltinFile }> = [
   { slug: 'docs-readme', file: docsReadme as BuiltinFile },
   { slug: 'translate-localize', file: translateLocalize as BuiltinFile },
   { slug: 'release-checklist', file: releaseChecklist as BuiltinFile },
+  // 案例盈利轮 R5：进化函数的参考案例（docs/case-profit.md）——按周交付的实证稿件。
+  // 排在通用模板末尾、团队剧本之前（团队剧本保持「最后 9 个」的既有约定）。
+  { slug: 'case-weekly-deliverable', file: caseWeeklyDeliverable as BuiltinFile },
   { slug: 'team-startup-mvp', file: teamStartupMvp as BuiltinFile },
   { slug: 'team-enterprise-feature', file: teamEnterpriseFeature as BuiltinFile },
   { slug: 'team-marketing-launch', file: teamMarketingLaunch as BuiltinFile },

@@ -18,6 +18,7 @@ import {
   type RunHistoryRow,
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
+import { getFlowEconomics } from '../repositories/flow-economics.repo.js'
 
 const log = createLogger({ svc: 'gateway:runs' })
 
@@ -167,6 +168,7 @@ runsRoutes.get('/stats', async (c) => {
  * 列表页 35 张卡片逐卡 `?flowId=` 懒加载是 N+1；徽章数据（最近一次状态 /
  * 次数 / 最近时间）应该一次请求拉齐。DISTINCT ON 单查询取每流最新一条
  * run，次数用子查询聚合。body: `{ flowIds: string[] }`（≤200 个）。
+ * 每行另带 `economics`（案例账本：成品率 / 单位成品成本；没有运行的流程不带）。
  */
 runsRoutes.post('/summary', async (c) => {
   let body: unknown
@@ -186,6 +188,9 @@ runsRoutes.post('/summary', async (c) => {
 
   try {
     const records = await summarizeRunsByFlow(flowIds)
+    // 案例账本（案例盈利轮 R5）：卡片面一眼可见的成品率 / 单位成品成本。
+    // 口径单源 flow-economics.repo（与 /workflows/:id/analytics 同一段 SQL）。
+    const economics = await getFlowEconomics(flowIds)
     const byFlow = new Map(
       records.map((r) => [
         r.flow_id,
@@ -195,6 +200,7 @@ runsRoutes.post('/summary', async (c) => {
           latestRunId: r.latest_run_id,
           latestRunAt: r.latest_at,
           runCount: Number(r.run_count),
+          ...(economics.has(r.flow_id) ? { economics: economics.get(r.flow_id) } : {}),
         },
       ]),
     )
@@ -207,6 +213,7 @@ runsRoutes.post('/summary', async (c) => {
             latestRunId: null,
             latestRunAt: null,
             runCount: 0,
+            ...(economics.has(id) ? { economics: economics.get(id) } : {}),
           },
       ),
     })

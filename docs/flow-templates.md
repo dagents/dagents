@@ -165,12 +165,26 @@ instantiate 返回 `{ flowId, members: [{persona, agentId?, degraded}] }`——
 
 每个内置模板同时是引擎能力的活文档；`builtin/README.md` 定义格式与 PR 规范。
 
-**现状（2026-11-29）**：通用内置模板已扩至 **10 个**——`dev` 4（dev-three-step / code-review-chain /
-refactor-plan / bug-triage）、`research` 2（research-fanout / tech-comparison）、`content` 3（content-pipeline /
-docs-readme / translate-localize）、`ops` 1（release-checklist）；另有 **9 个团队剧本**（`category: team`，id
-`builtin/team-*`：startup-mvp / enterprise-feature / marketing-launch / paid-media-takeover / product-discovery /
-campus-twin / landing-page-sprint / full-agency-discovery / book-chapter——末阶段节点标 `finalOutput: true`）。
-合计 **19 个**，清单以 `builtin/index.ts` 的 `FILES` 为准。团队剧本同样不依赖人格库：成员缺失的节点降级为 LLM。
+**现状（2026-12-14）**：通用内置模板共 **11 个**——`dev` 4（dev-three-step / code-review-chain /
+refactor-plan / bug-triage）、`research` 2（research-fanout / tech-comparison）、`content` 4（content-pipeline /
+docs-readme / translate-localize / **case-weekly-deliverable**）、`ops` 1（release-checklist）；另有 **9 个团队剧本**
+（`category: team`，id `builtin/team-*`：startup-mvp / enterprise-feature / marketing-launch / paid-media-takeover /
+product-discovery / campus-twin / landing-page-sprint / full-agency-discovery / book-chapter——末阶段节点标
+`finalOutput: true`）。合计 **20 个**，清单以 `builtin/index.ts` 的 `FILES` 为准。团队剧本同样不依赖人格库：
+成员缺失的节点降级为 LLM。
+
+**案例模板 `case-weekly-deliverable`「实证稿件 · 周更」**（案例盈利轮 R5，章程见 `docs/case-profit.md`）：
+进化函数的参考案例——调研取证（Trend Researcher）→ 撰稿（Content Creator）→ 事实核查（Research Synthesist）
+→ **交付整理**（确定性 `customFunction`，末阶段标 `finalOutput: true`，`run.output` 即终稿）→ 交付回复。三个
+Agent 阶段引用的人格都在内置库里，开箱不降级。
+「交付整理」是案例压力逼出来的一手：真机首期里核查员的输出是 2 万字符的**工作全文**——前 4 千字符是工具调用
+的过程叙述，稿子写了两遍（初版 + 最终版），后面还跟着 1.3 万字符核查说明；按周交付的付费稿件交出去前还得人工
+剪裁（值守时间）。约定核查员用「【终稿全文】/【核查说明】」标题分段，整形节点取**最后一个**终稿节，到下一个「非正文」标题为止
+（以「【」起头的标题，或标题里带「核查说明 / 对照表」）。两期真机里核查员两次偏离约定——终稿标题行被缩进
+（放进了代码块）、核查说明标题的括号写坏成「【核查说明**」——判定按去空白后的行、只看「【」起头，两种都收进
+了单测。找不到终稿节就原样返回全文（宁可带过程叙述，也不交出被截坏的稿子）。零 LLM 成本。
+它是把三轮进化串起来的活样本：配「定时」（开「错过的触发补跑一次」）即无人值守与准时；站外通知让人不必守着；
+流程卡片的「案例账本」直接读出成品率与每份成本。
 
 ## 7. 测试策略
 

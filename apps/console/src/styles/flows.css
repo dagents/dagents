@@ -32,6 +32,9 @@
 .flow-list-page .flow-info .nm { font-size: var(--text-md); font-weight: 600; color: var(--fg); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-list-page .flow-info .sub { font-size: var(--text-xs); color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .flow-list-page .flow-info .sub .mono { font-family: var(--font-mono); color: var(--meta); }
+/* 案例账本（2026-12-14）：卡片面的成品率 / 每份成本；成品率低于一半按警示色 */
+.flow-list-page .flow-info .sub .flow-ledger-chip { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.flow-list-page .flow-info .sub .flow-ledger-chip.is-low { color: var(--warn-text); }
 /* 删除 = 纯图标紧凑钮（2026-09-19）：28px 方形居中，去横向文字 padding。
    特异性须压过同文件 .flow-list-page .card-actions .btn-sm 的 12px 横向 padding
    （否则 28px 盒内只剩 2px 内容宽，图标被压成细条不可见）。 */

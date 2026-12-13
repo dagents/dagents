@@ -8,6 +8,20 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **案例账本：成品率 / 总花销 / 单位成品成本 / 浪费（2026-12-14，案例盈利轮 R5；章程 `docs/case-profit.md`）** —
+  R2 之后每次运行的成本可测，但「这条流水线出了几份、花了多少、每份多少钱、浪费了多少」仍要导出 `/runs` 行手算。
+  - `repositories/flow-economics.repo.ts` 口径单源：成品 = `completed` 的运行；成品率 = 成品 ÷ **已结束**运行（在途不计分母）；
+    总花销 = 已结束运行的账单（`usage_events`）之和，失败照算；单位成品成本 = 总花销 ÷ 成品数（没有成品 = null）；
+    浪费 = 非成品运行的花销；有未计价的运行时 `priced=false`（成本是下限）。试运行排除。
+  - 两个读面同一把尺子：`POST /api/v1/runs/summary` 每行新增 `economics`（流程卡片面「成品率 · 每份成本」），
+    `GET /api/v1/workflows/:id/analytics` 新增 `economics`（展开区「案例账本」明细，运行收尾即刷新）。
+  - 控制台：成品率低于一半按警示色；未计价时单位成本带「≥」并点名；在途运行单独说明。
+- **案例模板 `case-weekly-deliverable`「实证稿件 · 周更」**（`category: content`）——进化函数的参考案例：
+  调研取证（Trend Researcher）→ 撰稿（Content Creator）→ 事实核查（Research Synthesist）→ **交付整理**
+  （确定性 `customFunction`，`finalOutput`——`run.output` 是剪干净的终稿）→ 交付回复；三个人格都在内置库，
+  开箱不降级。内置模板合计 20 个。
+  - 「交付整理」来自真机首期的发现：核查员的输出是 2 万字符的工作全文（过程叙述 + 两版稿子 + 核查说明），
+    交付前要人工剪裁。约定「【终稿全文】/【核查说明】」标题分段，整形节点取最后一个终稿段；没有标记则原样返回。
 - **准时：调度唤醒补跑与重叠保护（2026-12-14，案例盈利轮 R4；真相源 `docs/background-workflows.md`）** —
   本机产品电脑会休眠：合盖过一夜，早上那次触发迟到超过宽限窗就被记成「停机期间错过，不补跑」，
   对按周期交付意味着那一期静默漏发；另一头，慢流程配高频 cron 会堆出并行的重复交付与双倍成本。

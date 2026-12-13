@@ -57,6 +57,13 @@ import { FlowRunsPanel } from '@/components/flow-runs-panel'
 import { SkeletonList } from '@/components/skeleton'
 import { useToast } from '@/components/toast'
 import { fetchDirectories, type Directory } from '@/lib/directories'
+import {
+  LOW_YIELD,
+  normalizeFlowEconomics,
+  unitCostLabel,
+  yieldPercent,
+  type FlowEconomics,
+} from '@/lib/flow-economics'
 import { type FlowSummary } from '@/lib/flows'
 import { truncateMiddle } from '@/lib/format'
 import { usePolling } from '@/lib/use-polling'
@@ -73,6 +80,8 @@ interface RunSummary {
   latestRunId: string | null
   latestRunAt: string | null
   runCount: number
+  /** 案例账本（案例盈利轮 R5）：卡片面的成品率 / 单位成品成本；没有运行的流程不带。 */
+  economics?: FlowEconomics
 }
 
 /** A single row in the gateway's `/api/v1/workflows` list response. */
@@ -364,7 +373,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
       })
       const json = (await res.json()) as { success?: boolean; data?: { summaries?: RunSummary[] } }
       if (json.success && json.data?.summaries) {
-        const next = Object.fromEntries(json.data.summaries.map((s) => [s.flowId, s]))
+        const next = Object.fromEntries(
+          (json.data.summaries as Array<RunSummary & { economics?: unknown }>).map((s) => {
+            const economics = normalizeFlowEconomics(s.economics)
+            return [s.flowId, { ...s, ...(economics ? { economics } : {}) }]
+          }),
+        )
         setRunSummaries(next)
         return json.data.summaries.some((s) => s.latestStatus === 'running')
       }
@@ -639,6 +653,38 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                               {f.latestRunId ? (
                                 <span className="chip chip-outline mono" title={f.latestRunId}>
                                   {truncateMiddle(f.latestRunId, 8)}
+                                </span>
+                              ) : null}
+                            </>
+                          )
+                        })()}
+                        {(() => {
+                          /* 案例账本（案例盈利轮 R5）：卡片面一眼可见的成品率与
+                             每份成本——「哪条流水线在烧钱」不必展开、不必导出手算。
+                             还没有已结束的运行时不显示（不把「还没跑」说成 0%）。 */
+                          const e = runSummaries[f.id]?.economics
+                          const rate = e ? yieldPercent(e) : null
+                          if (!e || rate === null) return null
+                          const unit = unitCostLabel(e)
+                          const unpricedTitle = e.priced
+                            ? undefined
+                            : t('{n} 次运行未计价——单位成本是下限', { n: e.unpricedRuns })
+                          return (
+                            <>
+                              <span
+                                className={`flow-ledger-chip${e.yieldRate! < LOW_YIELD ? ' is-low' : ''}`}
+                                data-testid="flow-card-yield"
+                                title={t('成品 = 完成的运行；成品率 = 成品 ÷ 已结束运行')}
+                              >
+                                {t('成品率 {rate}', { rate: `${rate}%` })}
+                              </span>
+                              {unit ? (
+                                <span
+                                  className="flow-ledger-chip"
+                                  data-testid="flow-card-unit-cost"
+                                  title={unpricedTitle ?? t('总花销 ÷ 成品数')}
+                                >
+                                  {t('{cost}/份', { cost: unit })}
                                 </span>
                               ) : null}
                             </>

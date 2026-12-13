@@ -62,7 +62,7 @@ test.describe('Flow Templates (spec-17)', () => {
       data: { templates: { id: string; source: string; category: string; nodeCount: number }[] }
     }
     const builtin = json.data.templates.filter((t) => t.source === 'builtin')
-    expect(builtin).toHaveLength(19)
+    expect(builtin).toHaveLength(20) // 10 通用 + 9 团队剧本 + 1 案例模板（R5）
 
     // 原有 10 个通用内置模板：顺序与分类不变。
     const general = builtin.filter((t) => t.category !== 'team')

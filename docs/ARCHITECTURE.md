@@ -92,6 +92,9 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 - **调度器**：启动即 tick 一次承接重启后的游标（停机期间错过的缺省不补跑；调度可声明
   `catch_up=run_once` 恢复后补跑一次、`overlap=skip` 上一轮没跑完就不叠新一轮），之后每
   `DAGENTS_SCHEDULER_TICK_MS`（默认 30s）；`DAGENTS_SCHEDULER_DISABLED=1` 关闭。
+- **案例账本**（2026-12-14）：`repositories/flow-economics.repo.ts` 一条 SQL 按流程聚合成品率 / 总花销 / 单位成品成本 / 浪费
+  （成品 = `completed`；分母 = 已结束运行；花销 = `usage_events` 求和；未计价点名）；`POST /api/v1/runs/summary`（卡片面）
+  与 `GET /api/v1/workflows/:id/analytics`（展开区）同源。口径章程 `docs/case-profit.md`。
 - **run 事件出口**（2026-12-14）：`DAGENTS_RUN_WEBHOOK_URL` 指向 HTTP 端点时，run 终态 / 待输入 / 定时触发没起来各 POST 一条 JSON（`lib/run-events-webhook.ts`，可选 HMAC 签名，落库之后组装载荷）；`lib/awaiting-reaper.ts` 每分钟把应答窗超时的挂起收敛为 failed。控制台侧通知链挂应用壳经通配订阅收任何 run 的帧。
 - **错误出口**：`DAGENTS_ERROR_WEBHOOK` 指向 HTTP 端点时，未捕获错误 POST 一条 JSON；
   未配置 = 显式 no-op。
@@ -127,7 +130,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 
 | 入口 | 做法 | 适合 |
 |---|---|---|
-| **模板中心**（流程页「从模板开始」） | 静态图：10 个通用内置 + 9 个团队剧本（`category: team`）+ 用户另存的模板；实例化时按人格名重绑（复用已启用 → 库内自动启用 → 缺失降级 LLM 节点） | 开箱即用的成熟剧本 |
+| **模板中心**（流程页「从模板开始」） | 静态图：11 个通用内置（含案例模板 `case-weekly-deliverable`）+ 9 个团队剧本（`category: team`）+ 用户另存的模板；实例化时按人格名重绑（复用已启用 → 库内自动启用 → 缺失降级 LLM 节点） | 开箱即用的成熟剧本 |
 | **智能体工厂** `/factory` | 圈人 + 任务 → LLM 产出协作方案（stages 引用 roster 短键）→ `compilePlanToFlow` 确定性编译 → 带反馈反复优化 | 专属协作流水线 |
 | **画布** | 手画，或工具栏「一句话生成」（`flow-generator.ts`，LLM 画图 + 一轮修复） | 任意流程起稿 |
 

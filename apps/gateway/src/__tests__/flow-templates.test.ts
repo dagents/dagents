@@ -182,7 +182,7 @@ describe('flow-templates routes（dev Postgres）', () => {
     return id
   }
 
-  it('GET / lists the builtin templates (10 + 9 team since 2026-11) with member availability', async () => {
+  it('GET / lists the builtin templates (10 + 9 team since 2026-11 + 1 case since R5) with member availability', async () => {
     process.env.DAGENTS_AGENT_LIBRARY_DIRS = fixtureRoot
     const res = await app.request('/api/v1/flow-templates')
     expect(res.status).toBe(200)
@@ -190,9 +190,9 @@ describe('flow-templates routes（dev Postgres）', () => {
       data: { templates: { id: string; source: string; category: string; nodeCount: number; agentRefs: { personaName: string | null; available: boolean }[] }[] }
     }
     const ids = json.data.templates.filter((t) => t.source === 'builtin').map((t) => t.id)
-    // 首三批保持顺序；2026-08-22 批次追加在后（共 10 个）；团队剧本（原团队
-    // 场景模板，2026-11 并入模板中心）排在最后 9 个。
-    expect(ids).toHaveLength(19)
+    // 首三批保持顺序；2026-08-22 批次追加在后（共 10 个）；案例模板（R5）第 11 个；
+    // 团队剧本（原团队场景模板，2026-11 并入模板中心）排在最后 9 个。
+    expect(ids).toHaveLength(20) // 10 通用 + 9 团队剧本 + 1 案例模板（R5）
     expect(ids.slice(0, 3)).toEqual(['builtin/dev-three-step', 'builtin/research-fanout', 'builtin/content-pipeline'])
     expect(ids.slice(3, 10)).toEqual([
       'builtin/code-review-chain',
@@ -203,7 +203,8 @@ describe('flow-templates routes（dev Postgres）', () => {
       'builtin/translate-localize',
       'builtin/release-checklist',
     ])
-    expect(ids.slice(10).every((id) => id.startsWith('builtin/team-'))).toBe(true)
+    expect(ids[10]).toBe('builtin/case-weekly-deliverable')
+    expect(ids.slice(11).every((id) => id.startsWith('builtin/team-'))).toBe(true)
     expect(json.data.templates.filter((t) => t.category === 'team')).toHaveLength(9)
     const dev = json.data.templates.find((t) => t.id === 'builtin/dev-three-step')!
     expect(dev.nodeCount).toBe(5)

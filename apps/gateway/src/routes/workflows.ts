@@ -50,6 +50,7 @@ import {
   type FlowRow,
 } from '../repositories/workflows.repo.js'
 import { getDirectoryPath } from '../repositories/directories.repo.js'
+import { emptyFlowEconomics, getFlowEconomics } from '../repositories/flow-economics.repo.js'
 import {
   getRunDeliverables,
   buildRunDeliverables,
@@ -1052,6 +1053,8 @@ workflowsRoutes.post('/:id/versions/:versionId/restore', async (c) => {
  * 数据全部来自既有 run_node_spans / runs（只读聚合，零新表）：
  *  - nodeTypes：每类节点的执行次数 / 失败率 / 平均与 P95 耗时 / token 总量
  *  - runs：最近 30 次运行的状态 / 耗时 / 成本 趋势
+ *  - economics：案例账本（案例盈利轮 R5）——成品率 / 总花销 / 单位成品成本 / 浪费，
+ *    口径单源 flow-economics.repo（与卡片面的 POST /runs/summary 同一段 SQL）
  */
 workflowsRoutes.get('/:id/analytics', async (c) => {
   const id = c.req.param('id')
@@ -1091,7 +1094,9 @@ workflowsRoutes.get('/:id/analytics', async (c) => {
         LIMIT 30`,
       [id],
     )
+    const economics = (await getFlowEconomics([id])).get(id) ?? emptyFlowEconomics()
     return ok(c, {
+      economics,
       nodeTypes: typeRows.map((r) => ({
         nodeType: r.node_type ?? 'unknown',
         executions: Number(r.executions),

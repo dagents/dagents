@@ -1,0 +1,145 @@
+{
+  "name": "实证稿件 · 周更",
+  "description": "按周交付的实证稿件：调研取证 → 撰稿 → 事实核查 → 交付整形，run.output 即可直接发出的终稿。配「定时」（如每周一 09:00，开「错过的触发补跑一次」）与站外通知即可无人值守；成品率与每份成本看流程卡片的案例账本。",
+  "icon": "📰",
+  "category": "content",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "本期选题",
+          "inputHint": "本期稿件的选题、交付对象与篇幅要求",
+          "inputExample": "选题：小团队用后台工作流做定时交付的真实收益。读者：技术团队负责人。篇幅：约 800 字，3 个可核验的案例。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "调研取证",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：围绕本期选题收集可核验的事实、数据与案例。每条证据写明来源（链接或出处）与日期，区分一手来源与转述；找不到可靠来源的说法明确标注「无来源」，不要编造。输出：8–12 条证据清单，每条附可信度（高 / 中 / 低）。"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "撰稿",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：只使用上游证据清单里的材料，写成一篇可交付稿件（标题、导语、正文三个小节、结语，约 800 字）。每个关键断言后用 [编号] 标注对应证据；证据不足的地方改写成留有余地的表述，不添加上游没有的事实。输出：稿件全文 + 断言—证据对照表。"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "事实核查",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：逐条核对上游稿件的断言—证据对照表——证据是否真实支持该断言、是否有多个断言依赖同一来源。只改写或删除站不住的断言，其余正文保持原样，不要重写整篇；给出核查说明（改了什么、为什么）。输出用 Markdown 一级标题分段，标题写成「【名称】」：`# 【终稿全文】` 下是终稿正文，`# 【核查说明】` 下是核查说明。"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 1440,
+          "y": 0
+        },
+        "data": {
+          "name": "customFunctionAgentflow",
+          "label": "交付整理",
+          "inputs": {
+            "code": "// 交付整形（确定性、零成本）：从「事实核查」的完整输出里切出终稿正文。\n// 约定：核查员用 Markdown 标题分节，节名写在「【…】」里；可能多轮修订，取\n// 最后一个「终稿」节。节的边界是它之后的第一个「非正文」标题——以「【」开头的\n// 标题（核查员偶尔会把括号写坏，如「【核查说明**」，只要以「【」起头就算），\n// 或标题里带「核查说明」「对照表」的。找不到终稿节就原样返回全文——宁可带着\n// 过程叙述，也不交出被截坏的稿子。\nconst text = String($inputText ?? '')\nconst lines = text.split('\\n')\nconst sections = []\nlines.forEach((line, i) => {\n  // 标题行可能被缩进（核查员把终稿放进代码块时如此）——按去空白后的行判定\n  const m = /^#{1,6}\\s+(.*\\S)\\s*$/.exec(line.trim())\n  if (!m) return\n  const title = m[1]\n  const bracketed = title.indexOf('【') === 0\n  sections.push({\n    i,\n    deliverable: /^【\\s*终稿/.test(title),\n    boundary: bracketed || /核查说明|对照表/.test(title),\n  })\n})\nlet start = -1\nfor (let k = sections.length - 1; k >= 0; k--) {\n  if (sections[k].deliverable) {\n    start = sections[k].i\n    break\n  }\n}\nif (start < 0) return text.trim()\nconst after = sections.find((s) => s.i > start && s.boundary)\nconst body = lines.slice(start + 1, after ? after.i : lines.length).join('\\n').trim()\nreturn body || text.trim()\n"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 1800,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "交付",
+          "content": "✅ 本期稿件已定稿——终稿即「交付整理」节点的产出（run.output）。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_2_node_3",
+        "source": "node_2",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_3_node_4",
+        "source": "node_3",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_4_node_6",
+        "source": "node_4",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_6_node_5",
+        "source": "node_6",
+        "target": "node_5"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Trend Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：围绕本期选题收集可核验的事实、数据与案例。每条证据写明来源（链接或出处）与日期，区分一手来源与转述；找不到可靠来源的说法明确标注「无来源」，不要编造。输出：8–12 条证据清单，每条附可信度（高 / 中 / 低）。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "Content Creator",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：只使用上游证据清单里的材料，写成一篇可交付稿件（标题、导语、正文三个小节、结语，约 800 字）。每个关键断言后用 [编号] 标注对应证据；证据不足的地方改写成留有余地的表述，不添加上游没有的事实。输出：稿件全文 + 断言—证据对照表。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Research Synthesist",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：逐条核对上游稿件的断言—证据对照表——证据是否真实支持该断言、是否有多个断言依赖同一来源。只改写或删除站不住的断言，其余正文保持原样，不要重写整篇；给出核查说明（改了什么、为什么）。输出用 Markdown 一级标题分段，标题写成「【名称】」：`# 【终稿全文】` 下是终稿正文，`# 【核查说明】` 下是核查说明。"
+    }
+  ]
+}

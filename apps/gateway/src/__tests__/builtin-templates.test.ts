@@ -5,6 +5,8 @@
  * provider), and parameterized templates must surface their `{{var}}` params.
  */
 import { describe, it, expect } from 'vitest'
+import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { validateFlowTopology, readNodePermission, PERMISSION_FIELDS } from '@dagents/workflow'
 import { BUILTIN_FLOW_TEMPLATES } from '../flow-templates/builtin/index.js'
 import { scanTemplateParams } from '../flow-template-pipeline.js'
@@ -217,6 +219,108 @@ describe('team templates（原团队场景模板 → 内置模板数据）', () 
       })
       expect(new Set(positions).size, tpl.id).toBe(positions.length)
     }
+  })
+})
+
+/**
+ * 案例模板（案例盈利轮 R5，docs/case-profit.md）：进化函数的参考案例——按周交付的
+ * 实证稿件。它要开箱即用（引用的人格都在内置库里，不降级），且交付物是真实产出
+ * （run.output = 事实核查后的终稿）。
+ */
+describe('案例模板：实证稿件 · 周更', () => {
+  const tpl = () => byIdHelper('builtin/case-weekly-deliverable')
+  const nodeData = () =>
+    tpl().flowData.nodes.map(
+      (n) => n.data as { name: string; label?: string; finalOutput?: boolean },
+    )
+
+  it('以 content 类入库：调研取证 → 撰稿 → 事实核查 → 交付整理 → 交付', () => {
+    expect(tpl().category).toBe('content')
+    expect(nodeData().map((d) => d.label)).toEqual([
+      '本期选题',
+      '调研取证',
+      '撰稿',
+      '事实核查',
+      '交付整理',
+      '交付',
+    ])
+    // 只有「交付整理」标 finalOutput——run.output 是剪干净的终稿，不是核查员的
+    // 工作全文（过程叙述 + 两版稿子 + 核查说明），也不是「已完成」文案
+    expect(
+      nodeData()
+        .filter((d) => d.finalOutput === true)
+        .map((d) => d.label),
+    ).toEqual(['交付整理'])
+  })
+
+  it('交付整理是确定性的：取最后一个「终稿」节；没有标记就原样返回全文', () => {
+    const shaper = tpl().flowData.nodes.find((n) => n.id === 'node_6')!
+    const data = shaper.data as { name: string; inputs: { code: string } }
+    expect(data.name).toBe('customFunctionAgentflow')
+    expect(data.inputs.code).not.toContain('$exec') // 纯字符串整形，不声明命令通道
+    // 与 worker 同款包装（user-code-exec.ts）
+    const fn = new Function('$input', '$inputText', '$flow', '$exec', data.inputs.code)
+    const run = (text: string): unknown => fn(text, text, { state: {} }, undefined)
+
+    // 真机形态（案例盈利轮 R5 两期实测的偏差都收进来）：过程叙述 + 初版终稿 +
+    // 对照表 + 核查说明 + 最终版终稿（标题行被缩进——核查员把稿子放进了代码块）
+    // + 最终核查说明（标题的括号写坏了：「【核查说明**」）
+    const transcript = [
+      '我先把核对工作做实。**🌐 Built-in Tool: webReader**',
+      '*Executing on server...*',
+      '# 【终稿全文】',
+      '初版稿子。',
+      '# 【修订版断言—证据对照表】',
+      '- A1',
+      '# 【核查说明】',
+      '第一轮说明。',
+      '                                                # 【终稿全文（最终版）】',
+      '## 稿件标题',
+      '',
+      '终稿正文第一段。',
+      '',
+      '终稿正文第二段。',
+      '# 【修订版断言—证据对照表（最终）**',
+      '- A1 修订',
+      '## 一、核查方法与边界',
+      '最终说明。',
+    ].join('\n')
+    expect(run(transcript)).toBe('## 稿件标题\n\n终稿正文第一段。\n\n终稿正文第二段。')
+    // 没有标记 → 原样返回（不交出被截坏的稿子）
+    expect(run('没有分段的全文')).toBe('没有分段的全文')
+    // 终稿在最后一段（后面没有别的标题）
+    expect(run('过程\n## 【终稿】\n正文')).toBe('正文')
+  })
+
+  it('三个阶段引用的人格都在内置人格库里（开箱即用不降级），任务与节点指令一致', () => {
+    const libraryDir = fileURLToPath(new URL('../../builtin-library', import.meta.url))
+    const names = new Set(
+      readdirSync(libraryDir, { recursive: true })
+        .filter((f): f is string => typeof f === 'string' && f.endsWith('.md'))
+        .map((f) =>
+          /^name:\s*(.+)$/m.exec(readFileSync(`${libraryDir}/${f}`, 'utf8'))?.[1]?.trim(),
+        ),
+    )
+    const refs = tpl().agentRefs
+    expect(refs.map((r) => r.personaName)).toEqual([
+      'Trend Researcher',
+      'Content Creator',
+      'Research Synthesist',
+    ])
+    for (const ref of refs) {
+      expect(names.has(ref.personaName!), String(ref.personaName)).toBe(true)
+      const node = tpl().flowData.nodes.find((n) => n.id === ref.nodeId)!
+      const inputs = (node.data as { inputs?: { systemPrompt?: string } }).inputs
+      expect(inputs?.systemPrompt).toBe(ref.task)
+    }
+  })
+
+  it('带运行输入引导；说明里点明定时与账本（案例的三件事：无人值守、准时、可算账）', () => {
+    const start = nodeData()[0] as { inputHint?: string; inputExample?: string }
+    expect(start.inputHint).toBeTruthy()
+    expect(start.inputExample).toContain('选题')
+    expect(tpl().description).toContain('定时')
+    expect(tpl().description).toContain('案例账本')
   })
 })
 
