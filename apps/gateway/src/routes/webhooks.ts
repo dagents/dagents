@@ -15,6 +15,12 @@
  *   - 未知 token 与停用的钩子都拿不到流程信息：未知 → 404；停用 → 409。
  *   - 请求体上限 64KB（413）；调用方不能指定运行目录——目录只取钩子配置。
  *   - 起跑经与手动运行相同的入口（并发闸 / 拓扑预检照常，429 / 422 原样透传）。
+ *   - **起跑前护栏**（案例盈利轮 R6，lib/webhook-guard.ts）：外部系统的投递是
+ *     at-least-once，每次重复都是一轮完整运行。带投递标识的请求
+ *     （`Idempotency-Key`，或 GitHub / GitLab 的 delivery 头）在窗口内重复到达
+ *     → 返回第一次的 runId + `replayed: true`，不再起跑；每个钩子每分钟至多 N 次
+ *     起跑（`DAGENTS_WEBHOOK_RATE_PER_MINUTE`，默认 30，0 = 关闭），超出 → 429 +
+ *     `Retry-After`。被幂等挡下的回放不占限流额度。
  *
  * 输入映射（对外可预测的契约）：请求体是 JSON 对象且带字符串 `input`
  * → 用它作为运行输入；否则请求体原文（字符串）整体作为运行输入——
@@ -35,6 +41,7 @@ import {
 } from '../repositories/flow-triggers.repo.js'
 import { generateWebhookToken, hashWebhookToken } from '../lib/run-triggers.js'
 import { triggerRun } from '../lib/run-trigger-fire.js'
+import { deliveryKey, webhookGuard, webhookRatePerMinute } from '../lib/webhook-guard.js'
 import { declareCounter } from '../lib/metrics.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 
@@ -50,6 +57,12 @@ export const webhookRequestsTotal = declareCounter(
   'dagents_webhook_requests_total',
   'Inbound webhook triggers by HTTP status class',
   ['status'],
+)
+
+/** 被幂等挡下的重复投递数（没有起跑，返回了第一次的 runId）。 */
+export const webhookReplaysTotal = declareCounter(
+  'dagents_webhook_replays_total',
+  'Inbound webhook deliveries deduplicated by delivery id (no new run started)',
 )
 
 const iso = (d: Date | null | undefined): string | null =>
@@ -145,6 +158,18 @@ webhookRoutes.delete('/:id/webhook', async (c) => {
   return ok(c, { flowId, deleted: true })
 })
 
+/** 入站请求被拒（运行门裁决 / 限流）：带 HTTP 状态与可选响应头。 */
+class WebhookRejected extends Error {
+  constructor(
+    readonly status: ContentfulStatusCode,
+    message: string,
+    readonly headers: Record<string, string> = {},
+  ) {
+    super(message)
+    this.name = 'WebhookRejected'
+  }
+}
+
 /** 请求体 → 运行输入（见文件头「输入映射」）。 */
 export function webhookBodyToInput(raw: string): unknown {
   const text = raw.trim()
@@ -182,30 +207,58 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
     if (Number.isFinite(declared) && declared > WEBHOOK_MAX_BODY_BYTES) {
       return finish(413, { error: `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）` })
     }
-    const raw = await c.req.text()
-    if (raw.length > WEBHOOK_MAX_BODY_BYTES) {
-      return finish(413, { error: `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）` })
-    }
 
-    const result = await triggerRun({
-      flowId: hook.flow_id,
-      source: 'webhook',
-      input: webhookBodyToInput(raw),
-      directoryId: hook.directory_id,
-    })
-    await touchWebhook(hook.id, new Date()).catch(() => {})
-    if (!result.ok) {
-      // 运行门的裁决原样透传（422 结构非法 / 429 并发满 / 404 流程已删）。
-      log.warn('webhook run rejected', {
+    // 起跑前护栏（案例盈利轮 R6）：限流 → 读体 → 起跑。整段作为幂等任务——
+    // 带同一个投递标识的重复请求（含并发到达的）汇到同一次起跑上。
+    const guard = webhookGuard()
+    const startRun = async (): Promise<string> => {
+      const gate = guard.rate.take(hook.id)
+      if (!gate.ok) {
+        throw new WebhookRejected(
+          429,
+          `触发过于频繁（该 Webhook 每分钟至多 ${webhookRatePerMinute()} 次），请 ${gate.retryAfterSec} 秒后重试`,
+          { 'retry-after': String(gate.retryAfterSec) },
+        )
+      }
+      const raw = await c.req.text()
+      if (raw.length > WEBHOOK_MAX_BODY_BYTES) {
+        throw new WebhookRejected(413, `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）`)
+      }
+      const result = await triggerRun({
         flowId: hook.flow_id,
-        status: result.status,
-        error: result.error,
+        source: 'webhook',
+        input: webhookBodyToInput(raw),
+        directoryId: hook.directory_id,
       })
-      return finish(result.status as ContentfulStatusCode, { error: result.error })
+      await touchWebhook(hook.id, new Date()).catch(() => {})
+      if (!result.ok) {
+        // 运行门的裁决原样透传（422 结构非法 / 429 并发满 / 404 流程已删）。
+        log.warn('webhook run rejected', {
+          flowId: hook.flow_id,
+          status: result.status,
+          error: result.error,
+        })
+        throw new WebhookRejected(result.status as ContentfulStatusCode, result.error)
+      }
+      log.info('webhook run started', { flowId: hook.flow_id, runId: result.runId })
+      return result.runId
     }
-    log.info('webhook run started', { flowId: hook.flow_id, runId: result.runId })
-    return finish(202, { data: { runId: result.runId } })
+    // 起跑失败（被运行门拒绝 / 限流 / 异常）在幂等表里不留痕：发送方的下一次
+    // 重试是一次真正的重试（deduper.run 在 task 抛错时删掉占位）。
+    const key = deliveryKey((name) => c.req.header(name))
+    const { runId, replayed } = key
+      ? await guard.dedupe.run(key, startRun)
+      : await startRun().then((id) => ({ runId: id, replayed: false }))
+    if (replayed) {
+      log.info('webhook delivery replayed', { flowId: hook.flow_id, runId })
+      webhookReplaysTotal.inc()
+    }
+    return finish(202, { data: { runId, ...(replayed ? { replayed: true } : {}) } })
   } catch (err) {
+    if (err instanceof WebhookRejected) {
+      for (const [name, value] of Object.entries(err.headers)) c.header(name, value)
+      return finish(err.status, { error: err.message })
+    }
     log.error('webhook trigger failed', { error: String(err) })
     return finish(502, { error: 'webhook trigger failed' })
   }

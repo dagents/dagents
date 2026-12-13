@@ -8,6 +8,17 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **入站 Webhook 起跑前护栏：重复投递只起跑一次 + 每钩子限流（2026-12-14，案例盈利轮 R6）** —
+  外部系统的投递是 at-least-once：超时重试、并行重发都会让同一个事件 POST 好几次，每次重复都是
+  一轮完整的 CLI 运行（重复交付 + 成倍成本）。
+  - `lib/webhook-guard.ts`：带投递标识的请求（`Idempotency-Key`，或 GitHub / GitLab 的 delivery 头）
+    在窗口内（1 小时，进程内、有界）重复到达 → `202 { runId, replayed: true }`，不再起跑；并发到达的
+    同一投递汇到同一次起跑；起跑被运行门拒绝不留幂等痕迹（下一次重试是真正的重试）。
+  - 限流：每个钩子每分钟至多 `DAGENTS_WEBHOOK_RATE_PER_MINUTE`（默认 30，0 = 关闭）次起跑，超出 →
+    429 + `Retry-After`；回放不占额度。指标 `dagents_webhook_replays_total`。
+  - 控制台「Webhook」对话框的 curl 示例带上 `Idempotency-Key`，并说明重复投递保护。
+  - 未做：按钩子可选的 HMAC 签名校验（见 `docs/background-workflows.md` 已知取舍）。
+  - 顺带补齐 17 号 e2e 对第 20 个内置模板（案例模板）的目录 / 分类断言。
 - **案例账本：成品率 / 总花销 / 单位成品成本 / 浪费（2026-12-14，案例盈利轮 R5；章程 `docs/case-profit.md`）** —
   R2 之后每次运行的成本可测，但「这条流水线出了几份、花了多少、每份多少钱、浪费了多少」仍要导出 `/runs` 行手算。
   - `repositories/flow-economics.repo.ts` 口径单源：成品 = `completed` 的运行；成品率 = 成品 ÷ **已结束**运行（在途不计分母）；

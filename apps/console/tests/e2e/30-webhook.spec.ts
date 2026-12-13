@@ -141,4 +141,57 @@ test.describe('画布「Webhook」对话框（WB）', () => {
     expect(on.status()).toBe(202)
     ctx.runIds.push(((await on.json()) as { data: { runId: string } }).data.runId)
   })
+
+  test('WB-03: duplicate deliveries (same Idempotency-Key) start the flow once and replay the first runId', async ({
+    page,
+    request,
+  }) => {
+    const dialog = await openWebhookDialog(page)
+    page.once('dialog', (dialogEvent) => void dialogEvent.accept())
+    await dialog.getByTestId('webhook-rotate').click()
+    const path = await readRevealedPath(dialog)
+    // 对话框把幂等键写进 curl 示例并说明重复投递保护
+    await expect(dialog.getByTestId('webhook-curl')).toContainText('Idempotency-Key')
+    await expect(dialog.getByTestId('webhook-guard-note')).toContainText('只起跑一次')
+
+    const key = `e2e-delivery-${Date.now().toString(36)}`
+    const first = await request.post(`${GATEWAY_BASE}${path}`, {
+      headers: { 'idempotency-key': key },
+      data: { input: 'webhook-e2e-idempotent' },
+    })
+    expect(first.status()).toBe(202)
+    const firstBody = (await first.json()) as { data: { runId: string; replayed?: boolean } }
+    expect(firstBody.data.replayed).toBeUndefined()
+    ctx.runIds.push(firstBody.data.runId)
+
+    // 发送方重试：同一个键 → 同一个 runId，没有起新运行
+    const retry = await request.post(`${GATEWAY_BASE}${path}`, {
+      headers: { 'Idempotency-Key': key },
+      data: { input: 'webhook-e2e-idempotent' },
+    })
+    expect(retry.status()).toBe(202)
+    expect(((await retry.json()) as { data: { runId: string; replayed?: boolean } }).data).toEqual({
+      runId: firstBody.data.runId,
+      replayed: true,
+    })
+
+    // 不同的投递各起各的
+    const other = await request.post(`${GATEWAY_BASE}${path}`, {
+      headers: { 'Idempotency-Key': `${key}-other` },
+      data: { input: 'webhook-e2e-other' },
+    })
+    expect(other.status()).toBe(202)
+    const otherBody = (await other.json()) as { data: { runId: string } }
+    expect(otherBody.data.runId).not.toBe(firstBody.data.runId)
+    ctx.runIds.push(otherBody.data.runId)
+
+    // 重试没有起新运行：带这份输入的 run 只有一条
+    const list = await request.get(`/api/runs?flowId=${flowId}&limit=50`)
+    const rows = ((await list.json()) as { data: Array<{ runId: string; inputPreview: unknown }> })
+      .data
+    const delivered = rows.filter((r) =>
+      JSON.stringify(r.inputPreview).includes('webhook-e2e-idempotent'),
+    )
+    expect(delivered.map((r) => r.runId)).toEqual([firstBody.data.runId])
+  })
 })

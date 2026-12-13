@@ -53,7 +53,7 @@ test.describe('Flow Templates (spec-17)', () => {
     }
   })
 
-  test('catalogue lists the ten builtin templates plus the nine team ones (category: team)', async ({
+  test('catalogue lists the builtin templates (10 general + case template + 9 team ones)', async ({
     request,
   }) => {
     const res = await request.get('/api/flow-templates')
@@ -64,16 +64,17 @@ test.describe('Flow Templates (spec-17)', () => {
     const builtin = json.data.templates.filter((t) => t.source === 'builtin')
     expect(builtin).toHaveLength(20) // 10 通用 + 9 团队剧本 + 1 案例模板（R5）
 
-    // 原有 10 个通用内置模板：顺序与分类不变。
+    // 原有 10 个通用内置模板顺序与分类不变；案例模板（R5）排在通用模板末尾。
     const general = builtin.filter((t) => t.category !== 'team')
     expect(general.map((t) => t.id)).toEqual([
       'builtin/dev-three-step', 'builtin/research-fanout', 'builtin/content-pipeline',
       'builtin/code-review-chain', 'builtin/refactor-plan', 'builtin/bug-triage',
       'builtin/tech-comparison', 'builtin/docs-readme', 'builtin/translate-localize',
-      'builtin/release-checklist',
+      'builtin/release-checklist', 'builtin/case-weekly-deliverable',
     ])
     expect(general.map((t) => t.category)).toEqual([
       'dev', 'research', 'content', 'dev', 'dev', 'dev', 'research', 'content', 'content', 'ops',
+      'content',
     ])
 
     // 团队场景并入：id = builtin/team-<slug>、分类 team、与其余内置同列表同形状。
@@ -249,13 +250,13 @@ test.describe('Flow Templates (spec-17)', () => {
     for (const label of ['开发', '调研', '内容', '运维', '团队']) {
       await expect(chips.getByRole('tab', { name: new RegExp(`^${label}`) })).toBeVisible()
     }
-    await expect(cards).toHaveCount(19)
+    await expect(cards).toHaveCount(20)
 
     // 每类卡片数与目录一致，卡片 meta 行自报所属分类
     const expected: Array<[string, number]> = [
       ['开发', 4],
       ['调研', 2],
-      ['内容', 3],
+      ['内容', 4],
       ['运维', 1],
       ['团队', 9],
     ]

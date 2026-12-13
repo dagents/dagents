@@ -124,6 +124,15 @@ nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`�
 - **请求体上限 64KB**（413）。
 - **起跑**：`202 { runId }`；运行门的裁决原样透传（404 / 422 / 429）。没有重试、没有
   排队——并发满时调用方拿到 429，由调用方决定是否重试。
+- **重复投递只起跑一次**（案例盈利轮 R6，`lib/webhook-guard.ts`）：外部系统的投递是
+  at-least-once，每次重复都是一轮完整的 CLI 运行。请求带投递标识——通用的
+  `Idempotency-Key`，或 GitHub / GitLab 重试时带的 `X-GitHub-Delivery` /
+  `X-Gitlab-Event-UUID`——时，窗口内（1 小时）重复到达返回第一次的 runId 并带
+  `replayed: true`，不再起跑；并发到达的同一个投递汇到同一次起跑。起跑被运行门拒绝
+  不留幂等痕迹，发送方的下一次重试是一次真正的重试。没有标识的请求各起各的。
+- **每个钩子每分钟至多 N 次起跑**（`DAGENTS_WEBHOOK_RATE_PER_MINUTE`，默认 30，0 =
+  关闭）：超出 → 429 + `Retry-After`。失控的发送方（或泄漏的地址）烧不掉整晚 CLI
+  预算；被幂等挡下的回放不占额度。
 
 ### API（`/api/v1`）
 
@@ -132,7 +141,7 @@ nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`�
 | GET | `/workflows/:id/webhook` | `{ webhook }`，未配置为 null |
 | PUT | `/workflows/:id/webhook` | `{ enabled, directoryId?, rotate? }` → `{ webhook }`；`token`/`path` 仅在新建或 rotate 时返回 |
 | DELETE | `/workflows/:id/webhook` | |
-| POST | `/hooks/:token` | 外部入口 → 202 `{ runId }` |
+| POST | `/hooks/:token` | 外部入口 → 202 `{ runId, replayed? }`（`replayed: true` = 窗口内的重复投递，复用了第一次的 runId） |
 
 钩子对象：`{ flowId, enabled, directoryId, lastTriggeredAt, createdAt, updatedAt,
 token?, path? }`。`path` 是相对网关的路径，控制台不知道网关对外的地址（本机默认
@@ -141,8 +150,10 @@ token?, path? }`。`path` 是相对网关的路径，控制台不知道网关对
 ```bash
 curl -X POST http://127.0.0.1:8080/api/v1/hooks/<token> \
   -H 'content-type: application/json' \
+  -H 'Idempotency-Key: <事件唯一 ID>' \
   -d '{"input":"把这份周报整理成三条要点：…"}'
 # → {"success":true,"data":{"runId":"…"}}
+# 同一个 Idempotency-Key 再发一次 → {"success":true,"data":{"runId":"同一个","replayed":true}}
 ```
 
 ## 运行中心（`/runs`）
@@ -266,6 +277,7 @@ export function verify(req, rawBody) {
 | `DAGENTS_RUN_WEBHOOK_URL` | 未设 | 站外 run 事件出口（未设 = 关闭）；见上文「通知的两半」 |
 | `DAGENTS_RUN_WEBHOOK_SECRET` | 未设 | 设了即对站外事件体做 HMAC-SHA256 签名 |
 | `DAGENTS_AWAITING_REAP_INTERVAL_MS` | `60000` | 应答窗超时收敛的扫描间隔（下限 5000） |
+| `DAGENTS_WEBHOOK_RATE_PER_MINUTE` | `30` | 每个入站 Webhook 每分钟的起跑上限（超出 429 + `Retry-After`）；0 = 关闭 |
 
 ## 已知取舍
 
@@ -282,6 +294,11 @@ export function verify(req, rawBody) {
 - **cron 只到分钟精度**；秒级与年份字段不支持（`croner` 的五字段模式）。
 - **入站 Webhook 不做签名校验**（HMAC、时间戳防重放）。token 是高熵随机值且只走 sha-256，
   对本机模式够用；对外暴露且载荷敏感时应在反向代理层加签。（出站事件可选签名，见上文。）
+  案例盈利轮 R6 原计划包含「按钩子可选的 HMAC 签名」，本轮只落了幂等与限流——签名
+  需要：`flow_webhooks` 加密存密钥（AES-GCM，同 LLM Provider key）、入站校验
+  `X-Dagents-Signature` + 时间戳、对话框的设置 / 轮换界面；尚未动工。
+- **幂等表是进程内的**（有界，默认 1 万条 / 1 小时）：重启即忘。重试风暴发生在秒到
+  分钟级，单网关进程够用；跨重启的重复挡不住。多实例部署下各实例各记各的。
 - **站外事件是至多一次语义**：进程在投递途中退出会丢事件，重试又可能重复——接收端按
   `runId + status` 去重；需要更强保证的调用方以 `runs` 表为准。
 - **调度/webhook 行随流程删除级联**（外键 `ON DELETE CASCADE`）；历史 run 行不受影响
@@ -296,6 +313,8 @@ export function verify(req, rawBody) {
   补跑与重叠保护，28 例）、
   `runs-page.test.ts`（运行页数据面 8 例）、`run-notify-ws.test.ts`（通配订阅与停机帧）、
   `run-events-webhook.test.ts`（投递语义 / 签名 / 载荷终值 16 例）、`awaiting-reaper.test.ts`
-  （应答窗超时收敛 4 例）、`run-events-routes.test.ts`。
+  （应答窗超时收敛 4 例）、`run-events-routes.test.ts`、`webhook-guard.test.ts`（投递标识 /
+  幂等 / 限流的纯函数与进程内结构，11 例）、`webhook-guard-routes.test.ts`（真库 + 直连：
+  重复投递只起跑一次、回放不占额度、429 + Retry-After、起跑失败不留幂等痕迹，5 例）。
 - e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule`（含 SC-03 交付策略
-  真库往返与清单行标签）/ `30-webhook`。
+  真库往返与清单行标签）/ `30-webhook`（含 WB-03 重复投递只起跑一次）。

@@ -301,7 +301,9 @@ export function buildWebhookCurl(
 ): string {
   const base = origin.trim().replace(/\/+$/, '')
   const url = path.startsWith('http://') || path.startsWith('https://') ? path : `${base}${path}`
-  return `curl -X POST ${url} -H 'content-type: application/json' -d '{"input":"…"}'`
+  // Idempotency-Key（案例盈利轮 R6）：外部系统的投递是 at-least-once，重试带同一个键
+  // 只起跑一次——示例里直接给出这个头，让调用方照着写就不会重复交付。
+  return `curl -X POST ${url} -H 'content-type: application/json' -H 'Idempotency-Key: <事件唯一 ID>' -d '{"input":"…"}'`
 }
 
 /** 边界归一：网关 schedule 行 → FlowSchedule（字段缺席取空值，布尔强制归一）。 */

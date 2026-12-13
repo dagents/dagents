@@ -164,7 +164,7 @@ describe('WebhookDialog — §2 首次启用 = 铸 token', () => {
     expect(screen.getByTestId('webhook-path')).toHaveTextContent('/api/v1/hooks/TOKEN-0001')
     const curl = screen.getByTestId('webhook-curl').textContent ?? ''
     expect(curl).toBe(
-      `curl -X POST http://127.0.0.1:8080/api/v1/hooks/TOKEN-0001 -H 'content-type: application/json' -d '{"input":"…"}'`,
+      `curl -X POST http://127.0.0.1:8080/api/v1/hooks/TOKEN-0001 -H 'content-type: application/json' -H 'Idempotency-Key: <事件唯一 ID>' -d '{"input":"…"}'`,
     )
     expect(within(reveal).getByRole('alert')).toHaveTextContent('只显示这一次')
     expect(within(reveal).getByText(/本机默认 http:\/\/127\.0\.0\.1:8080/)).toBeInTheDocument()
@@ -287,7 +287,7 @@ describe('WebhookDialog — §7 删除 / §8 复制', () => {
     await screen.findByTestId('webhook-reveal')
     await user.click(screen.getByRole('button', { name: '复制 curl 示例' }))
     expect(writeText).toHaveBeenCalledWith(
-      `curl -X POST http://127.0.0.1:8080/api/v1/hooks/TOKEN-0001 -H 'content-type: application/json' -d '{"input":"…"}'`,
+      `curl -X POST http://127.0.0.1:8080/api/v1/hooks/TOKEN-0001 -H 'content-type: application/json' -H 'Idempotency-Key: <事件唯一 ID>' -d '{"input":"…"}'`,
     )
     expect(screen.getByRole('button', { name: '已复制' })).toBeInTheDocument()
   })

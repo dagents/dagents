@@ -303,6 +303,11 @@ function WebhookDialogBody({
                 <pre className="wh-curl">
                   <code data-testid="webhook-curl">{curl}</code>
                 </pre>
+                <div className="wh-hint" data-testid="webhook-guard-note">
+                  {t(
+                    '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429。',
+                  )}
+                </div>
                 <div className="wh-reveal-actions">
                   <button
                     type="button"

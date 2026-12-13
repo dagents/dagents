@@ -169,10 +169,10 @@ describe('纯函数', () => {
 
   it('buildWebhookCurl：path 拼到本机默认网关地址上；绝对 URL 原样；origin 尾斜杠归一', () => {
     expect(buildWebhookCurl('/api/v1/hooks/ABC')).toBe(
-      `curl -X POST ${DEFAULT_GATEWAY_ORIGIN_HINT}/api/v1/hooks/ABC -H 'content-type: application/json' -d '{"input":"…"}'`,
+      `curl -X POST ${DEFAULT_GATEWAY_ORIGIN_HINT}/api/v1/hooks/ABC -H 'content-type: application/json' -H 'Idempotency-Key: <事件唯一 ID>' -d '{"input":"…"}'`,
     )
     expect(buildWebhookCurl('/api/v1/hooks/ABC', 'https://gw.example.com/')).toBe(
-      `curl -X POST https://gw.example.com/api/v1/hooks/ABC -H 'content-type: application/json' -d '{"input":"…"}'`,
+      `curl -X POST https://gw.example.com/api/v1/hooks/ABC -H 'content-type: application/json' -H 'Idempotency-Key: <事件唯一 ID>' -d '{"input":"…"}'`,
     )
     expect(
       buildWebhookCurl('http://other:9/api/v1/hooks/X').includes('http://other:9/api/v1/hooks/X'),
