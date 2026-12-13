@@ -27,6 +27,8 @@ import {
   listSchedules,
   updateSchedule,
   type FlowScheduleRow,
+  type ScheduleCatchUp,
+  type ScheduleOverlap,
 } from '../repositories/flow-triggers.repo.js'
 import {
   describeCronError,
@@ -67,7 +69,14 @@ interface ScheduleFields {
   input: unknown
   directoryId: string | null
   enabled: boolean
+  /** 错过的触发：skip（不补跑）/ run_once（恢复后补跑一次）。 */
+  catchUp: ScheduleCatchUp
+  /** 上一轮仍在进行时：skip（跳过本次）/ allow（照常并行）。 */
+  overlap: ScheduleOverlap
 }
+
+const catchUpSchema = z.enum(['skip', 'run_once'])
+const overlapSchema = z.enum(['skip', 'allow'])
 
 const createBody = z.object({
   name: z.string().trim().max(80).optional().default(''),
@@ -76,6 +85,8 @@ const createBody = z.object({
   input: z.unknown().optional(),
   directoryId: z.string().uuid().nullable().optional(),
   enabled: z.boolean().optional().default(true),
+  catchUp: catchUpSchema.optional().default('skip'),
+  overlap: overlapSchema.optional().default('skip'),
 })
 
 const patchBody = z.object({
@@ -85,6 +96,8 @@ const patchBody = z.object({
   input: z.unknown().optional(),
   directoryId: z.string().uuid().nullable().optional(),
   enabled: z.boolean().optional(),
+  catchUp: catchUpSchema.optional(),
+  overlap: overlapSchema.optional(),
 })
 
 const previewBody = z.object({
@@ -110,6 +123,8 @@ function toScheduleDto(row: FlowScheduleRow) {
     lastRunId: row.last_run_id ?? null,
     lastStatus: row.last_status ?? null,
     lastError: row.last_error ?? null,
+    catchUp: row.catch_up,
+    overlap: row.overlap,
     createdAt: iso(row.created_at),
     updatedAt: iso(row.updated_at),
   }
@@ -195,6 +210,8 @@ flowScheduleRoutes.post('/:id/schedules', async (c) => {
     input: parsed.data.input ?? null,
     directoryId: parsed.data.directoryId ?? null,
     enabled: parsed.data.enabled,
+    catchUp: parsed.data.catchUp,
+    overlap: parsed.data.overlap,
   }
   const resolved = resolveSchedule(body)
   if (!resolved.ok)
@@ -219,6 +236,8 @@ flowScheduleRoutes.post('/:id/schedules', async (c) => {
       directoryId: body.directoryId,
       enabled: body.enabled,
       nextRunAt: resolved.nextRunAt,
+      catchUp: body.catchUp,
+      overlap: body.overlap,
     })
     log.info('schedule created', {
       scheduleId: row.id,
@@ -286,6 +305,8 @@ scheduleRoutes.patch('/:id', async (c) => {
       input: patch.input !== undefined ? patch.input : current.input,
       directoryId: patch.directoryId !== undefined ? patch.directoryId : current.directory_id,
       enabled: patch.enabled ?? current.enabled,
+      catchUp: patch.catchUp ?? current.catch_up,
+      overlap: patch.overlap ?? current.overlap,
     }
     const resolved = resolveSchedule(merged)
     if (!resolved.ok)
@@ -305,6 +326,8 @@ scheduleRoutes.patch('/:id', async (c) => {
       directoryId: merged.directoryId,
       enabled: merged.enabled,
       nextRunAt: resolved.nextRunAt,
+      catchUp: merged.catchUp,
+      overlap: merged.overlap,
     })
     if (!row) return fail(c, 404, 'schedule not found', { id })
     log.info('schedule updated', { scheduleId: id, fields: Object.keys(patch) })

@@ -43,18 +43,37 @@
 ## 定时触发（`flow_schedules`）
 
 ### 用户视角
-画布工具栏「定时」：给流程加一条或多条调度（cron + 可选时区 + 运行输入 + 项目目录），
-实时预览未来 5 次触发时刻；每条显示下次触发、上次结果（started / skipped / failed 与
-原因），可停用、编辑、删除。
+画布工具栏「定时」：给流程加一条或多条调度（cron + 可选时区 + 运行输入 + 项目目录 +
+交付策略），实时预览未来 5 次触发时刻；每条显示下次触发、上次结果（已起跑 / 补跑 /
+已跳过 / 起跑失败，带原因），可停用、编辑、删除。
+
+**交付策略**（案例盈利轮 R4，两条开关，缺省 = 保守）：
+
+| 开关 | 字段 | 缺省 | 打开后 |
+|---|---|---|---|
+| 错过的触发补跑一次 | `catchUp` | `skip`——停机期间错过的不补跑 | `run_once`：恢复后立即补跑**一次**（距原定时刻 7 天内） |
+| 上一轮没跑完就跳过本次 | `overlap` | `skip`——上一轮运行仍在进行（含等待输入）则本次只推进游标 | `allow`：照常并行起跑（旧行为） |
+
+为什么这两条是缺省之外的可选项：本机产品的运行环境里**电脑会休眠**。合盖过一夜，早上
+那次触发迟到超过宽限窗就被记成「停机期间错过」——对按周期交付意味着那一期静默漏发，
+下一次要等整整一个周期；而慢流程配高频 cron 会堆出并行的重复交付与双倍成本。
 
 ### 语义
 - **游标驱动，不用进程内定时器排程**。每条调度有一个 `next_run_at`（绝对时刻，由
   `croner` 按 `cron` + `timezone` 推算）。调度器每 `DAGENTS_SCHEDULER_TICK_MS`（默认 30s）
   扫一次到期行：读到 → 推算下一次 → **原子认领**（`UPDATE … WHERE next_run_at = $expected`）
   → 起跑 → 记结果。
-- **重启**：游标在库里，重启后的第一次 tick 接着读。停机期间错过的触发**不补跑**——
-  迟到超过宽限（默认 65s = 2 个 tick + 5s）的到期游标只推进、记 `skipped`。补跑会在
-  启动瞬间堆出一串过时运行。
+- **重启**：游标在库里，重启后的第一次 tick 接着读。迟到超过宽限（默认 65s = 2 个
+  tick + 5s）的到期游标 = 停机期间错过，处置看调度的 `catch_up`：
+  - `skip`（缺省）：只推进游标、记 `skipped`（旧行为）；
+  - `run_once`：补跑一次，记 `catch_up`（`last_error` 带原定时刻与迟到分钟数）。补跑
+    **至多一次**——游标在认领时已推到「从现在算的下一次」，中间错过的若干时刻合并成
+    这一次，不会在恢复瞬间堆出一串过时运行；迟到超过 7 天（`CATCH_UP_MAX_LATE_MS`）
+    的按错过处理（那么久远的「补跑」对按周期交付已无意义）。
+- **重叠保护**（`overlap=skip`，缺省）：认领后先看 `last_run_id` 指向的 run 是否仍在
+  进行（`pending` / `running` / `awaiting_input`）——在则本次只推进游标、记
+  `skipped_overlap`，`last_run_id` 保持指向上一轮（「查看运行」仍可回看）。准点触发与
+  补跑一视同仁。上一轮结束后（完成 / 失败 / 等待输入超时收敛）下一次到点自然放行。
 - **并发**：认领的 `WHERE` 条件让同一条到期只被一个 ticker 拿到（另一个网关实例，或
   用户刚改了 cron）。本机模式是单网关假设；多实例下不会重复起跑，但仍建议只让一个
   实例开调度器。
@@ -70,13 +89,17 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/workflows/:id/schedules` | 该流程的调度清单（含停用） |
-| POST | `/workflows/:id/schedules` | 新建 → 201；body `{ cron, name?, timezone?, input?, directoryId?, enabled? }` |
+| POST | `/workflows/:id/schedules` | 新建 → 201；body `{ cron, name?, timezone?, input?, directoryId?, enabled?, catchUp?, overlap? }` |
 | POST | `/schedules/preview` | `{ cron, timezone? }` → `{ valid, next: ISO[], error }` |
-| PATCH | `/schedules/:id` | 任一 `{ cron, name, timezone, input, directoryId, enabled }` |
+| PATCH | `/schedules/:id` | 任一 `{ cron, name, timezone, input, directoryId, enabled, catchUp, overlap }` |
 | DELETE | `/schedules/:id` | |
 
-调度对象：`{ id, flowId, name, cron, timezone, input, directoryId, enabled, nextRunAt,
-lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`。
+调度对象：`{ id, flowId, name, cron, timezone, input, directoryId, enabled, catchUp, overlap,
+nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`。
+`catchUp` ∈ `skip | run_once`，`overlap` ∈ `skip | allow`（迁移 `1720000113000`，存量行
+取缺省）。`lastStatus` 五值：`started`（准点起跑）/ `catch_up`（补跑）/ `skipped`
+（停机期间错过、不补跑）/ `skipped_overlap`（上一轮仍在进行、跳过）/ `failed`（起跑被
+拒或异常）；没起跑的触发保留上一次真正起跑的 `lastRunId`。
 
 约束：cron 走 `croner` 推算校验（非法 400，带原因）；`timezone` 为 IANA 名称，空串 =
 网关本地时区（非法 400，而不是静默回落本地）；运行输入任意 JSON，≤16000 字符；每流程
@@ -248,8 +271,14 @@ export function verify(req, rawBody) {
 
 - **调度器是单网关进程内的 ticker**。多实例下靠原子认领不会重复起跑，但没有 leader
   选举——每个实例都会扫表。本机模式不考虑多实例。
-- **错过不补跑、失败不重试**。对「每天早上生成一份报告」这类任务这是更安全的行为；
-  需要重试的调用方应该用 Webhook 自己控制。
+- **错过缺省不补跑、失败不重试**。对「每天早上生成一份报告」这类按周期交付，缺省
+  「不补跑」更安全（不会在恢复瞬间堆运行），代价是漏发一期——按调度打开
+  `catch_up=run_once` 即可在恢复后补一次。失败（运行门拒绝）始终不重试：下一个 cron
+  时刻自然再来，需要重试的调用方应该用 Webhook 自己控制。
+- **补跑不保留「原定周期」语义**：补跑的 run 行与准点 run 行无法区分（`runs.source`
+  都是 `schedule`），只有调度行的 `last_status` / `last_error` 记了原定时刻；流程本身
+  也拿不到「这次本该何时跑」（没有 `{{$schedule.scheduledFor}}` 这类变量）。需要
+  按原定周期补算的流程应自行在输入里带周期。
 - **cron 只到分钟精度**；秒级与年份字段不支持（`croner` 的五字段模式）。
 - **入站 Webhook 不做签名校验**（HMAC、时间戳防重放）。token 是高熵随机值且只走 sha-256，
   对本机模式够用；对外暴露且载荷敏感时应在反向代理层加签。（出站事件可选签名，见上文。）
@@ -260,10 +289,13 @@ export function verify(req, rawBody) {
 
 ## 测试
 
-- 单测（`apps/gateway/src/__tests__/`）：`scheduler.test.ts`（依赖全注入的 tick 语义 9 例）、
-  `cron-schedule.test.ts`（推算/校验 7 例）、`flow-triggers.test.ts`（真库：调度 CRUD、
-  原子认领、Webhook 入口到真实起跑、伪造来源头被拒、调度器对真库的三种结果，22 例）、
+- 单测（`apps/gateway/src/__tests__/`）：`scheduler.test.ts`（依赖全注入的 tick 语义：
+  准点 / 错过 / 补跑至多一次与 7 天上限 / 重叠保护 / 失败通知，22 例）、
+  `cron-schedule.test.ts`（推算/校验 7 例）、`flow-triggers.test.ts`（真库：调度 CRUD
+  含交付策略往返、原子认领、Webhook 入口到真实起跑、伪造来源头被拒、调度器对真库的
+  补跑与重叠保护，28 例）、
   `runs-page.test.ts`（运行页数据面 8 例）、`run-notify-ws.test.ts`（通配订阅与停机帧）、
   `run-events-webhook.test.ts`（投递语义 / 签名 / 载荷终值 16 例）、`awaiting-reaper.test.ts`
   （应答窗超时收敛 4 例）、`run-events-routes.test.ts`。
-- e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule` / `30-webhook`。
+- e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule`（含 SC-03 交付策略
+  真库往返与清单行标签）/ `30-webhook`。

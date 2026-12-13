@@ -28,6 +28,7 @@ import {
   scheduleInputError,
   scheduleInputText,
   scheduleLastStatusLabel,
+  scheduleLastStatusNote,
   timezoneLabel,
   updateSchedule,
 } from '@/lib/flow-triggers'
@@ -86,6 +87,8 @@ const scheduleRow = {
   lastRunId: null,
   lastStatus: null,
   lastError: null,
+  catchUp: 'skip',
+  overlap: 'skip',
   createdAt: '2026-11-01T00:00:00.000Z',
   updatedAt: '2026-11-01T00:00:00.000Z',
 }
@@ -143,14 +146,25 @@ describe('纯函数', () => {
     expect(scheduleInputText(undefined)).toBe('')
   })
 
-  it('scheduleLastStatusLabel：三值有词、无记录为 null；词条在 en 词典', () => {
+  it('scheduleLastStatusLabel：五值有词、无记录为 null；词条在 en 词典', () => {
     expect(scheduleLastStatusLabel('started')).toBe('已起跑')
+    expect(scheduleLastStatusLabel('catch_up')).toBe('补跑')
     expect(scheduleLastStatusLabel('skipped')).toBe('已跳过')
+    expect(scheduleLastStatusLabel('skipped_overlap')).toBe('已跳过')
     expect(scheduleLastStatusLabel('failed')).toBe('起跑失败')
     expect(scheduleLastStatusLabel(null)).toBeNull()
-    for (const s of ['started', 'skipped', 'failed'] as const) {
+    for (const s of ['started', 'catch_up', 'skipped', 'skipped_overlap', 'failed'] as const) {
       expect(en[scheduleLastStatusLabel(s)!]).toBeTruthy()
     }
+  })
+
+  it('scheduleLastStatusNote：两种「已跳过」各带一句处置不同的说明，其余无说明', () => {
+    expect(scheduleLastStatusNote('skipped')).toBe('（网关停机期间错过，不补跑）')
+    expect(scheduleLastStatusNote('skipped_overlap')).toBe('（上一轮仍在进行，没有叠新一轮）')
+    expect(scheduleLastStatusNote('started')).toBeNull()
+    expect(scheduleLastStatusNote('catch_up')).toBeNull()
+    expect(scheduleLastStatusNote('failed')).toBeNull()
+    expect(en['（上一轮仍在进行，没有叠新一轮）']).toBeTruthy()
   })
 
   it('buildWebhookCurl：path 拼到本机默认网关地址上；绝对 URL 原样；origin 尾斜杠归一', () => {
@@ -190,13 +204,32 @@ describe('时刻显示与目录记忆', () => {
 })
 
 describe('边界归一', () => {
-  it('normalizeSchedule：整行；lastStatus 只认三值；布尔强制', () => {
+  it('normalizeSchedule：整行；lastStatus 只认五值；布尔强制', () => {
     expect(normalizeSchedule(scheduleRow)).toEqual(scheduleRow)
     const coerced = normalizeSchedule({ ...scheduleRow, enabled: 'yes', lastStatus: 'weird' })
     expect(coerced!.enabled).toBe(false)
     expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'weird' })!.lastStatus).toBeNull()
+    expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'catch_up' })!.lastStatus).toBe(
+      'catch_up',
+    )
+    expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'skipped_overlap' })!.lastStatus).toBe(
+      'skipped_overlap',
+    )
     expect(normalizeSchedule({ cron: 'x' })).toBeNull()
     expect(normalizeSchedule(null)).toBeNull()
+  })
+
+  it('normalizeSchedule：两条交付策略只认声明值，缺席 / 异常值回落缺省 skip', () => {
+    expect(
+      normalizeSchedule({ ...scheduleRow, catchUp: 'run_once', overlap: 'allow' }),
+    ).toMatchObject({ catchUp: 'run_once', overlap: 'allow' })
+    const bare: Record<string, unknown> = { ...scheduleRow }
+    delete bare.catchUp
+    delete bare.overlap
+    expect(normalizeSchedule(bare)).toMatchObject({ catchUp: 'skip', overlap: 'skip' })
+    expect(
+      normalizeSchedule({ ...scheduleRow, catchUp: 'always', overlap: 'parallel' }),
+    ).toMatchObject({ catchUp: 'skip', overlap: 'skip' })
   })
 
   it('normalizeWebhook：GET 形态不带 token/path；铸造形态带', () => {
@@ -229,6 +262,8 @@ describe('请求体构造', () => {
       timezone: '',
       directoryId: null,
       enabled: true,
+      catchUp: 'skip',
+      overlap: 'skip',
     })
     expect(
       buildScheduleBody({
@@ -238,6 +273,8 @@ describe('请求体构造', () => {
         input: ' 简报 ',
         directoryId: 'd1',
         enabled: false,
+        catchUp: 'run_once',
+        overlap: 'allow',
       }),
     ).toEqual({
       cron: '0 9 * * *',
@@ -246,6 +283,8 @@ describe('请求体构造', () => {
       input: ' 简报 ',
       directoryId: 'd1',
       enabled: false,
+      catchUp: 'run_once',
+      overlap: 'allow',
     })
   })
 
@@ -254,6 +293,10 @@ describe('请求体构造', () => {
     expect(buildSchedulePatch({ cron: ' */5 * * * * ' })).toEqual({ cron: '*/5 * * * *' })
     expect(buildSchedulePatch({ input: '' })).toEqual({ input: '' })
     expect(buildSchedulePatch({ directoryId: '' })).toEqual({ directoryId: null })
+    expect(buildSchedulePatch({ catchUp: 'run_once', overlap: 'allow' })).toEqual({
+      catchUp: 'run_once',
+      overlap: 'allow',
+    })
     expect(buildSchedulePatch({})).toEqual({})
   })
 })
@@ -310,6 +353,8 @@ describe('客户端', () => {
       input: '简报',
       directoryId: null,
       enabled: true,
+      catchUp: 'skip',
+      overlap: 'skip',
     })
     expect(created).toEqual(scheduleRow)
   })

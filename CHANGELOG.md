@@ -8,6 +8,18 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **准时：调度唤醒补跑与重叠保护（2026-12-14，案例盈利轮 R4；真相源 `docs/background-workflows.md`）** —
+  本机产品电脑会休眠：合盖过一夜，早上那次触发迟到超过宽限窗就被记成「停机期间错过，不补跑」，
+  对按周期交付意味着那一期静默漏发；另一头，慢流程配高频 cron 会堆出并行的重复交付与双倍成本。
+  - 调度新增两条**交付策略**（迁移 `1720000113000`，`flow_schedules.catch_up` / `overlap`）：
+    `catchUp=run_once` 恢复后补跑**一次**（距原定时刻 7 天内；游标从「现在」推进，中间错过的时刻合并成
+    这一次）；`overlap=skip` 上一轮 run 仍在进行（`pending` / `running` / `awaiting_input`）则本次只推进
+    游标。准点触发与补跑一视同仁；上一轮结束后下一次到点自然放行。
+  - `last_status` 扩到五值：新增 `catch_up`（`last_error` 带原定时刻与迟到分钟数）与 `skipped_overlap`
+    （与「停机错过」的 `skipped` 分开——对交付者是两种处置）；没起跑的触发保留上一次真正起跑的
+    `last_run_id`。指标 `dagents_scheduler_fires_total{outcome}` 新增 `catch_up`。
+  - 控制台「定时」对话框：表单新增「交付策略」两个开关；清单行对非缺省策略出标签（错过补跑 / 允许并行），
+    上次触发如实区分补跑 / 停机错过 / 上一轮仍在进行。
 - **出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3；真相源 `docs/background-workflows.md`）** —
   此前 run 的完成 / 失败 / 待输入只有进程内 WS 帧一个出口，且只有「画布正开着并旁观这个 run」的
   浏览器才会把它变成桌面通知：定时 / Webhook 触发的运行没人看就是静默的。
@@ -358,6 +370,8 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Changed
 
+- 调度的重叠保护缺省开启（`overlap=skip`，迁移 `1720000113000` 对存量行取缺省）：上一轮 run 仍在进行时
+  不再叠新一轮——此前照常并行。需要并行的存量调度在「定时」对话框里关掉「上一轮没跑完就跳过本次」。
 - `ModelPrice` 新增可选 `cacheRead` / `cacheWrite`（`DAGENTS_PRICE_OVERRIDES` 同步支持）；Anthropic 基线条目补官方缓存
   档位，新增 `claude-opus-5`（CLI 2.1.326 实测反推）。`computeCost()` 保留为兼容入口。
 - 设置页「用量与成本」口径说明更新（CLI 用量优先取厂商上报金额）。

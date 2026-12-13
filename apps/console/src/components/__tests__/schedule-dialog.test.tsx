@@ -10,7 +10,9 @@ import type { FlowSchedule } from '@/lib/flow-triggers'
  *   §2 空清单 → 自动摊开新建表单
  *   §3 cron 即时预览：非法表达式内联报错 + 禁用提交；合法 → 未来 5 次
  *   §4 新建 → POST 请求体 → 入清单（下次运行为时刻）
- *   §5 清单行：上次触发三态（已起跑 / 已跳过 / 起跑失败 + 原因）
+ *   §5 清单行：上次触发五态（已起跑 / 补跑 / 已跳过两种原因 / 起跑失败 + 原因）
+ *              + 非缺省交付策略的标签
+ *   §9 交付策略：两个开关的缺省值、进请求体、编辑态回填
  *   §6 启停开关 → PATCH { enabled } → 停用后「下次运行」清空
  *   §7 删除（confirm → DELETE）
  *   §8 网关 400 的 error + detail 两段内联展示
@@ -56,6 +58,8 @@ function schedule(partial: Partial<FlowSchedule> & { id: string }): FlowSchedule
     lastRunId: null,
     lastStatus: null,
     lastError: null,
+    catchUp: 'skip',
+    overlap: 'skip',
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...partial,
@@ -94,12 +98,18 @@ function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Cal
       if (p === `/api/workflows/${FLOW}/schedules` && method === 'POST') {
         if (gw.createError)
           return json({ success: false, ...gw.createError }, gw.createError.status)
-        const parsed = JSON.parse(body) as { cron: string; name: string; enabled: boolean }
+        const parsed = JSON.parse(body) as Partial<FlowSchedule> & {
+          cron: string
+          name: string
+          enabled: boolean
+        }
         const created = schedule({
           id: `s-${gw.schedules.length + 1}`,
           cron: parsed.cron,
           name: parsed.name,
           enabled: parsed.enabled,
+          catchUp: parsed.catchUp ?? 'skip',
+          overlap: parsed.overlap ?? 'skip',
           nextRunAt: parsed.enabled ? '2026-12-01T01:00:00.000Z' : null,
         })
         gw.schedules = [...gw.schedules, created]
@@ -272,6 +282,9 @@ describe('ScheduleDialog — §4 新建', () => {
       input: '今日简报',
       directoryId: null,
       enabled: true,
+      // 交付策略缺省：不补跑、上一轮没完就跳过
+      catchUp: 'skip',
+      overlap: 'skip',
     })
     expect(gw.schedules).toHaveLength(1)
     expect(onChanged).toHaveBeenCalled()
@@ -323,6 +336,62 @@ describe('ScheduleDialog — §5 清单行', () => {
     expect(within(b).getByTestId('sched-last')).toHaveTextContent('不补跑')
     const c = document.querySelector('[data-schedule-id="s-3"]') as HTMLElement
     expect(within(c).getByTestId('sched-last')).toHaveTextContent('从未触发')
+  })
+
+  it('上次触发：补跑带原定时刻与迟到时长；上一轮仍在进行而跳过有单独说明（案例盈利轮 R4）', async () => {
+    installGateway([
+      schedule({
+        id: 's-1',
+        name: 'A',
+        lastStatus: 'catch_up',
+        lastError: '补跑：原定 2026-12-13T14:43:06.560Z，迟到 120 分钟',
+        lastRunAt: '2026-11-01T00:00:00.000Z',
+        lastRunId: '11111111-2222-4333-8444-555555555555',
+        catchUp: 'run_once',
+      }),
+      schedule({
+        id: 's-2',
+        name: 'B',
+        lastStatus: 'skipped_overlap',
+        lastError: '上一轮运行 44bba64b 仍在进行，本次跳过',
+        lastRunAt: '2026-11-01T00:00:00.000Z',
+        lastRunId: '11111111-2222-4333-8444-555555555555',
+      }),
+    ])
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    const a = document.querySelector('[data-schedule-id="s-1"]') as HTMLElement
+    expect(within(a).getByTestId('sched-last')).toHaveTextContent('补跑')
+    // 原定时刻与迟到时长跟在状态后面（明细行，不在状态徽标里）
+    expect(within(a).getByText(/迟到 120 分钟/)).toBeInTheDocument()
+    expect(within(a).getByTestId('sched-last')).not.toHaveTextContent('不补跑')
+    expect(within(a).getByTestId('sched-tag-catch-up')).toHaveTextContent('错过补跑')
+    // 补跑也是真实起跑：保留「查看运行」入口
+    expect(within(a).getByText('查看运行')).toBeInTheDocument()
+
+    const b = document.querySelector('[data-schedule-id="s-2"]') as HTMLElement
+    expect(within(b).getByTestId('sched-last')).toHaveTextContent('已跳过')
+    expect(within(b).getByTestId('sched-last')).toHaveTextContent('上一轮仍在进行')
+    expect(within(b).getByTestId('sched-last')).not.toHaveTextContent('不补跑')
+    // 跳过的那次没有起新 run：「查看运行」指向的仍是上一轮
+    expect(within(b).getByText('查看运行')).toHaveAttribute(
+      'href',
+      expect.stringContaining('11111111-2222-4333-8444-555555555555'),
+    )
+    expect(b.querySelector('[data-testid="sched-tag-catch-up"]')).toBeNull()
+  })
+
+  it('非缺省交付策略在清单行出标签；缺省不出', async () => {
+    installGateway([
+      schedule({ id: 's-1', name: 'A', overlap: 'allow' }),
+      schedule({ id: 's-2', name: 'B' }),
+    ])
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    const a = document.querySelector('[data-schedule-id="s-1"]') as HTMLElement
+    expect(within(a).getByTestId('sched-tag-overlap')).toHaveTextContent('允许并行')
+    const b = document.querySelector('[data-schedule-id="s-2"]') as HTMLElement
+    expect(b.querySelector('.sched-tag')).toBeNull()
   })
 
   it('已有调度时不自动开表单；「新建定时」按钮才开', async () => {
@@ -392,5 +461,55 @@ describe('ScheduleDialog — §8 网关校验失败', () => {
     expect(alert).toHaveTextContent('cron 表达式非法')
     expect(alert).toHaveTextContent('Unexpected descriptor')
     expect(screen.getByTestId('schedule-form')).toBeInTheDocument()
+  })
+})
+
+describe('ScheduleDialog — §9 交付策略（案例盈利轮 R4）', () => {
+  it('新建：缺省不补跑、上一轮没完就跳过；打开补跑 → 进 POST 请求体', async () => {
+    const { calls } = installGateway()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    const catchUp = await screen.findByTestId('sched-catch-up')
+    expect(catchUp).not.toBeChecked()
+    expect(screen.getByTestId('sched-overlap-skip')).toBeChecked()
+
+    await user.click(catchUp)
+    await user.type(screen.getByLabelText('名称'), '晨报')
+    await user.type(cronInput(), '0 9 * * *')
+    await waitFor(() =>
+      expect(screen.getByTestId('cron-preview')).toHaveAttribute('data-state', 'valid'),
+    )
+    await user.click(screen.getByRole('button', { name: '创建' }))
+
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'POST' && c.url.pathname.endsWith('/schedules'))).toBe(
+        true,
+      ),
+    )
+    // 预览也是 POST——只认打到调度清单端点的那一个
+    const post = calls.find((c) => c.method === 'POST' && c.url.pathname.endsWith('/schedules'))!
+    expect(JSON.parse(post.body)).toMatchObject({ catchUp: 'run_once', overlap: 'skip' })
+    // 新建体原样入清单 → 非缺省策略的标签立刻可见
+    expect(await screen.findByTestId('sched-tag-catch-up')).toHaveTextContent('错过补跑')
+  })
+
+  it('编辑：开关回填该调度的现值；保存时两条策略都随 PATCH 送出', async () => {
+    const { calls } = installGateway([
+      schedule({ id: 's-1', name: 'A', catchUp: 'run_once', overlap: 'allow' }),
+    ])
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('A')
+    await user.click(screen.getByRole('button', { name: '编辑' }))
+    expect(screen.getByTestId('sched-catch-up')).toBeChecked()
+    expect(screen.getByTestId('sched-overlap-skip')).not.toBeChecked()
+
+    await user.click(screen.getByTestId('sched-catch-up')) // 关掉补跑
+    await user.click(screen.getByRole('button', { name: '保存' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'PATCH')).toHaveLength(1))
+    const patch = calls.find((c) => c.method === 'PATCH')!
+    expect(JSON.parse(patch.body)).toMatchObject({ catchUp: 'skip', overlap: 'allow' })
+    expect(await screen.findByTestId('sched-tag-overlap')).toHaveTextContent('允许并行')
+    expect(screen.queryByTestId('sched-tag-catch-up')).toBeNull()
   })
 })

@@ -48,7 +48,8 @@ await sweepDanglingExecutions()
 startRetentionTimer()
 
 // 流程级 cron 调度器（docs/background-workflows.md）：启动即 tick 一次承接重启后
-// 的游标（停机期间错过的不补跑），之后每 DAGENTS_SCHEDULER_TICK_MS（默认 30s）。
+// 的游标（停机期间错过的缺省不补跑；调度声明 catch_up=run_once 则补跑一次，
+// 重叠保护 overlap=skip 亦在调度器内），之后每 DAGENTS_SCHEDULER_TICK_MS（默认 30s）。
 // DAGENTS_SCHEDULER_DISABLED=1 关闭——只想手动跑流程、或由外部调度器经
 // Webhook 触发的部署用它。单网关进程假设（本机模式）。
 let stopScheduler: (() => void) | undefined

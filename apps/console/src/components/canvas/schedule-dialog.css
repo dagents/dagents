@@ -102,14 +102,19 @@
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
 }
-/* 上次触发结果三态：已起跑 / 已跳过 / 起跑失败 */
+/* 上次触发结果五态：已起跑 / 补跑 / 已跳过（停机错过、上一轮仍在进行）/ 起跑失败 */
 .sched-last {
   font-weight: 500;
 }
 .sched-last-started {
   color: var(--success-text);
 }
-.sched-last-skipped {
+/* 交付了、但迟到——与准点区分开，又不按故障色报警 */
+.sched-last-catch_up {
+  color: var(--accent-hover);
+}
+.sched-last-skipped,
+.sched-last-skipped_overlap {
   color: var(--warn-text);
 }
 .sched-last-failed {
@@ -126,13 +131,28 @@
 .sched-last-run:hover {
   text-decoration: underline;
 }
-.sched-last-error {
+.sched-last-error,
+.sched-last-detail {
   margin-top: 4px;
   font-size: var(--text-xs);
-  color: var(--danger-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.sched-last-error {
+  color: var(--danger-text);
+}
+.sched-last-detail {
+  color: var(--meta);
+}
+/* 非缺省的交付策略标签（缺省策略不加标签——清单保持安静） */
+.sched-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-soft);
+  color: var(--meta);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
 }
 .sched-item-actions {
   display: flex;
@@ -210,6 +230,25 @@
 }
 .sched-form-switch {
   margin-top: calc(-1 * var(--space-1));
+}
+/* 交付策略：两条开关各带一行说明 */
+.sched-policies {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sched-policies .form-section-label {
+  margin-bottom: var(--space-1);
+}
+.sched-policies .sched-form-switch {
+  margin-top: 0;
+}
+.sched-policy-hint {
+  /* 左缘对齐开关文字（轨道 36px + 间距） */
+  margin: -2px 0 var(--space-1) calc(36px + var(--space-2));
+  font-size: var(--text-2xs);
+  color: var(--meta);
+  line-height: 1.5;
 }
 .sched-form-actions {
   display: flex;

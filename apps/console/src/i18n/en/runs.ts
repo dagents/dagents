@@ -26,6 +26,7 @@ export const runs: Record<string, string> = {
   模型错误: 'Model error',
   'Provider 故障': 'Provider failure',
   已起跑: 'Started',
+  补跑: 'Ran late (catch-up)',
   已跳过: 'Skipped',
   起跑失败: 'Failed to start',
 
@@ -92,6 +93,9 @@ export const runs: Record<string, string> = {
   停用: 'Disable',
   从未触发: 'Never triggered',
   '（网关停机期间错过，不补跑）': '(missed while the gateway was down — not backfilled)',
+  '（上一轮仍在进行，没有叠新一轮）': '(the previous run is still in progress — no new run)',
+  错过补跑: 'Catch-up on',
+  允许并行: 'Overlap allowed',
   查看运行: 'View run',
   新建定时: 'New schedule',
   编辑定时: 'Edit schedule',
@@ -114,6 +118,13 @@ export const runs: Record<string, string> = {
     'Passed in as {{$start.input}} when the run starts; leave blank for no input',
   '（已删除的目录）': '(deleted directory)',
   创建后立即启用: 'Enable right away',
+  交付策略: 'Delivery policy',
+  '错过的触发补跑一次': 'Run once after a missed trigger',
+  '电脑休眠或网关停机期间错过的触发，恢复后立即补跑（7 天内）':
+    'A trigger missed while the computer was asleep or the gateway was down runs once on resume (within 7 days)',
+  '上一轮没跑完就跳过本次': 'Skip while the previous run is still going',
+  '上一轮运行仍在进行（含等待输入）时不叠新一轮，避免重复交付与双倍成本':
+    'Do not stack a new run while the previous one is still running (including awaiting input) — avoids duplicate deliveries and double cost',
 
   // ── 「Webhook」对话框 ──
   'Webhook 触发': 'Webhook trigger',

@@ -18,6 +18,7 @@ import {
   claimScheduleDue,
   getSchedule,
   insertSchedule,
+  isRunInProgress,
   listSchedules,
   type FlowScheduleRow,
 } from '../repositories/flow-triggers.repo.js'
@@ -217,6 +218,48 @@ describe('schedules API', () => {
     expect((await app.request(`/api/v1/schedules/${ghost}`, { method: 'DELETE' })).status).toBe(404)
   })
 
+  it('交付策略（案例盈利轮 R4）：缺省 skip / skip，可声明、可改、读面同款，非法值 400 不落库', async () => {
+    const created = await json(
+      await post(`/api/v1/workflows/${flowId}/schedules`, { cron: '0 9 * * *' }),
+    )
+    expect(created.data!.schedule).toMatchObject({ catchUp: 'skip', overlap: 'skip' })
+    const id: string = created.data!.schedule.id
+
+    const patched = await json(
+      await app.request(`/api/v1/schedules/${id}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ catchUp: 'run_once', overlap: 'allow' }),
+      }),
+    )
+    expect(patched.data!.schedule).toMatchObject({ catchUp: 'run_once', overlap: 'allow' })
+    expect(await getSchedule(id)).toMatchObject({ catch_up: 'run_once', overlap: 'allow' })
+    const listed = await json(await app.request(`/api/v1/workflows/${flowId}/schedules`))
+    expect(listed.data!.schedules).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id, catchUp: 'run_once' })]),
+    )
+
+    const bad = await app.request(`/api/v1/schedules/${id}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ catchUp: 'always' }),
+    })
+    expect(bad.status).toBe(400)
+    expect((await getSchedule(id))!.catch_up).toBe('run_once')
+
+    const explicit = await json(
+      await post(`/api/v1/workflows/${flowId}/schedules`, {
+        cron: '0 9 * * *',
+        catchUp: 'run_once',
+      }),
+    )
+    expect(explicit.data!.schedule.catchUp).toBe('run_once')
+
+    for (const sid of [id, explicit.data!.schedule.id]) {
+      expect((await app.request(`/api/v1/schedules/${sid}`, { method: 'DELETE' })).status).toBe(200)
+    }
+  })
+
   it('deletes the schedule', async () => {
     const res = await app.request(`/api/v1/schedules/${scheduleId}`, { method: 'DELETE' })
     expect(res.status).toBe(200)
@@ -275,6 +318,8 @@ describe('claimScheduleDue（原子认领）', () => {
       directoryId: null,
       enabled: true,
       nextRunAt: due,
+      catchUp: 'skip',
+      overlap: 'skip',
     })
     const first = await claimScheduleDue(row.id, due, next)
     expect(first?.next_run_at?.getTime()).toBe(next.getTime())
@@ -443,7 +488,11 @@ describe('webhooks', () => {
 })
 
 describe('scheduler against the real repository', () => {
-  async function seedDue(nextRunAt: Date, enabled = true): Promise<FlowScheduleRow> {
+  async function seedDue(
+    nextRunAt: Date,
+    enabled = true,
+    policy: { catchUp?: 'skip' | 'run_once'; overlap?: 'skip' | 'allow' } = {},
+  ): Promise<FlowScheduleRow> {
     return insertSchedule({
       flowId: otherFlowId,
       name: 'due',
@@ -453,6 +502,8 @@ describe('scheduler against the real repository', () => {
       directoryId: null,
       enabled,
       nextRunAt,
+      catchUp: policy.catchUp ?? 'skip',
+      overlap: policy.overlap ?? 'skip',
     })
   }
   const future = (): Date => new Date(Date.now() + 3_600_000)
@@ -502,5 +553,87 @@ describe('scheduler against the real repository', () => {
     expect(firedIds).toEqual([failing.id])
     expect((await getSchedule(disabled.id))!.last_status).toBeNull()
     expect((await getSchedule(failing.id))!.last_error).toBe('run gate full')
+  })
+
+  it('catch_up=run_once：停机期间错过的触发在恢复后补跑一次，记 catch_up', async () => {
+    const row = await seedDue(new Date(Date.now() - 2 * 3_600_000), true, { catchUp: 'run_once' })
+    const fakeRunId = randomUUID()
+    const metas: Array<{ catchUp: boolean; scheduledFor: Date }> = []
+    const scheduler = createScheduler({
+      fire: async (_s, meta) => {
+        metas.push(meta)
+        return fakeRunId
+      },
+      nextRun: () => future(),
+    })
+    expect(await scheduler.tick()).toMatchObject({ fired: 1, catchUp: 1, skipped: 0, failed: 0 })
+    expect(metas).toHaveLength(1)
+    expect(metas[0]!.catchUp).toBe(true)
+    const after = (await getSchedule(row.id))!
+    expect(after.last_status).toBe('catch_up')
+    expect(after.last_error).toContain('补跑')
+    expect(after.last_run_id).toBe(fakeRunId)
+    expect(after.next_run_at!.getTime()).toBeGreaterThan(Date.now())
+  })
+
+  it('重叠保护：上一轮 run 仍在进行则跳过并记 skipped_overlap（游标照常推进、保留 last_run_id），结束后放行', async () => {
+    const prevRun = randomUUID()
+    runIds.push(prevRun)
+    await runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at, duration_ms, cost, source)
+       VALUES ($1::uuid, $2, $3::uuid, 'running', '{}'::jsonb, NULL, NOW(), 0, 0, 'schedule')`,
+      [prevRun, 'overlap-probe', otherFlowId],
+    )
+    expect(await isRunInProgress(prevRun)).toBe(true)
+
+    const row = await seedDue(new Date(Date.now() - 5_000))
+    await runQuery(`UPDATE flow_schedules SET last_run_id = $2::uuid WHERE id = $1::uuid`, [
+      row.id,
+      prevRun,
+    ])
+    const scheduler = createScheduler({
+      fire: async () => {
+        throw new Error('must not fire while the previous run is in progress')
+      },
+      nextRun: () => future(),
+    })
+    expect(await scheduler.tick()).toMatchObject({ fired: 0, skipped: 1, failed: 0 })
+    const after = (await getSchedule(row.id))!
+    expect(after.last_status).toBe('skipped_overlap')
+    expect(after.last_error).toContain('仍在进行')
+    // 没起跑的触发保留上一次真正起跑的 run id；游标已推进，不会反复重试
+    expect(after.last_run_id).toBe(prevRun)
+    expect(after.next_run_at!.getTime()).toBeGreaterThan(Date.now())
+
+    // 上一轮结束（含等待输入超时收敛为 failed）→ 下一次到点放行
+    await runQuery(`UPDATE runs SET status = 'completed' WHERE id = $1::uuid`, [prevRun])
+    expect(await isRunInProgress(prevRun)).toBe(false)
+    await runQuery(`UPDATE flow_schedules SET next_run_at = $2 WHERE id = $1::uuid`, [
+      row.id,
+      new Date(Date.now() - 5_000),
+    ])
+    const fired: string[] = []
+    const nextRunId = randomUUID()
+    const resumed = createScheduler({
+      fire: async (s) => {
+        fired.push(s.id)
+        return nextRunId
+      },
+      nextRun: () => future(),
+    })
+    expect(await resumed.tick()).toMatchObject({ fired: 1, skipped: 0 })
+    expect(fired).toEqual([row.id])
+    expect((await getSchedule(row.id))!.last_run_id).toBe(nextRunId)
+  })
+
+  it('等待输入也算「仍在进行」：挂着等人应答的 run 不会叠出新一轮', async () => {
+    const runId = randomUUID()
+    runIds.push(runId)
+    await runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at, duration_ms, cost, source)
+       VALUES ($1::uuid, $2, $3::uuid, 'awaiting_input', '{}'::jsonb, NULL, NOW(), 0, 0, 'schedule')`,
+      [runId, 'awaiting-probe', otherFlowId],
+    )
+    expect(await isRunInProgress(runId)).toBe(true)
   })
 })

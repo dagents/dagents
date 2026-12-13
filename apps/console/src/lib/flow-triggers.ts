@@ -30,6 +30,11 @@ export const SCHEDULE_CRON_MAX_CHARS = 120
 /** 本机模式的网关默认地址 —— 仅作 curl 示例的占位 origin，不代表实际部署。 */
 export const DEFAULT_GATEWAY_ORIGIN_HINT = 'http://127.0.0.1:8080'
 
+/** 错过的触发怎么办：skip = 不补跑；run_once = 恢复后补跑一次（7 天内）。 */
+export type ScheduleCatchUp = 'skip' | 'run_once'
+/** 上一轮仍在进行时：skip = 跳过本次；allow = 照常并行起跑。 */
+export type ScheduleOverlap = 'skip' | 'allow'
+
 export interface FlowSchedule {
   id: string
   flowId: string
@@ -45,12 +50,19 @@ export interface FlowSchedule {
   nextRunAt: string | null
   lastRunAt: string | null
   lastRunId: string | null
-  /** started = 已起跑；skipped = 到期时网关停机、不补跑；failed = 运行门拒绝。 */
-  lastStatus: 'started' | 'skipped' | 'failed' | null
+  /**
+   * started = 准点起跑；catch_up = 错过后补跑；skipped = 网关停机期间错过、
+   * 不补跑；skipped_overlap = 上一轮仍在进行、跳过；failed = 起跑被拒或异常。
+   */
+  lastStatus: ScheduleLastStatus | null
   lastError: string | null
+  catchUp: ScheduleCatchUp
+  overlap: ScheduleOverlap
   createdAt: string
   updatedAt: string
 }
+
+export type ScheduleLastStatus = 'started' | 'catch_up' | 'skipped' | 'skipped_overlap' | 'failed'
 
 export interface ScheduleInput {
   name?: string
@@ -60,6 +72,10 @@ export interface ScheduleInput {
   input?: string
   directoryId?: string | null
   enabled?: boolean
+  /** 缺省 skip（不补跑）。 */
+  catchUp?: ScheduleCatchUp
+  /** 缺省 skip（上一轮没跑完就跳过本次）。 */
+  overlap?: ScheduleOverlap
 }
 
 export type SchedulePatch = Partial<ScheduleInput>
@@ -205,11 +221,31 @@ export function scheduleInputText(input: unknown): string {
   }
 }
 
+const LAST_STATUSES: readonly ScheduleLastStatus[] = [
+  'started',
+  'catch_up',
+  'skipped',
+  'skipped_overlap',
+  'failed',
+]
+
 /** 上次触发结果的显示词（自然键 = i18n key）；从未触发为 null。 */
 export function scheduleLastStatusLabel(status: FlowSchedule['lastStatus']): string | null {
   if (status === 'started') return '已起跑'
-  if (status === 'skipped') return '已跳过'
+  if (status === 'catch_up') return '补跑'
+  if (status === 'skipped' || status === 'skipped_overlap') return '已跳过'
   if (status === 'failed') return '起跑失败'
+  return null
+}
+
+/**
+ * 「已跳过」的原因说明（自然键 = i18n key）：没起跑有两种，处置完全不同——
+ * 网关停机期间错过（去开补跑）/ 上一轮仍在进行（去看上一轮为什么没完）。
+ * 其余状态无说明。
+ */
+export function scheduleLastStatusNote(status: FlowSchedule['lastStatus']): string | null {
+  if (status === 'skipped') return '（网关停机期间错过，不补跑）'
+  if (status === 'skipped_overlap') return '（上一轮仍在进行，没有叠新一轮）'
   return null
 }
 
@@ -274,6 +310,8 @@ export function normalizeSchedule(raw: unknown): FlowSchedule | null {
   const r = raw as Record<string, unknown>
   if (typeof r.id !== 'string' || !r.id) return null
   const lastStatus = str(r.lastStatus)
+  const catchUp = str(r.catchUp)
+  const overlap = str(r.overlap)
   return {
     id: r.id,
     flowId: str(r.flowId) ?? '',
@@ -286,11 +324,11 @@ export function normalizeSchedule(raw: unknown): FlowSchedule | null {
     nextRunAt: str(r.nextRunAt),
     lastRunAt: str(r.lastRunAt),
     lastRunId: str(r.lastRunId),
-    lastStatus:
-      lastStatus === 'started' || lastStatus === 'skipped' || lastStatus === 'failed'
-        ? lastStatus
-        : null,
+    lastStatus: LAST_STATUSES.find((s) => s === lastStatus) ?? null,
     lastError: str(r.lastError),
+    // 两条交付策略缺席（更旧的网关）/ 异常值一律回落缺省，与网关读侧同款
+    catchUp: catchUp === 'run_once' ? 'run_once' : 'skip',
+    overlap: overlap === 'allow' ? 'allow' : 'skip',
     createdAt: str(r.createdAt) ?? '',
     updatedAt: str(r.updatedAt) ?? '',
   }
@@ -325,6 +363,8 @@ export function buildScheduleBody(input: ScheduleInput): Record<string, unknown>
     ...(text.trim() ? { input: text } : {}),
     directoryId: input.directoryId || null,
     enabled: input.enabled ?? true,
+    catchUp: input.catchUp ?? 'skip',
+    overlap: input.overlap ?? 'skip',
   }
 }
 
@@ -341,6 +381,8 @@ export function buildSchedulePatch(patch: SchedulePatch): Record<string, unknown
   if (patch.input !== undefined) out.input = patch.input
   if (patch.directoryId !== undefined) out.directoryId = patch.directoryId || null
   if (patch.enabled !== undefined) out.enabled = patch.enabled
+  if (patch.catchUp !== undefined) out.catchUp = patch.catchUp
+  if (patch.overlap !== undefined) out.overlap = patch.overlap
   return out
 }
 

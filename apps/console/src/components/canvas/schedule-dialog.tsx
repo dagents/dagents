@@ -16,6 +16,14 @@
  * 不可用时不拦人，由网关 400 的 `error` + `detail` 兜底。
  *
  * 时区缺省取浏览器的 IANA 名；留空 = 网关本地时区（输入框下方明示）。
+ *
+ * 交付策略（案例盈利轮 R4「准时」，两条开关，缺省 = 网关缺省）：
+ *   - 错过的触发补跑一次（catch_up=run_once）——电脑会休眠，缺省不补跑意味着
+ *     那一周的交付静默丢失；
+ *   - 上一轮没跑完就跳过本次（overlap=skip）——周期交付里并行重复交付只是
+ *     双倍烧钱。
+ * 清单行的「上次触发」如实区分：已起跑 / 补跑（带原定时刻与迟到时长）/
+ * 已跳过（停机错过 / 上一轮仍在进行，两种处置不同）/ 起跑失败。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -40,6 +48,7 @@ import {
   scheduleInputError,
   scheduleInputText,
   scheduleLastStatusLabel,
+  scheduleLastStatusNote,
   timezoneLabel,
   updateSchedule,
   type FlowSchedule,
@@ -223,6 +232,7 @@ function ScheduleDialogBody({
               <ul className="sched-list">
                 {list.map((s) => {
                   const lastLabel = scheduleLastStatusLabel(s.lastStatus)
+                  const lastNote = scheduleLastStatusNote(s.lastStatus)
                   const busy = rowBusyId === s.id
                   return (
                     <li
@@ -238,6 +248,16 @@ function ScheduleDialogBody({
                           <span className="sched-tz">
                             {timezoneLabel(s.timezone, t('网关本地时区'))}
                           </span>
+                          {s.catchUp === 'run_once' ? (
+                            <span className="sched-tag" data-testid="sched-tag-catch-up">
+                              {t('错过补跑')}
+                            </span>
+                          ) : null}
+                          {s.overlap === 'allow' ? (
+                            <span className="sched-tag" data-testid="sched-tag-overlap">
+                              {t('允许并行')}
+                            </span>
+                          ) : null}
                         </div>
                         <dl className="sched-meta">
                           <div className="sched-meta-row">
@@ -261,10 +281,8 @@ function ScheduleDialogBody({
                                   {timeAgo(s.lastRunAt, t)}
                                 </span>
                               ) : null}
-                              {s.lastStatus === 'skipped' ? (
-                                <span className="sched-last-note">
-                                  {t('（网关停机期间错过，不补跑）')}
-                                </span>
+                              {lastNote ? (
+                                <span className="sched-last-note">{t(lastNote)}</span>
                               ) : null}
                               {s.lastRunId ? (
                                 <Link
@@ -279,6 +297,11 @@ function ScheduleDialogBody({
                         </dl>
                         {s.lastStatus === 'failed' && s.lastError ? (
                           <div className="sched-last-error" title={s.lastError}>
+                            {s.lastError}
+                          </div>
+                        ) : null}
+                        {s.lastStatus === 'catch_up' && s.lastError ? (
+                          <div className="sched-last-detail" title={s.lastError}>
                             {s.lastError}
                           </div>
                         ) : null}
@@ -387,6 +410,9 @@ function ScheduleForm({
   const dirId =
     dirChoice ?? (schedule ? (schedule.directoryId ?? '') : rememberedRunDirId(directories))
   const [enabled, setEnabled] = useState(schedule ? schedule.enabled : true)
+  // 交付策略：新建取缺省（不补跑 / 上一轮没完就跳过），编辑取该调度的现值
+  const [catchUp, setCatchUp] = useState(schedule ? schedule.catchUp === 'run_once' : false)
+  const [skipOverlap, setSkipOverlap] = useState(schedule ? schedule.overlap !== 'allow' : true)
   const [preview, setPreview] = useState<PreviewState>({ kind: 'idle' })
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<Reason | null>(null)
@@ -441,7 +467,16 @@ function ScheduleForm({
     }
     setSubmitting(true)
     setFormError(null)
-    const body = { name, cron, timezone, input, directoryId: dirId, enabled }
+    const body = {
+      name,
+      cron,
+      timezone,
+      input,
+      directoryId: dirId,
+      enabled,
+      catchUp: catchUp ? ('run_once' as const) : ('skip' as const),
+      overlap: skipOverlap ? ('skip' as const) : ('allow' as const),
+    }
     try {
       const saved = schedule
         ? await updateSchedule(schedule.id, body)
@@ -578,6 +613,36 @@ function ScheduleForm({
         <span className="track" />
         <span className="switch-label">{schedule ? t('启用') : t('创建后立即启用')}</span>
       </label>
+
+      <section className="sched-policies" data-testid="schedule-policies">
+        <div className="form-section-label">{t('交付策略')}</div>
+        <label className="switch sched-form-switch">
+          <input
+            type="checkbox"
+            checked={catchUp}
+            onChange={(e) => setCatchUp(e.target.checked)}
+            data-testid="sched-catch-up"
+          />
+          <span className="track" />
+          <span className="switch-label">{t('错过的触发补跑一次')}</span>
+        </label>
+        <span className="sched-policy-hint">
+          {t('电脑休眠或网关停机期间错过的触发，恢复后立即补跑（7 天内）')}
+        </span>
+        <label className="switch sched-form-switch">
+          <input
+            type="checkbox"
+            checked={skipOverlap}
+            onChange={(e) => setSkipOverlap(e.target.checked)}
+            data-testid="sched-overlap-skip"
+          />
+          <span className="track" />
+          <span className="switch-label">{t('上一轮没跑完就跳过本次')}</span>
+        </label>
+        <span className="sched-policy-hint">
+          {t('上一轮运行仍在进行（含等待输入）时不叠新一轮，避免重复交付与双倍成本')}
+        </span>
+      </section>
 
       {formError ? (
         <div className="modal-error" role="alert">

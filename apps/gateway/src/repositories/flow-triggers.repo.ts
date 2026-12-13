@@ -25,14 +25,34 @@ export interface FlowScheduleRow {
   last_run_id: string | null
   last_status: string | null
   last_error: string | null
+  /** 错过的触发怎么办：skip（不补跑）/ run_once（恢复后补跑一次，7 天内）。 */
+  catch_up: ScheduleCatchUp
+  /** 上一轮仍在进行时：skip（跳过本次）/ allow（照常并行）。 */
+  overlap: ScheduleOverlap
   created_at: Date
   updated_at: Date
+}
+
+export type ScheduleCatchUp = 'skip' | 'run_once'
+export type ScheduleOverlap = 'skip' | 'allow'
+
+/** 调度行两列的策略值读侧归一（历史行 / 异常值回落缺省）。 */
+function readCatchUp(v: unknown): ScheduleCatchUp {
+  return v === 'run_once' ? 'run_once' : 'skip'
+}
+function readOverlap(v: unknown): ScheduleOverlap {
+  return v === 'allow' ? 'allow' : 'skip'
 }
 
 const SCHEDULE_COLUMNS = `
   id, flow_id, name, cron, timezone, input, directory_id, enabled,
   next_run_at, last_run_at, last_run_id, last_status, last_error,
-  created_at, updated_at`
+  catch_up, overlap, created_at, updated_at`
+
+/** 把 pg 驱动回的原始行归一成 FlowScheduleRow（策略两列兜底缺省）。 */
+function toScheduleRow(row: FlowScheduleRow): FlowScheduleRow {
+  return { ...row, catch_up: readCatchUp(row.catch_up), overlap: readOverlap(row.overlap) }
+}
 
 /** 流程的调度清单（含停用的），created_at 升序。 */
 export async function listSchedules(flowId: string): Promise<FlowScheduleRow[]> {
@@ -42,7 +62,7 @@ export async function listSchedules(flowId: string): Promise<FlowScheduleRow[]> 
       ORDER BY created_at ASC, id ASC`,
     [flowId],
   )
-  return records
+  return records.map(toScheduleRow)
 }
 
 export async function getSchedule(id: string): Promise<FlowScheduleRow | null> {
@@ -50,7 +70,7 @@ export async function getSchedule(id: string): Promise<FlowScheduleRow | null> {
     `SELECT ${SCHEDULE_COLUMNS} FROM flow_schedules WHERE id = $1::uuid`,
     [id],
   )
-  return records[0] ?? null
+  return records[0] ? toScheduleRow(records[0]) : null
 }
 
 export async function insertSchedule(input: {
@@ -62,11 +82,13 @@ export async function insertSchedule(input: {
   directoryId: string | null
   enabled: boolean
   nextRunAt: Date | null
+  catchUp: ScheduleCatchUp
+  overlap: ScheduleOverlap
 }): Promise<FlowScheduleRow> {
   const { records } = await runQuery<FlowScheduleRow>(
     `INSERT INTO flow_schedules
-       (flow_id, name, cron, timezone, input, directory_id, enabled, next_run_at)
-     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid, $7, $8)
+       (flow_id, name, cron, timezone, input, directory_id, enabled, next_run_at, catch_up, overlap)
+     VALUES ($1::uuid, $2, $3, $4, $5::jsonb, $6::uuid, $7, $8, $9, $10)
      RETURNING ${SCHEDULE_COLUMNS}`,
     [
       input.flowId,
@@ -77,9 +99,11 @@ export async function insertSchedule(input: {
       input.directoryId,
       input.enabled,
       input.nextRunAt,
+      input.catchUp,
+      input.overlap,
     ],
   )
-  return records[0]!
+  return toScheduleRow(records[0]!)
 }
 
 /** 动态更新：只写提供的列。返回 null = 无此行。 */
@@ -93,6 +117,8 @@ export async function updateSchedule(
     directoryId?: string | null
     enabled?: boolean
     nextRunAt?: Date | null
+    catchUp?: ScheduleCatchUp
+    overlap?: ScheduleOverlap
   },
 ): Promise<FlowScheduleRow | null> {
   const sets: string[] = []
@@ -111,6 +137,8 @@ export async function updateSchedule(
   if (patch.directoryId !== undefined) col('directory_id', patch.directoryId)
   if (patch.enabled !== undefined) col('enabled', patch.enabled)
   if (patch.nextRunAt !== undefined) col('next_run_at', patch.nextRunAt)
+  if (patch.catchUp !== undefined) col('catch_up', patch.catchUp)
+  if (patch.overlap !== undefined) col('overlap', patch.overlap)
   if (sets.length === 0) return getSchedule(id)
 
   params.push(id)
@@ -121,7 +149,7 @@ export async function updateSchedule(
       RETURNING ${SCHEDULE_COLUMNS}`,
     params,
   )
-  return records[0] ?? null
+  return records[0] ? toScheduleRow(records[0]) : null
 }
 
 export async function deleteSchedule(id: string): Promise<boolean> {
@@ -138,7 +166,7 @@ export async function listDueSchedules(now: Date): Promise<FlowScheduleRow[]> {
       LIMIT 100`,
     [now],
   )
-  return records
+  return records.map(toScheduleRow)
 }
 
 /**
@@ -163,17 +191,40 @@ export async function claimScheduleDue(
       RETURNING ${SCHEDULE_COLUMNS}`,
     [id, expected, next],
   )
-  return records[0] ?? null
+  return records[0] ? toScheduleRow(records[0]) : null
 }
 
-/** 记一次触发结果（started / skipped / failed）。 */
+/**
+ * 一个 run 是否仍在进行（pending / running / 待输入）。调度器的重叠保护
+ * 据此判断「上一轮还没完」。查不到行按「不在进行」处理。
+ */
+export async function isRunInProgress(runId: string): Promise<boolean> {
+  const { records } = await runQuery<{ active: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM runs
+        WHERE id = $1::uuid AND status IN ('pending', 'running', 'awaiting_input')
+     ) AS active`,
+    [runId],
+  )
+  return records[0]?.active === true
+}
+
+/**
+ * 记一次触发结果。`last_status` 五值：started（准点起跑）/ catch_up（补跑）/
+ * skipped（停机期间错过，不补跑）/ skipped_overlap（上一轮仍在进行，跳过）/
+ * failed（起跑被拒或异常）。
+ * 没起跑的触发（skipped* / failed）保留上一次真正起跑的 run id——重叠保护
+ * 与对话框的「查看运行」都靠它指向最近一次真实运行。
+ */
 export async function recordScheduleFire(
   id: string,
   result: { status: string; runId?: string | null; error?: string | null },
 ): Promise<void> {
   await runQuery(
     `UPDATE flow_schedules
-        SET last_run_at = NOW(), last_run_id = $2::uuid, last_status = $3, last_error = $4,
+        SET last_run_at = NOW(),
+            last_run_id = COALESCE($2::uuid, last_run_id),
+            last_status = $3, last_error = $4,
             updated_at = NOW()
       WHERE id = $1::uuid`,
     [id, result.runId ?? null, result.status, result.error ?? null],

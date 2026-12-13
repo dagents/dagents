@@ -7,6 +7,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *
  *   SC-01  非法 cron → 内联校验错误（提交禁用）；合法 cron → 未来 5 次预览
  *   SC-02  新建 → 入清单且「下次运行」在未来 → 停用清空游标 → 删除移除
+ *   SC-03  交付策略（案例盈利轮 R4）：两个开关的缺省值 → 进网关行 → 清单行标签 →
+ *          编辑回填与改写（catch_up / overlap 真库往返）
  *
  * 流程用 start → directReply（零外部依赖）。cron 取「10 小时后的整点」——
  * 游标离现在足够远，用例期间不会被调度器的 30s tick 真的点着。
@@ -22,6 +24,8 @@ interface ScheduleRow {
   name: string
   enabled: boolean
   nextRunAt: string | null
+  catchUp?: string
+  overlap?: string
 }
 
 /** 10 小时后的整点（每天）：下一次触发至少在 9 小时之外。 */
@@ -136,5 +140,61 @@ test.describe('画布「定时」对话框（SC）', () => {
     ).toHaveCount(0, {
       timeout: 10_000,
     })
+  })
+
+  test('SC-03: delivery policies (catch-up / overlap) round-trip through the gateway and show as row tags', async ({
+    page,
+    request,
+  }) => {
+    const dialog = await openScheduleDialog(page)
+    await expect(dialog.getByTestId('schedule-form')).toBeVisible()
+    // 缺省 = 网关缺省：不补跑、上一轮没跑完就跳过本次
+    const catchUp = dialog.getByTestId('sched-catch-up')
+    const overlapSkip = dialog.getByTestId('sched-overlap-skip')
+    await expect(catchUp).not.toBeChecked()
+    await expect(overlapSkip).toBeChecked()
+
+    const listSchedules = async (): Promise<ScheduleRow[]> => {
+      const res = await request.get(`/api/workflows/${flowId}/schedules`)
+      return ((await res.json()) as { data?: { schedules?: ScheduleRow[] } }).data?.schedules ?? []
+    }
+    const row = async (): Promise<ScheduleRow | undefined> =>
+      (await listSchedules()).find((s) => s.name === SCHEDULE_NAME)
+
+    // 开关的原生 checkbox 视觉隐藏（0×0）—— 点它的 label 来拨动
+    const switchLabel = (testId: string) =>
+      dialog.locator('label.sched-form-switch', { has: page.getByTestId(testId) })
+
+    await dialog.getByLabel('名称').fill(SCHEDULE_NAME)
+    await dialog.getByLabel('cron 表达式').fill(cronTenHoursOut())
+    await expect(dialog.getByTestId('cron-preview')).toHaveAttribute('data-state', 'valid', {
+      timeout: 10_000,
+    })
+    await switchLabel('sched-catch-up').click()
+    await dialog.getByRole('button', { name: '创建' }).click()
+
+    const item = dialog.locator('.sched-item').filter({ hasText: SCHEDULE_NAME })
+    await expect(item).toBeVisible({ timeout: 15_000 })
+    await expect(item.getByTestId('sched-tag-catch-up')).toHaveText('错过补跑')
+    await expect(item.getByTestId('sched-tag-overlap')).toHaveCount(0)
+    expect(await row()).toMatchObject({ catchUp: 'run_once', overlap: 'skip' })
+
+    // 编辑：回填现值 → 关掉补跑、允许并行 → 两条都随 PATCH 落库，标签跟着变
+    await item.getByRole('button', { name: '编辑' }).click()
+    await expect(catchUp).toBeChecked()
+    await expect(overlapSkip).toBeChecked()
+    await switchLabel('sched-catch-up').click()
+    await switchLabel('sched-overlap-skip').click()
+    await dialog.getByRole('button', { name: '保存' }).click()
+    await expect(item.getByTestId('sched-tag-overlap')).toHaveText('允许并行', {
+      timeout: 15_000,
+    })
+    await expect(item.getByTestId('sched-tag-catch-up')).toHaveCount(0)
+    expect(await row()).toMatchObject({ catchUp: 'skip', overlap: 'allow' })
+
+    page.once('dialog', (dialogEvent) => void dialogEvent.accept())
+    await item.getByRole('button', { name: '删除' }).click()
+    await expect(item).toHaveCount(0, { timeout: 15_000 })
+    expect((await listSchedules()).some((s) => s.name === SCHEDULE_NAME)).toBe(false)
   })
 })
