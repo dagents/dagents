@@ -119,6 +119,7 @@ export type {
 } from './utils/flow-permissions.js'
 export { applyAutoLayout, DEFAULT_AUTO_LAYOUT_STEPS } from './utils/auto-layout.js'
 export type { AutoLayoutSteps } from './utils/auto-layout.js'
+export { DEFAULT_THINKING_LEVEL, withDefaultThinkingLevel } from './utils/thinking-level.js'
 export {
   assertPublicHttpUrl,
   isPrivateHttpHost,

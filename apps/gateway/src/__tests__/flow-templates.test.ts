@@ -125,6 +125,36 @@ describe('flow-template-pipeline — instantiate 降级分支（无 DB）', () =
     expect(String(anon.systemPrompt)).toBe('匿名任务')
     expect(String(anon.systemPrompt)).not.toContain('专家身份')
   })
+
+  it('degrades keep the node thinking level (templates declare medium; case-profit R9)', async () => {
+    // 人格库未挂载 → 节点降级为 LLM 节点。模板节点显式写的思考档位必须原样带过去，
+    // 否则降级后的流程悄悄回到运行时默认档（慢一个数量级）。
+    const template = {
+      name: '降级档位测试',
+      flowData: {
+        nodes: [
+          { id: 'n1', data: { name: 'startAgentflow', label: 'Start' } },
+          {
+            id: 'n2', data: {
+              name: 'platformAgentAgentflow', label: '规划',
+              inputs: { agentId: '', systemPrompt: '做规划', thinkingLevel: 'medium' },
+            },
+          },
+        ],
+        edges: [],
+      },
+      agentRefs: [{ nodeId: 'n2', personaName: 'Nobody Has This Persona', task: '做规划' }],
+    }
+    delete process.env.DAGENTS_AGENT_LIBRARY_DIRS
+    const result = await instantiateFlowTemplate(template)
+    expect(result.members[0]!.degraded).toBe(true)
+    const data = result.flowData.nodes.find((n) => n.id === 'n2')!.data as {
+      name: string
+      inputs?: { thinkingLevel?: string }
+    }
+    expect(data.name).toBe('llmAgentflow')
+    expect(data.inputs?.thinkingLevel).toBe('medium')
+  })
 })
 
 describe('flow-template-pipeline — 降级指令单一事实源（2026-08-20 开发修复钉住）', () => {

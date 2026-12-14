@@ -6,10 +6,10 @@
   "flowData": {
     "nodes": [
       { "id": "node_1", "type": "customNode", "position": { "x": 0, "y": 300 }, "data": { "name": "startAgentflow", "label": "Start" } },
-      { "id": "node_2", "type": "customNode", "position": { "x": 250, "y": 100 }, "data": { "name": "llmAgentflow", "label": "市场调研", "model": "", "systemPrompt": "你是市场调研专家。根据上游输入独立产出一份市场简报：规模、趋势、机会点，结构化输出，供汇总节点使用。" } },
-      { "id": "node_3", "type": "customNode", "position": { "x": 250, "y": 300 }, "data": { "name": "llmAgentflow", "label": "用户调研", "model": "", "systemPrompt": "你是用户研究专家。根据上游输入独立产出一份用户洞察简报：目标人群、核心痛点、既有替代方案，结构化输出。" } },
-      { "id": "node_4", "type": "customNode", "position": { "x": 250, "y": 500 }, "data": { "name": "llmAgentflow", "label": "竞品调研", "model": "", "systemPrompt": "你是竞品分析专家。根据上游输入独立产出一份竞品简报：主要对手、差异化、可借鉴点，结构化输出。" } },
-      { "id": "node_5", "type": "customNode", "position": { "x": 550, "y": 300 }, "data": { "name": "llmAgentflow", "label": "汇总", "model": "", "systemPrompt": "你收到市场 / 用户 / 竞品三份调研简报。整合为统一结论：机会陈述、目标用户、差异化定位、首要验证假设与下一步行动。保留各简报关键证据，标注冲突之处。" } },
+      { "id": "node_2", "type": "customNode", "position": { "x": 250, "y": 100 }, "data": { "name": "llmAgentflow", "thinkingLevel": "medium", "label": "市场调研", "model": "", "systemPrompt": "你是市场调研专家。根据上游输入独立产出一份市场简报：规模、趋势、机会点，结构化输出，供汇总节点使用。" } },
+      { "id": "node_3", "type": "customNode", "position": { "x": 250, "y": 300 }, "data": { "name": "llmAgentflow", "thinkingLevel": "medium", "label": "用户调研", "model": "", "systemPrompt": "你是用户研究专家。根据上游输入独立产出一份用户洞察简报：目标人群、核心痛点、既有替代方案，结构化输出。" } },
+      { "id": "node_4", "type": "customNode", "position": { "x": 250, "y": 500 }, "data": { "name": "llmAgentflow", "thinkingLevel": "medium", "label": "竞品调研", "model": "", "systemPrompt": "你是竞品分析专家。根据上游输入独立产出一份竞品简报：主要对手、差异化、可借鉴点，结构化输出。" } },
+      { "id": "node_5", "type": "customNode", "position": { "x": 550, "y": 300 }, "data": { "name": "llmAgentflow", "thinkingLevel": "medium", "label": "汇总", "model": "", "systemPrompt": "你收到市场 / 用户 / 竞品三份调研简报。整合为统一结论：机会陈述、目标用户、差异化定位、首要验证假设与下一步行动。保留各简报关键证据，标注冲突之处。" } },
       { "id": "node_6", "type": "customNode", "position": { "x": 850, "y": 300 }, "data": { "name": "directReplyAgentflow", "label": "Direct Reply", "content": "✅ 并行调研完成，统一结论见上方汇总节点。" } }
     ],
     "edges": [

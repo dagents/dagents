@@ -22,6 +22,7 @@ import { z } from 'zod'
 import { createLogger } from '@dagents/shared'
 import {
   applyAutoLayout,
+  DEFAULT_THINKING_LEVEL,
   validateFlowTopology,
   type FlowData,
   type TopologyWarning,
@@ -226,6 +227,8 @@ export function compilePlanToFlow(
   let seq = 1
   const nextId = () => `node_${++seq}`
 
+  // 编译出来的 Agent 节点显式写产品缺省档位（medium）——与内置模板、一句话生成
+  // 同一缺省；运行时默认档慢一个数量级。用户已有流程不受影响。
   const agentNode = (stage: FactoryStage, id: string): FlowData['nodes'][number] => ({
     id,
     type: 'customNode',
@@ -236,6 +239,7 @@ export function compilePlanToFlow(
       inputs: {
         agentId: agentIdByKey.get(stage.agentKey),
         systemPrompt: `${STAGE_TASK_HEADER}\n角色：${stage.role}\n你负责：${stage.task}`,
+        thinkingLevel: DEFAULT_THINKING_LEVEL,
       },
     },
   })

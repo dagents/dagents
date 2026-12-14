@@ -167,6 +167,19 @@ describe('compilePlanToFlow', () => {
     expect(start.inputExample).toBe('任务')
   })
 
+  it('编译出的 Agent 节点显式带产品缺省思考档位 medium（案例盈利轮 R9）', () => {
+    // 与内置模板、一句话生成同一缺省——运行时默认档比 medium 慢一个数量级；
+    // 写进节点数据（而不是运行时暗补），检查器里一眼可见、随时可改。
+    const flow = compilePlanToFlow(planJson(), roster, '任务')
+    const agents = flow.nodes.filter(
+      (n) => (n.data as { name: string }).name === 'platformAgentAgentflow',
+    )
+    expect(agents.length).toBeGreaterThan(0)
+    for (const n of agents) {
+      expect((n.data as { inputs: { thinkingLevel?: string } }).inputs.thinkingLevel).toBe('medium')
+    }
+  })
+
   it('marks the last agent stage as finalOutput — run.output is the real product', () => {
     const flow = compilePlanToFlow(planJson(), roster, '任务')
     const agents = flow.nodes.filter(

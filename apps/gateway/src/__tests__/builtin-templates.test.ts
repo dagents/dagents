@@ -413,6 +413,29 @@ describe('案例模板：实证稿件 · 周更', () => {
     expect(levels).toEqual(['medium', 'medium', 'medium'])
   })
 
+  it('全部内置模板的 LLM / Agent 节点都显式声明思考档位，且是 medium（案例盈利轮 R9）', () => {
+    // 模板是用户第一次跑的东西：不声明 = 运行时默认档，比 medium 慢一个数量级。
+    // 两种写法都认（嵌套 inputs / 平铺）。新增模板漏写、或写了别的档位，这里会红。
+    const missing: string[] = []
+    const offDefault: string[] = []
+    for (const t of BUILTIN_FLOW_TEMPLATES) {
+      for (const n of t.flowData.nodes) {
+        const data = n.data as {
+          name: string
+          thinkingLevel?: string
+          inputs?: { thinkingLevel?: string }
+        }
+        if (data.name !== 'llmAgentflow' && data.name !== 'platformAgentAgentflow') continue
+        const tag = `${t.id}/${n.id}`
+        const level = data.inputs?.thinkingLevel ?? data.thinkingLevel
+        if (!level) missing.push(tag)
+        else if (level !== 'medium') offDefault.push(`${tag}:${level}`)
+      }
+    }
+    expect(missing).toEqual([])
+    expect(offDefault).toEqual([])
+  })
+
   it('带运行输入引导；说明里点明定时与账本（案例的三件事：无人值守、准时、可算账）', () => {
     const start = nodeData()[0] as { inputHint?: string; inputExample?: string }
     expect(start.inputHint).toBeTruthy()

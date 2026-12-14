@@ -1,4 +1,7 @@
 import type { INodeParams } from '../types/node.js'
+// 调色板新建节点的缺省档位（产品缺省 medium，见 thinking-level.ts）；只是取值单源，
+// 不牵入执行代码——这份元数据前端要能单独 import。
+import { DEFAULT_THINKING_LEVEL } from '../utils/thinking-level.js'
 
 /**
  * Canvas node metadata — describes a node for the frontend editor.
@@ -150,7 +153,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       agentId: '',
       systemPrompt: '',
       maxIterations: 10,
-      thinkingLevel: 'default',
+      thinkingLevel: DEFAULT_THINKING_LEVEL,
       outputSchema: '',
       isolateFailure: false,
       finalOutput: false,
@@ -246,7 +249,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       systemPrompt: '',
       prompt: '',
       temperature: 0.7,
-      thinkingLevel: 'default',
+      thinkingLevel: DEFAULT_THINKING_LEVEL,
       outputSchema: '',
       isolateFailure: false,
       finalOutput: false,

@@ -28,6 +28,8 @@ import {
   validateFlowTopology,
   isPrivateHttpHost,
   applyAutoLayout,
+  DEFAULT_THINKING_LEVEL,
+  withDefaultThinkingLevel,
   readNodePermission,
   readNodeAgentId,
   isDomainAllowed,
@@ -254,11 +256,13 @@ export function normalizeToCanonicalFlow(raw: unknown): {
         x: Number.isFinite(px) ? px : (i % 4) * 300,
         y: Number.isFinite(py) ? py : Math.floor(i / 4) * 200,
       },
-      data: {
+      // 生成的 LLM / Agent 节点补产品缺省思考档位（medium；模型自己写了档位则不动）
+      // ——运行时默认档慢一个数量级，生成出来的流程不该一落地就慢。
+      data: withDefaultThinkingLevel({
         ...data,
         name: typeName,
         label: typeof data.label === 'string' && data.label ? data.label : typeName,
-      },
+      }),
     })
   })
 
@@ -342,6 +346,10 @@ export const defaultGenerateDeps: GenerateDeps = {
     return skillsRegistry.list().map(({ name, description }) => ({ name, description }))
   },
   async callEngine(engine, messages) {
+    // 生成本身是「读提示、出一份结构化文本」——与内容类节点同一类工作，用产品缺省
+    // 档位（medium）。运行时默认档实测慢一个数量级（「一句话生成」214 秒），交互式
+    // 的生成等不起。结构由校验 + 修复循环把关，不靠长推理。
+    const engineCall = { thinkingLevel: DEFAULT_THINKING_LEVEL }
     if (engine.kind === 'provider') {
       const result = await createLlmClient({
         providerId: engine.providerId,
@@ -365,12 +373,17 @@ export const defaultGenerateDeps: GenerateDeps = {
       const result = await createCliLlmClient(agent.kind as never).chat({
         model: '',
         messages: withPersona,
+        ...engineCall,
       })
       return { text: result.text, engineUsed: `agent:${agent.name}` }
     }
     // auto: CLI-first, HTTP active provider as insurance (chat 默认路径)
     try {
-      const result = await createCliLlmClient('claude').chat({ model: '', messages })
+      const result = await createCliLlmClient('claude').chat({
+        model: '',
+        messages,
+        ...engineCall,
+      })
       return { text: result.text, engineUsed: 'cli' }
     } catch (cliErr) {
       log.warn('generation via CLI failed, trying HTTP provider', { error: String(cliErr) })
