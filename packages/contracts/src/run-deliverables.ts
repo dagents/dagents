@@ -46,8 +46,8 @@ export interface DeliverableItem {
 export const DELIVERABLE_STATUSES: readonly string[] = ['done', 'cached']
 
 /**
- * 正文提取：text/content 直出；DirectReply 的字符串化 JSON 二次解包。
- * 语义与 console 旧 `extractOutputText` 逐字一致（上移搬家，不改行为）。
+ * 正文提取：text/content 直出；customFunction 返回非对象时的包装形状 `{ value }`
+ * 同样直出；DirectReply 的字符串化 JSON 二次解包。
  */
 export function extractDeliverableText(
   payload: Record<string, unknown> | string | null | undefined,
@@ -60,7 +60,7 @@ export function extractDeliverableText(
       ? obj.text
       : typeof obj.content === 'string' && obj.content
         ? obj.content
-        : null
+        : wrappedValue(obj)
   if (textField && textField.trimStart().startsWith('{')) {
     try {
       const inner = JSON.parse(textField) as Record<string, unknown>
@@ -71,4 +71,17 @@ export function extractDeliverableText(
     }
   }
   return textField || null
+}
+
+/**
+ * customFunction 节点把非对象返回值包成 `{ value }`（custom-function.node.ts）——
+ * 案例模板的三个整形节点（终稿 / 证据清单 / 核查报告）都是这个形状，此前提取
+ * 不到正文，产出清单里只能看带转义的 JSON。只认「仅此一个键」的包装：节点自己
+ * 返回的 `{ value, … }` 多字段对象仍走 JSON 兜底，不被截成只剩 value。
+ */
+function wrappedValue(obj: Record<string, unknown>): string | null {
+  const keys = Object.keys(obj)
+  return keys.length === 1 && keys[0] === 'value' && typeof obj.value === 'string' && obj.value
+    ? obj.value
+    : null
 }
