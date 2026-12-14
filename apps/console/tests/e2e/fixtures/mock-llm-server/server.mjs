@@ -163,7 +163,13 @@ async function writeStream(res, model, resolved) {
   res.end()
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+// 单次等待封顶 30s：时长来自控制面请求体（脚本里的 delayMs / streamIntervalMs），
+// 不设上限时一份写错或恶意的脚本能把响应拖到任意久
+const MAX_SLEEP_MS = 30_000
+const sleep = (ms) => {
+  if (ms > MAX_SLEEP_MS) ms = MAX_SLEEP_MS
+  return new Promise((r) => setTimeout(r, ms))
+}
 
 // ── HTTP server ──────────────────────────────────────────────────────────
 const server = http.createServer(async (req, res) => {

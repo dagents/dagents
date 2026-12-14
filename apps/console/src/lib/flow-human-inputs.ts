@@ -12,6 +12,8 @@
  * 文案里避免变量。
  */
 
+import { hasTemplateVar } from '@dagents/workflow'
+
 export interface HumanInputSpec {
   nodeId: string
   /** 节点配置里的原文 prompt（也是无模板时的答案键）。 */
@@ -59,7 +61,7 @@ export function extractHumanInputPrompts(flowData: unknown): HumanInputSpec[] {
       prompt,
       inputType,
       options: options && options.length > 0 ? options : undefined,
-      hasTemplate: /\{\{[^}]+\}\}/.test(prompt),
+      hasTemplate: hasTemplateVar(prompt),
     })
   }
   return specs

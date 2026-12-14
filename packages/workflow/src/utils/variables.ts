@@ -20,6 +20,36 @@
  * returned unchanged (numbers, objects, null).
  */
 
+/**
+ * `{{path}}` 模板变量的匹配式——解析、占位符计数、拓扑校验共用这一份
+ * （resolveVariables / matchTemplateVars / hasTemplateVar 三个入口）。
+ *
+ * 路径字符集连 `{` 一起排除：变量路径里不会有花括号，而这样匹配是线性的。
+ * 原先的 `[^}]+` 遇上一长串 `{{{{…` 时，每个起点都要一路吃到串尾再回溯，整体
+ * 是平方级（CodeQL polynomial-redos）——解析后的 prompt 里带着 Webhook 请求体、
+ * 抓回的网页、模型输出，占位符复扫在每个 LLM 节点上都同步跑一遍（64 KB 请求体
+ * 全是 `{` 时本机实测 3 秒，期间事件循环卡住）。行为差异只在路径里带左花括号的
+ * 写法：`{{a{b}}` 不再被当成变量、按字面量保留（原先也解析不出东西，结果相同）；
+ * `{{{a}}}` 的内层 `{{a}}` 现在会被解析（原先整段按字面量保留）。
+ *
+ * 不导出正则对象：带 g 标志的正则带着 lastIndex 状态，同一个实例先 test 再
+ * matchAll 会从上次停下的位置往后找、漏掉前半段——每次调用各建一个新的。
+ */
+const TEMPLATE_VAR_SOURCE = '\\{\\{([^{}]+)\\}\\}'
+
+/** 用完即弃的全局匹配式（replace / matchAll 用）。 */
+const templateVarMatcher = () => new RegExp(TEMPLATE_VAR_SOURCE, 'g')
+
+/** 文本里有没有 `{{path}}` 模板变量。 */
+export function hasTemplateVar(text: string): boolean {
+  return new RegExp(TEMPLATE_VAR_SOURCE).test(text)
+}
+
+/** 文本里按出现顺序的每个 `{{path}}` 匹配（捕获组 1 = 路径原文，未 trim）。 */
+export function matchTemplateVars(text: string): RegExpExecArray[] {
+  return [...text.matchAll(templateVarMatcher())]
+}
+
 /** Resolve `{{var}}` and `$scope.field` variables in a string against state. */
 export function resolveVariables(value: unknown, state: Record<string, unknown>): unknown {
   if (typeof value !== 'string') return value
@@ -28,7 +58,7 @@ export function resolveVariables(value: unknown, state: Record<string, unknown>)
   // The {{$scope.field}} form strips the leading $ and looks up scope.field.
   // Running this before the bare $scope.field pass avoids double-substitution
   // when a $-shorthand is wrapped in braces.
-  let resolved = value.replace(/\{\{([^}]+)\}\}/g, (_, path: string) => {
+  let resolved = value.replace(templateVarMatcher(), (_, path: string) => {
     const trimmed = path.trim()
     let lookupPath = trimmed.startsWith('$') ? trimmed.slice(1) : trimmed
     // `{{$flow.state.<key>}}` maps onto the flat runtime state (the nested

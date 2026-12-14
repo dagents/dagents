@@ -15,6 +15,7 @@
 import { flowDataSchema } from './flow-data.js'
 import { allNodes } from '../nodes/index.js'
 import type { FlowData, FlowNode } from '../types/flow.js'
+import { matchTemplateVars } from './variables.js'
 // R4 权限声明规则（与 flow-permissions 互为循环引用，函数级调用安全）
 import { validatePermissionDeclarations } from './flow-permissions.js'
 
@@ -410,7 +411,7 @@ function collectUnknownTemplateRoots(node: FlowNode, nodeIds: Set<string>): Set<
   const unknown = new Set<string>()
   const visit = (value: unknown): void => {
     if (typeof value === 'string') {
-      for (const mt of value.matchAll(/\{\{([^}]+)\}\}/g)) {
+      for (const mt of matchTemplateVars(value)) {
         const path = mt[1].trim()
         if (path.length === 0) continue
         const root = (path.startsWith('$') ? path.slice(1) : path).split('.')[0]

@@ -1,5 +1,5 @@
 import type { INode, INodeData, INodeOutput, IExecutionContext } from '../../types/index.js'
-import { resolveVariables } from '../../utils/variables.js'
+import { matchTemplateVars, resolveVariables } from '../../utils/variables.js'
 import { extractJsonFromText, validateAgainstSchema } from '../../utils/json-schema-lite.js'
 import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-budget.js'
 import { addTokenUsage } from '../../utils/token-usage.js'
@@ -305,8 +305,8 @@ export class LLMNode implements INode {
     // `{{...}}` 计数 —— 落进 span 后「变量一次成功率」可查询可度量。
     // 启发式（正文里合法出现花括号会误计），只做计数不判失败。
     const unresolved = [
-      ...resolvedPrompt.matchAll(/\{\{([^}]+)\}\}/g),
-      ...resolvedSystemPrompt.matchAll(/\{\{([^}]+)\}\}/g),
+      ...matchTemplateVars(resolvedPrompt),
+      ...matchTemplateVars(resolvedSystemPrompt),
     ].map((mt) => mt[1].trim())
 
     return {

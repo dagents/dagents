@@ -72,7 +72,7 @@ export {
 } from './utils/trial-subgraph.js'
 
 // Utils (Task 3+ — uncomment when modules landed)
-export { resolveVariables } from './utils/variables.js'
+export { hasTemplateVar, matchTemplateVars, resolveVariables } from './utils/variables.js'
 // 2026-10-07 可恢复性地基：inputHash 单源（引擎种子校验与 gateway 暖缓存/
 // resume 校验共用，不得出现第二套 hash——PRD R2 风险条款）
 export { canonicalJson, computeInputHash, NON_DETERMINISTIC_KEYS } from './utils/input-hash.js'

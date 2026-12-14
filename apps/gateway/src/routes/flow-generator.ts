@@ -30,6 +30,7 @@ import {
   applyAutoLayout,
   DEFAULT_THINKING_LEVEL,
   withDefaultThinkingLevel,
+  hasTemplateVar,
   readNodePermission,
   readNodeAgentId,
   isDomainAllowed,
@@ -628,7 +629,7 @@ export function scanGeneratedFlowRisks(flow: FlowData): TopologyWarning[] {
         domainPerm.kind === 'declared' &&
         typeof url === 'string' &&
         url.length > 0 &&
-        !/\{\{[^}]+\}\}/.test(url)
+        !hasTemplateVar(url)
       ) {
         try {
           const parsed = new URL(url)

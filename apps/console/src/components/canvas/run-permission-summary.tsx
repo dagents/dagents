@@ -11,13 +11,8 @@
  */
 
 import { useI18n } from '@/i18n'
-import type { FlowPermissionProjection } from '@dagents/workflow'
+import { hasTemplateVar, type FlowPermissionProjection } from '@dagents/workflow'
 import './run-permission-summary.css'
-
-/** URL 是否含模板变量（{{…}}）——静态比对不适用，运行时守卫裁决。 */
-function hasTemplateVar(url: string): boolean {
-  return /\{\{[^}]+\}\}/.test(url)
-}
 
 /** 静态解析 URL 的 hostname（解析失败返回 null——非法 URL 有别的校验提示）。 */
 function staticHostname(url: string): string | null {
