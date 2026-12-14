@@ -22,6 +22,7 @@ import type { IStreamDelta } from '@dagents/workflow'
 import { decryptSecret } from '../crypto.js'
 import { composeSystemPrompt } from '../skill-injection.js'
 import { fetchWithRetry, isRetryableStatus } from '../lib/fetch-retry.js'
+import { rateLimitBackoffMs } from '../lib/cli-rate-limit-retry.js'
 import {
   countLlmFallback,
   isLlmCircuitOpen,
@@ -40,6 +41,7 @@ import {
   type IAgentTool,
   type IChatMessage,
   type IChatStreamChunk,
+  addTokenUsage,
   assertPublicHttpUrl,
 } from '@dagents/workflow'
 
@@ -50,6 +52,29 @@ const llmHttpTotal = declareCounter(
   'HTTP LLM calls by outcome (ok / transient_error / config_error / fallback)',
   ['result'],
 )
+const cliRateLimitRetries = declareCounter(
+  'dagents_cli_rate_limit_retries_total',
+  'CLI calls retried after model-side rate limiting (HTTP 429)',
+)
+
+/** 可中断的等待：外部 signal 触发即刻拒绝（限流退避期间取消运行不必等满）。 */
+function sleepUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error('aborted'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(signal?.reason ?? new Error('aborted'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 // ────────────────────────────────────────────────────────────────────────────
 // 运行中节点会话汇点（2026-09-08 可操作终端 PRD，docs/prd-operable-terminal.md）
@@ -495,7 +520,7 @@ export function createCliLlmClient(
       runId,
     )
   }
-  return {
+  const client = {
     async chat(
       params: CliChatParams,
     ): Promise<{ text: string; usage?: ITokenUsage; sessionId?: string; model?: string }> {
@@ -602,7 +627,12 @@ export function createCliLlmClient(
         }
         const result = await session.result
         if (result.status !== 'completed') {
-          throw new Error(`CLI agent 未完成（${result.status}）：${result.error ?? '未知错误'}`)
+          // usage 同样附着到错误对象（限流重跑据此把失败那次的用量累进账单）。
+          const err = new Error(
+            `CLI agent 未完成（${result.status}）：${result.error ?? '未知错误'}`,
+          )
+          ;(err as Error & { usage?: ITokenUsage }).usage = buildUsageReport(result.usage).usage
+          throw err
         }
         rememberSession(params, result.sessionId)
         // 用量形状与 resolvedModel 同 chat（buildUsageReport 单源）。
@@ -615,6 +645,128 @@ export function createCliLlmClient(
       }
     },
   }
+  return withRateLimitRetry(client, { kind, runId })
+}
+
+/** 限流重跑链上的在途状态：只在本装饰器内部流转，对调用方不可见。 */
+interface RateLimitRetryState {
+  /** 已重试过的次数（首次失败后为 0）。 */
+  retriesDone: number
+  /** 失败那几次已经烧掉的用量——成功后并进返回值，白花的 token 不丢账。 */
+  pendingUsage?: ITokenUsage
+}
+
+type CliChatResult = { text: string; usage?: ITokenUsage; sessionId?: string; model?: string }
+type CliClient = {
+  chat: (
+    params: CliChatParams,
+    state?: RateLimitRetryState,
+  ) => Promise<CliChatResult>
+  chatStream: (
+    params: CliChatParams,
+    state?: RateLimitRetryState,
+  ) => AsyncGenerator<IChatStreamChunk>
+}
+
+const usageOfError = (err: unknown): ITokenUsage | undefined =>
+  err && typeof err === 'object' ? (err as { usage?: ITokenUsage }).usage : undefined
+
+/** 把此前失败那几次的用量并到最终错误的 `usage` 上（与最后一次的用量相加，不覆盖）。 */
+function attachPendingUsage(err: unknown, pending: ITokenUsage | undefined): void {
+  if (!pending || !err || typeof err !== 'object') return
+  const e = err as { usage?: ITokenUsage }
+  e.usage = addTokenUsage(e.usage, pending) ?? pending
+}
+
+/**
+ * 模型侧限流的等待重跑（案例盈利轮 R9；策略单源 lib/cli-rate-limit-retry.ts：
+ * 只认限流 / 预算 / 退避）。8 路并行实测：模型代理对账户限速（HTTP 429 /
+ * [1302] 速率限制），一期在调研阶段整期作废——CLI 自己重试几次后放弃，错误
+ * 一路冒到节点。HTTP 路径早有 fetch-retry，这是 CLI 路径的对应物。
+ *  - `chat` 整段重跑：正文取成功那次，失败那次的用量累进最终账单；预算用尽
+ *    上抛最后一次的错误，错误上挂的用量是全量；
+ *  - `chatStream` 只在还没吐出任何增量前重跑——已 yield 后重跑会让消费端看到
+ *    重复输出（同 HTTP 流式「仅首字节前可重试」的取舍）；
+ *  - 非限流失败（超时 / 鉴权 / 配置）如实上抛，重跑没有意义；等待期间外部
+ *    signal 触发立即中断。
+ */
+function withRateLimitRetry(
+  client: CliClient,
+  ctx: { kind: AgentType; runId?: string },
+): CliClient {
+  /** 这次失败要不要等：要等就记一笔并在过程流留痕，返回等待毫秒数；不等 → null。 */
+  const retryDelay = (err: unknown, retriesDone: number, params: CliChatParams): number | null => {
+    if (params.signal?.aborted) return null
+    const delayMs = rateLimitBackoffMs(err, retriesDone)
+    if (delayMs === null) return null
+    cliRateLimitRetries.inc()
+    log.warn('CLI 撞到模型侧限流，等待后重跑', {
+      err,
+      kind: ctx.kind,
+      nodeId: params.nodeId,
+      runId: ctx.runId,
+      attempt: retriesDone + 1,
+      delayMs,
+    })
+    params.onDelta?.({
+      type: 'activity',
+      kind: 'status',
+      label: `── 模型侧限流（429）：${Math.round(delayMs / 1000)} 秒后重试（第 ${retriesDone + 1} 次）──`,
+    })
+    return delayMs
+  }
+
+  const wrapped: CliClient = {
+    async chat(params, state) {
+      let pendingUsage = state?.pendingUsage
+      try {
+        const out = await client.chat(params)
+        return pendingUsage ? { ...out, usage: addTokenUsage(pendingUsage, out.usage) } : out
+      } catch (err) {
+        const delayMs = retryDelay(err, state?.retriesDone ?? 0, params)
+        if (delayMs === null) {
+          attachPendingUsage(err, pendingUsage)
+          throw err
+        }
+        pendingUsage = addTokenUsage(pendingUsage, usageOfError(err))
+        await sleepUnlessAborted(delayMs, params.signal)
+        return wrapped.chat(params, {
+          retriesDone: (state?.retriesDone ?? 0) + 1,
+          pendingUsage,
+        })
+      }
+    },
+    async *chatStream(params, state) {
+      let pendingUsage = state?.pendingUsage
+      let yielded = false
+      try {
+        // 用量帧恒为末帧：压住，补上失败那几次的用量后再吐。
+        let tail: IChatStreamChunk | undefined
+        for await (const chunk of client.chatStream(params)) {
+          if (chunk.usage) tail = chunk
+          else {
+            if (chunk.delta) yielded = true
+            yield chunk
+          }
+        }
+        if (tail) yield { ...tail, usage: addTokenUsage(pendingUsage, tail.usage) }
+      } catch (err) {
+        // 已 yield 后重跑会重复输出——如实上抛。
+        const delayMs = yielded ? null : retryDelay(err, state?.retriesDone ?? 0, params)
+        if (delayMs === null) {
+          attachPendingUsage(err, pendingUsage)
+          throw err
+        }
+        pendingUsage = addTokenUsage(pendingUsage, usageOfError(err))
+        await sleepUnlessAborted(delayMs, params.signal)
+        yield* wrapped.chatStream(params, {
+          retriesDone: (state?.retriesDone ?? 0) + 1,
+          pendingUsage,
+        })
+      }
+    },
+  }
+  return wrapped
 }
 
 /**
