@@ -1,0 +1,318 @@
+{
+  "name": "全机构并行发现",
+  "description": "市场验证 / 技术架构 / 品牌 / 增长 / 客服 / UX / 执行计划 / 空间界面 八路并行，LLM 交叉综合为统一机会结论与路线图。",
+  "icon": "🛰️",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述要全机构评估的机会：一句话概念、为什么是现在、目标人群",
+          "inputExample": "机会：Nexus Spatial——为多 Agent 系统提供空间化指挥中心（3D 关系图谱 + 实时监控），2D 优先、空间其次。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -525
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "市场验证",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：市场验证简报——市场规模与增速、竞争格局（各家强项与 UX 缺口）、关键风险与分级，给出 CONDITIONAL GO / NO-GO 初判。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -375
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "技术架构",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：技术架构简报——系统概览、技术栈选型、核心数据模型、实时通道与安全边界、MVP 分期与扩展目标。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -225
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "品牌策略",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：品牌策略简报——定位陈述、命名方向与验证、品牌人格与语气边界、差异化叙事。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "增长计划",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：GTM 简报——目标人群与定价分层、发布渠道、获客实验与首周指标。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "客服蓝图",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：客服运营蓝图——支持分级与 SLA、知识库结构、常见问题预案、上线首月支持节奏。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 225
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "UX 方向",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：UX 研究简报——用户画像、关键旅程图、核心设计原则与可用性风险。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_8",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 375
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "执行计划",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：项目执行简报——阶段化路线图、里程碑与工单拆解、依赖与关键路径。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_9",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 525
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "空间界面",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：空间界面架构规范——布局与空间语法、交互模型、Agent 状态可视化（含各状态的设计处理）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_10",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "llmAgentflow",
+          "thinkingLevel": "medium",
+          "label": "汇总",
+          "model": "",
+          "systemPrompt": "你收到来自八个职能的全机构发现简报（市场验证 / 技术架构 / 品牌 / 增长 / 客服 / UX / 执行计划 / 空间界面）。请做交叉综合：机会陈述与 CONDITIONAL GO / NO-GO 结论、统一路线图（把各简报的行动项去重对齐到同一时间轴）、首要验证假设、各简报之间的冲突与未决问题。用简报作者的语言（如有中文则中文）输出，保留关键证据。",
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_11",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「全机构并行发现」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_1_node_3",
+        "source": "node_1",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_1_node_4",
+        "source": "node_1",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_1_node_5",
+        "source": "node_1",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_1_node_6",
+        "source": "node_1",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_1_node_7",
+        "source": "node_1",
+        "target": "node_7"
+      },
+      {
+        "id": "edge_node_1_node_8",
+        "source": "node_1",
+        "target": "node_8"
+      },
+      {
+        "id": "edge_node_1_node_9",
+        "source": "node_1",
+        "target": "node_9"
+      },
+      {
+        "id": "edge_node_2_node_10",
+        "source": "node_2",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_3_node_10",
+        "source": "node_3",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_4_node_10",
+        "source": "node_4",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_5_node_10",
+        "source": "node_5",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_6_node_10",
+        "source": "node_6",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_7_node_10",
+        "source": "node_7",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_8_node_10",
+        "source": "node_8",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_9_node_10",
+        "source": "node_9",
+        "target": "node_10"
+      },
+      {
+        "id": "edge_node_10_node_11",
+        "source": "node_10",
+        "target": "node_11"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Trend Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：市场验证简报——市场规模与增速、竞争格局（各家强项与 UX 缺口）、关键风险与分级，给出 CONDITIONAL GO / NO-GO 初判。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "Backend Architect",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：技术架构简报——系统概览、技术栈选型、核心数据模型、实时通道与安全边界、MVP 分期与扩展目标。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Brand Guardian",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：品牌策略简报——定位陈述、命名方向与验证、品牌人格与语气边界、差异化叙事。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "Growth Hacker",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：GTM 简报——目标人群与定价分层、发布渠道、获客实验与首周指标。"
+    },
+    {
+      "nodeId": "node_6",
+      "personaName": "Support Responder",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：客服运营蓝图——支持分级与 SLA、知识库结构、常见问题预案、上线首月支持节奏。"
+    },
+    {
+      "nodeId": "node_7",
+      "personaName": "UX Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：UX 研究简报——用户画像、关键旅程图、核心设计原则与可用性风险。"
+    },
+    {
+      "nodeId": "node_8",
+      "personaName": "Project Shepherd",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：项目执行简报——阶段化路线图、里程碑与工单拆解、依赖与关键路径。"
+    },
+    {
+      "nodeId": "node_9",
+      "personaName": "XR Interface Architect",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：空间界面架构规范——布局与空间语法、交互模型、Agent 状态可视化（含各状态的设计处理）。"
+    }
+  ]
+}

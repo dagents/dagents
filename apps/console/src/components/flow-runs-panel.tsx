@@ -3,10 +3,16 @@
 /**
  * FlowRunsPanel —— 单个 Flow 的运行历史（嵌在列表卡片的展开区）。
  *
- * 2026-08-30 用户裁决：运行历史不再单独占导航位（/runs 页已删），历史
+ * 2026-08-30 用户裁决：运行历史不再单独占导航位，历史
  * 回到 flow 自己的上下文里 —— 此前这里是永远「暂无运行记录」的静态
  * 提示行。数据源与原 /runs 页同一 BFF（/api/runs?flowId=…，gateway
  * GET /api/v1/runs），行元素压缩为卡片宽度的紧凑形态。
+ * （2026-11：全局运行页 /runs 随「后台工作流」回归主导航，这里是单流程视角；
+ * 触发源标签与它共用 lib/runs 的词表 —— 定时 / Webhook 起跑的行不再被
+ * 误标成「画布」。）
+ * （2026-12-14 案例盈利轮 R5：顶部一条「案例账本」——成品率 / 总花销 / 单位成品
+ * 成本 / 浪费，数据来自 /api/workflows/:id/analytics 的 economics，口径在网关
+ * flow-economics.repo 单源，与流程卡片面同一把尺子。）
  *
  * 刷新契约：挂载拉一次 + `refreshTick` 变化重拉（父组件在发起运行后
  * bump）；存在 running 行时 3s 轻轮询到终态 —— 卡片展开着就能看到运行
@@ -17,27 +23,33 @@ import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useI18n } from '@/i18n'
 import { formatDuration, timeAgo, timeTitle } from '@/lib/format'
-import { terminalHrefForDir } from '@/lib/terminal-links'
 import { usePolling } from '@/lib/use-polling'
+import { formatUsdPrecise } from '@/lib/usage-summary'
+import {
+  LOW_YIELD,
+  normalizeFlowEconomics,
+  unitCostLabel,
+  wastedPercent,
+  yieldPercent,
+  type FlowEconomics,
+} from '@/lib/flow-economics'
 import '@/styles/flow-runs.css'
 
 interface RunRow {
   runId: string
   flowId: string | null
   status: string
-  /** 触发来源（R10 source 列）：chat/canvas/resume/answer/trial——暖缓存
-   *  lineage chip 的判据（resumedFromRunId 非空且 source 非 resume/answer
-   *  = 暖缓存重跑谱系，R2.5）；旧网关缺席按 chat_id 派生（gateway 侧兜底）。 */
-  source: 'chat' | 'canvas' | 'resume' | 'answer' | 'trial'
+  /** 触发来源（R10 source 列）：canvas/chat/resume/answer/trial/schedule/
+   *  webhook——暖缓存 lineage chip 的判据（resumedFromRunId 非空且 source 非
+   *  resume/answer = 暖缓存重跑谱系，R2.5）；旧网关缺席按 chat_id 派生（gateway
+   *  侧兜底）。显示标签走 lib/runs 的 runSourceLabel（与全局运行页同词表）。 */
+  source: string
   startedAt: string | null
   durationMs: number | null
   inputPreview: string | { input?: string } | null
   /** 运行输入全文（2026-09-08 可操作终端：重跑预填数据源；旧行可能缺省）。 */
   input?: string | null
   error: string | null
-  /** 运行的项目目录锚（2026-09-19 P0 数据链）：失败行「终端」入口用；
-   *  旧运行 / 未带目录为 null → 入口不渲染（诚实优先，不回落主目录）。 */
-  directoryId?: string | null
   createdAt: string
   /** 谱系（2026-10-04）：从哪个 run 断点续跑/应答回流（无 = 根运行）。 */
   resumedFromRunId?: string | null
@@ -47,6 +59,7 @@ interface RunRow {
 // 从 lib/run-status.ts 导入——九态 + stopped（写新）/cancelled（存量双读），
 // 四消费点同一批改齐，禁再回填本地清单。
 import { STATUS_LABEL } from '@/lib/run-status'
+import { runSourceLabel } from '@/lib/runs'
 
 /** 节点类型画像（/api/workflows/:id/analytics 的 nodeTypes 行）。 */
 interface NodeTypeStat {
@@ -106,10 +119,16 @@ export function FlowRunsPanel({
   // 挂载 / refreshTick bump 立即拉一轮；有活跃行才 3s 轮询，全部终态即停
   usePolling(load, { intervalMs: 3000, visibilityPause: true, restartKey: refreshTick })
 
-  // ── 节点类型画像（2026-10-04 用量分析）：与运行历史同数据源（spans），
-  //    拉一次静态聚合即可（刷新随 refreshTick）；无数据/失败静默收起。
+  // ── 节点类型画像（2026-10-04 用量分析）+ 案例账本（案例盈利轮 R5）：与运行
+  //    历史同数据源（spans / runs / usage_events），无数据/失败静默收起。
+  //    刷新时机：挂载、refreshTick（发起运行后），以及**最新一次运行换了状态**
+  //    （running → completed 等）——账本要在运行收尾的那一下跟着变，而不是停在
+  //    展开那一刻的旧数。
   const [typeStats, setTypeStats] = useState<NodeTypeStat[] | null>(null)
+  const [economics, setEconomics] = useState<FlowEconomics | null>(null)
   const [showInsights, setShowInsights] = useState(false)
+  const latestSignature =
+    runs.length > 0 ? `${runs[0]!.runId}:${runs[0]!.status}:${runs.length}` : ''
   useEffect(() => {
     let cancelled = false
     void (async () => {
@@ -119,20 +138,24 @@ export function FlowRunsPanel({
         })
         const json = (await res.json()) as {
           success: boolean
-          data?: { nodeTypes?: NodeTypeStat[] }
+          data?: { nodeTypes?: NodeTypeStat[]; economics?: unknown }
           error?: string
         }
         if (!cancelled && res.ok && json.success) {
           setTypeStats(json.data?.nodeTypes?.filter((s) => s.executions > 0) ?? [])
+          setEconomics(normalizeFlowEconomics(json.data?.economics))
         }
       } catch {
-        if (!cancelled) setTypeStats(null)
+        if (!cancelled) {
+          setTypeStats(null)
+          setEconomics(null)
+        }
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [flowId, refreshTick])
+  }, [flowId, refreshTick, latestSignature])
 
   if (loading && runs.length === 0) {
     return (
@@ -143,9 +166,69 @@ export function FlowRunsPanel({
   }
 
   const totalTokens = (typeStats ?? []).reduce((n, s) => n + s.tokens, 0)
+  const ledger = economics && economics.settled > 0 ? economics : null
+  const yieldRate = ledger ? yieldPercent(ledger) : null
+  const unitCost = ledger ? unitCostLabel(ledger) : null
 
   return (
     <div className="flow-runs" role="list" aria-label={t('运行记录')}>
+      {ledger && yieldRate !== null ? (
+        /* 案例账本（案例盈利轮 R5）：这条流水线「出了几份、花了多少、每份多少钱、
+           浪费多少」——此前要导出 /runs 行手算。口径在网关单源；有未计价的运行
+           时如实说「是下限」，在途的运行点名未计入。 */
+        <div className="flow-ledger" data-testid="flow-ledger">
+          <span className="flow-ledger-title">{t('案例账本')}</span>
+          <dl className="flow-ledger-list">
+            <div className="flow-ledger-cell">
+              <dt>{t('成品')}</dt>
+              <dd className="tnum">
+                {t('{done} / {total} 次', { done: ledger.completed, total: ledger.settled })}
+              </dd>
+            </div>
+            <div className="flow-ledger-cell">
+              <dt>{t('成品率')}</dt>
+              <dd className={`tnum${(ledger.yieldRate ?? 1) < LOW_YIELD ? ' is-low' : ''}`}>
+                {yieldRate}%
+              </dd>
+            </div>
+            <div className="flow-ledger-cell">
+              <dt>{t('总花销')}</dt>
+              <dd className="tnum">{formatUsdPrecise(ledger.cost)}</dd>
+            </div>
+            <div className="flow-ledger-cell">
+              <dt>{t('单位成品成本')}</dt>
+              <dd className="tnum" data-testid="flow-ledger-unit-cost">
+                {unitCost ?? '—'}
+              </dd>
+            </div>
+            <div className="flow-ledger-cell">
+              <dt>{t('浪费')}</dt>
+              <dd className={`tnum${ledger.wastedCost > 0 ? ' is-wasted' : ''}`}>
+                {formatUsdPrecise(ledger.wastedCost)}
+                {t('（{rate}）', { rate: `${wastedPercent(ledger)}%` })}
+              </dd>
+            </div>
+            <div className="flow-ledger-cell">
+              <dt>{t('平均出品')}</dt>
+              <dd className="tnum">
+                {ledger.avgDurationMs != null ? formatDuration(ledger.avgDurationMs) : '—'}
+              </dd>
+            </div>
+          </dl>
+          {!ledger.priced ? (
+            <span className="flow-ledger-note" data-testid="flow-ledger-unpriced">
+              {t('{n} 次运行未计价（更早的运行或模型没有价格）——花销与单位成本是下限', {
+                n: ledger.unpricedRuns,
+              })}
+            </span>
+          ) : null}
+          {ledger.active > 0 ? (
+            <span className="flow-ledger-note">
+              {t('{n} 次运行在途，未计入', { n: ledger.active })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       {typeStats && typeStats.length > 0 ? (
         <div className="flow-runs-insights">
           <button
@@ -206,8 +289,9 @@ export function FlowRunsPanel({
             >
               {/* PX-F08 列契约：状态点+词（88px）→ 触发源 chip → 相对时间 →
                   输入预览（截 40ch）→ 耗时（tabular-nums 右对齐）→ 动作簇
-                  （重跑/旁观/终端，右对齐单行 —— 拆开渲染会挤出隐式第二行
-                  撑高行高，2026-09-19 修复）。 */}
+                  （重跑/旁观，右对齐单行 —— 拆开渲染会挤出隐式第二行
+                  撑高行高，2026-09-19 修复）。失败行的「终端」深链（浏览器
+                  PTY 终端）已随终端下线（2026-11）。 */}
               <div className="flow-runs-row">
                 <span className={`flow-runs-status st-${r.status}`}>
                   <span
@@ -217,7 +301,7 @@ export function FlowRunsPanel({
                   {t(STATUS_LABEL[r.status] ?? r.status)}
                 </span>
                 <span className="chip chip-outline flow-runs-source">
-                  {r.source === 'chat' ? t('聊天') : t('画布')}
+                  {t(runSourceLabel(r.source))}
                 </span>
                 {isResume && r.source !== 'resume' && r.source !== 'answer' ? (
                   // 暖缓存谱系（2026-10-07 R2.5，AC-R2-5）：暖缓存重跑写谱系指向
@@ -263,17 +347,6 @@ export function FlowRunsPanel({
                   >
                     {t('画布旁观')}
                   </Link>
-                  {/* 双锚点 P1：失败行 + 有目录锚 → 深链终端排查；无目录不渲染
-                      （诚实优先，不回落主目录）。 */}
-                  {r.status === 'failed' && r.directoryId ? (
-                    <Link
-                      href={terminalHrefForDir(r.directoryId)}
-                      className="btn btn-ghost btn-sm flow-runs-watch"
-                      title={t('在项目目录打开终端')}
-                    >
-                      {t('终端')}
-                    </Link>
-                  ) : null}
                 </span>
               </div>
               {/* 失败摘要：第二行，--text-xs danger */}

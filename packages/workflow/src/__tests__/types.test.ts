@@ -2,7 +2,6 @@ import { describe, it, expectTypeOf } from 'vitest'
 import type { INode, INodeData, INodeOutput, INodeParams } from '../types/node.js'
 import type { FlowNode, FlowEdge, FlowData } from '../types/flow.js'
 import type { ExecutionStatus, IExecutionContext } from '../types/execution.js'
-import type { IServerSideEventStreamer } from '../types/stream.js'
 
 describe('type contracts', () => {
   it('INode has required fields', () => {
@@ -56,13 +55,5 @@ describe('type contracts', () => {
       // 2026-10-07 工程决策 9d：声明型超限的节点拒绝终态（run 级终态永不取此值）
       | 'rejected'
     >()
-  })
-
-  it('IServerSideEventStreamer has streamTokenEvent and streamEndEvent', () => {
-    expectTypeOf<IServerSideEventStreamer>().toMatchTypeOf<{
-      streamTokenEvent: (chatId: string, token: string) => void
-      streamEndEvent: (chatId: string) => void
-      streamErrorEvent: (chatId: string, error: string) => void
-    }>()
   })
 })

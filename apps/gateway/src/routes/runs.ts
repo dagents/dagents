@@ -1,21 +1,48 @@
 /**
  * 跨 Flow 运行历史（PRD F5，docs/prd-workflow-first.md）。
  *
- * `GET /api/v1/runs?limit&status&flowId` —— Workflow-First IA 的运行历史页
+ * `GET /api/v1/runs?limit&offset&status&source&flowId` —— Workflow-First IA 的运行历史页
  * 数据源：runs 表按时间倒序，LEFT JOIN flows 取名字；失败原因摘要列从
  * run_node_spans 聚合（首个 failed 节点的 error 截断 160 字）。chat_id
- * 非空 → 触发源 chat，否则 canvas/API。
+ * 非空 → 触发源 chat，否则 canvas/API（`source` 列是真相源，chat_id 派生
+ * 退位为混跑窗口兜底；2026-11 起含 schedule / webhook 两个无人值守来源）。
+ *
+ * `GET /api/v1/runs/stats` —— 运行中 / 待输入的水位（全局运行页角标）。
  */
 import { Hono } from 'hono'
 import { createLogger } from '@dagents/shared'
 import {
+  countRunActivity,
   listRunsHistory,
   summarizeRunsByFlow,
   type RunHistoryRow,
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
+import { getFlowEconomics } from '../repositories/flow-economics.repo.js'
 
 const log = createLogger({ svc: 'gateway:runs' })
+
+/**
+ * 运行状态九态（与 @dagents/db RunStatus 同词表）。`?status=` 逗号分隔可传多个
+ * （运行页的状态分组），不在词表里的值静默丢弃——此前写死的四值白名单会把
+ * partial_success / budget_exceeded / stopped / awaiting_input 静默过滤掉。
+ */
+const RUN_STATUSES = new Set([
+  'pending',
+  'running',
+  'awaiting_input',
+  'completed',
+  'partial_success',
+  'budget_exceeded',
+  'failed',
+  'stopped',
+  'cancelled', // 存量词（写新读旧）
+])
+
+/** 触发来源词表：canvas（手动）/ chat（历史）/ trial / resume / answer / schedule / webhook。 */
+const RUN_SOURCES = new Set(['canvas', 'chat', 'trial', 'resume', 'answer', 'schedule', 'webhook'])
+
+const MAX_OFFSET = 100_000
 
 export const runsRoutes = new Hono()
 
@@ -52,30 +79,37 @@ function extractInputFull(input: unknown): string | null {
 runsRoutes.get('/', async (c) => {
   const limitRaw = Number(c.req.query('limit') ?? 50)
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 200) : 50
-  const status = c.req.query('status')
+  const offsetRaw = Number(c.req.query('offset') ?? 0)
+  const offset = Number.isFinite(offsetRaw)
+    ? Math.min(Math.max(0, Math.trunc(offsetRaw)), MAX_OFFSET)
+    : 0
   const flowId = c.req.query('flowId')
   // 2026-10-07 R10：来源过滤——`?source=trial` 正向查试运行历史（走部分
   // 索引）；缺省排除试运行行（design-sharp §1.1 读面口径，FlowRunsPanel
-  // 拉本端点零改动即隔离，AC-R10-3 第一隔离面）。
+  // 拉本端点零改动即隔离，AC-R10-3 第一隔离面）。2026-11 起新增 schedule /
+  // webhook 两个无人值守来源；`?source=all` 不过滤（管理视图）。
   const sourceRaw = c.req.query('source')
+  // `?status=running,awaiting_input`：逗号分隔的多状态过滤（2026-11 运行页分组）。
+  const statuses = (c.req.query('status') ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => RUN_STATUSES.has(s))
 
   try {
     const records: RunHistoryRow[] = await listRunsHistory({
-      status:
-        status && ['completed', 'failed', 'cancelled', 'running'].includes(status)
-          ? status
-          : undefined,
+      statuses: statuses.length > 0 ? statuses : undefined,
       flowId: flowId && UUID_RE.test(flowId) ? flowId : undefined,
       limit,
-      source:
-        sourceRaw && ['canvas', 'chat', 'trial', 'resume', 'answer'].includes(sourceRaw)
-          ? sourceRaw
-          : undefined,
+      offset,
+      includeTrial: sourceRaw === 'all',
+      source: sourceRaw && RUN_SOURCES.has(sourceRaw) ? sourceRaw : undefined,
     })
 
-    return ok(
-      c,
-      records.map((r) => ({
+    // 信封保持 data = 数组（FlowRunsPanel 等既有消费方零改动）；分页信标
+    // 放在信封的兄弟字段上。
+    return c.json({
+      success: true,
+      data: records.map((r) => ({
         runId: r.id,
         flowId: r.flow_id,
         flowName: r.flow_name,
@@ -93,12 +127,38 @@ runsRoutes.get('/', async (c) => {
         createdAt: r.created_at,
         // 谱系（2026-10-04）：断点续跑/应答回流的母 run id——无 = 根运行。
         resumedFromRunId: r.resumed_from_run_id ?? null,
+        // 中止/失败来源（R3 五值词表；运行页据此区分「用户取消」与「网关重启中断」）。
+        stopReason: r.stop_reason ?? null,
+        // 账单（案例盈利轮）：本 run 的成本 / 是否全部计价 / token 合计。
+        // cost=null = 没有记账行（试运行 / 纯本地节点）；priced=false = 有
+        // token 但单价未知（界面标「未计价」，不冒充 $0）。
+        cost: r.cost ?? null,
+        priced: r.priced ?? null,
+        tokens: r.tokens ?? null,
       })),
-    )
+      offset,
+      // 返回条数等于 limit 时可能还有下一页（「加载更多」据此决定是否继续）。
+      hasMore: records.length === limit,
+    })
   } catch (err) {
     // err.message 可能携带连接串/表名等内部细节 —— 日志留全文，回包只给类别（2026-09-17 评审修复）
     log.error('runs list query failed', { error: err instanceof Error ? err.message : String(err) })
     return fail(c, 500, '运行历史查询失败')
+  }
+})
+
+/**
+ * GET /stats —— 全局运行页侧栏角标的水位：进行中 / 待输入的 run 数
+ * （排除试运行，口径同正式历史）。轮询 + WS 通配帧触发刷新。
+ */
+runsRoutes.get('/stats', async (c) => {
+  try {
+    return ok(c, await countRunActivity())
+  } catch (err) {
+    log.error('runs stats query failed', {
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '运行统计查询失败')
   }
 })
 
@@ -108,6 +168,7 @@ runsRoutes.get('/', async (c) => {
  * 列表页 35 张卡片逐卡 `?flowId=` 懒加载是 N+1；徽章数据（最近一次状态 /
  * 次数 / 最近时间）应该一次请求拉齐。DISTINCT ON 单查询取每流最新一条
  * run，次数用子查询聚合。body: `{ flowIds: string[] }`（≤200 个）。
+ * 每行另带 `economics`（案例账本：成品率 / 单位成品成本；没有运行的流程不带）。
  */
 runsRoutes.post('/summary', async (c) => {
   let body: unknown
@@ -127,6 +188,9 @@ runsRoutes.post('/summary', async (c) => {
 
   try {
     const records = await summarizeRunsByFlow(flowIds)
+    // 案例账本（案例盈利轮 R5）：卡片面一眼可见的成品率 / 单位成品成本。
+    // 口径单源 flow-economics.repo（与 /workflows/:id/analytics 同一段 SQL）。
+    const economics = await getFlowEconomics(flowIds)
     const byFlow = new Map(
       records.map((r) => [
         r.flow_id,
@@ -136,6 +200,7 @@ runsRoutes.post('/summary', async (c) => {
           latestRunId: r.latest_run_id,
           latestRunAt: r.latest_at,
           runCount: Number(r.run_count),
+          ...(economics.has(r.flow_id) ? { economics: economics.get(r.flow_id) } : {}),
         },
       ]),
     )
@@ -148,6 +213,7 @@ runsRoutes.post('/summary', async (c) => {
             latestRunId: null,
             latestRunAt: null,
             runCount: 0,
+            ...(economics.has(id) ? { economics: economics.get(id) } : {}),
           },
       ),
     })

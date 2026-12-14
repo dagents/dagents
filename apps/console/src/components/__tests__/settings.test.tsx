@@ -1,25 +1,18 @@
 /**
- * Settings view 6-tab fidelity tests (v0.3-M8.2).
+ * Settings view tests — every tab is live-wired (外观与语言 / 项目目录 /
+ * LLM Provider / CLI 运行时 / 用量与成本 / 通知 / 审计日志) plus the honest
+ * 「规划中」 page. 设计占位 tab（默认模型 / 预算配额 / 账户与团队 / 危险区）
+ * 与其假数据 2026-11-30 全部撤下 —— 本套件同时钉住「它们不再出现」。
  *
- * Pins the shape `settings-view.tsx` was aligned onto — the six tabs grouped
- * 密钥/模型/治理/账户, and the DOM shape each tab renders once switched to.
- *
- *   §1 tablist — all six tabs render with their design name (LLM Provider /
- *     默认模型 / 通知 / 规划中) and LLM Provider is the
- *     default-open tab.
- *
- *   §2 switch — clicking a tab swaps the visible `<section>`; the design's
- *     per-tab primitives appear: 默认模型 → `.model-row` rows, 预算配额 → the
- *     `.bar` budget meter, 通知 → `.toggle-row` event/channel rows, 账户与团队
- *     → `.kv` 个人 + `.model-row` 团队 rows, 危险区 → `.danger-zone` rows.
- *
- *   §3 LLM Provider CRUD — the only live-wired tab. The list, the new-provider
- *     modal, and the delete-confirm modal still open/close against a stubbed
- *     `/api/llm-providers/*` fetch.
+ *   §1 tablist — the live tabs render with their accessible names and LLM
+ *     Provider is the default-open tab; no placeholder tab, no 「未接入」.
+ *   §2 switch — clicking a tab swaps the visible `<section>`; 规划中 lists the
+ *     deferred areas; 通知 renders only the live notification card.
+ *   §3 LLM Provider CRUD — list, new-provider modal and delete-confirm modal
+ *     open/close against a stubbed `/api/llm-providers/*` fetch.
  *
  * The LLM Provider tab's fetch is stubbed via `globalThis.fetch` so the suite
- * runs without a gateway, mirroring the lab/flows-list pattern. The other five
- * tabs are static read-only shells, so no fetch is needed for them.
+ * runs without a gateway, mirroring the lab/flows-list pattern.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
@@ -147,17 +140,19 @@ async function renderView(): Promise<void> {
 
 // ─── §1 tablist ───────────────────────────────────────────────────────────────
 
-describe('SettingsView — 6-tab tablist (M8.2)', () => {
-  it('renders the live tabs plus the planned placeholder (方案 F 收拢)', async () => {
+describe('SettingsView — tablist（每个 tab 都接线；占位 tab 全部撤下）', () => {
+  it('renders the live tabs plus the honest 规划中 page', async () => {
     await renderView()
-    const names = ['LLM Provider', '默认模型', '通知', '规划中']
+    const names = ['LLM Provider', '通知', '规划中']
     for (const name of names) {
       expect(screen.getByRole('tab', { name })).toBeInTheDocument()
     }
-    // 收拢后的占位 tab 不再伪装成真功能：预算配额 / 账户团队 / 危险区 不出现
-    expect(screen.queryByRole('tab', { name: '预算配额' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: '账户团队' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('tab', { name: '危险区' })).not.toBeInTheDocument()
+    // 设计占位 tab 全部撤下（2026-11-30 收尾）：不再有假数据 tab 伪装成真功能
+    for (const gone of ['默认模型', '预算配额', '账户团队', '危险区']) {
+      expect(screen.queryByRole('tab', { name: gone })).not.toBeInTheDocument()
+    }
+    // 「未接入」降权后缀随占位机制一并消失
+    expect(screen.queryByText('未接入')).not.toBeInTheDocument()
   })
 
   it('opens the LLM Provider tab by default', async () => {
@@ -171,34 +166,30 @@ describe('SettingsView — 6-tab tablist (M8.2)', () => {
 
 // ─── §2 switch + per-tab DOM shape ──────────────────────────────────────────
 
-describe('SettingsView — tab switch + per-tab shape (M8.2)', () => {
-  it('switches to 默认模型 and renders model-row rows', async () => {
-    await renderView()
-    fireEvent.click(screen.getByRole('tab', { name: '默认模型' }))
-    expect(screen.getByRole('tab', { name: '默认模型' })).toHaveAttribute('aria-selected', 'true')
-    expect(screen.getByText('按角色分派')).toBeInTheDocument()
-    expect(screen.getByText('阅读 / reader')).toBeInTheDocument()
-    expect(screen.getByText('回退链')).toBeInTheDocument()
-    expect(screen.getByText('1. Anthropic claude-sonnet-4')).toBeInTheDocument()
-  })
-
+describe('SettingsView — tab switch + per-tab shape', () => {
   it('switches to 规划中 and lists the deferred areas honestly', async () => {
     await renderView()
     fireEvent.click(screen.getByRole('tab', { name: '规划中' }))
     expect(screen.getByText(/预算与配额（成本熔断 \/ 月度告警）/)).toBeInTheDocument()
     expect(screen.getByText('账户与团队（多用户协作）')).toBeInTheDocument()
     expect(screen.getByText('危险区（暂停全部 / 数据清理）')).toBeInTheDocument()
-    // 占位假数据（预算表 / 成员名单）必须不再出现
+    // 占位假数据（假预算表 / 假成员名单 / 假模型分派表）必须不复存在
     expect(screen.queryByText('全平台预算')).not.toBeInTheDocument()
     expect(screen.queryByText('团队 · 38 成员')).not.toBeInTheDocument()
+    expect(screen.queryByText('按角色分派')).not.toBeInTheDocument()
   })
 
-  it('switches to 通知 and renders event + channel toggle-rows', async () => {
+  it('switches to 通知 and renders only the live desktop-notification card', async () => {
     await renderView()
     fireEvent.click(screen.getByRole('tab', { name: '通知' }))
-    expect(screen.getByText('Run 失败')).toBeInTheDocument()
-    expect(screen.getByText('通知渠道')).toBeInTheDocument()
-    expect(screen.getByText('Webhook')).toBeInTheDocument()
+    // 已接线的桌面通知与提示音卡片
+    expect(screen.getByText('桌面通知与提示音')).toBeInTheDocument()
+    expect(screen.getByText('桌面通知')).toBeInTheDocument()
+    expect(screen.getByText('通知声音')).toBeInTheDocument()
+    // 设计占位的通知事件 / 渠道死开关列表已撤下
+    expect(screen.queryByText('通知事件')).not.toBeInTheDocument()
+    expect(screen.queryByText('通知渠道')).not.toBeInTheDocument()
+    expect(screen.queryByText('Run 失败')).not.toBeInTheDocument()
   })
 
   it('hides the LLM Provider table when a different tab is selected', async () => {
@@ -246,5 +237,67 @@ describe('SettingsView — LLM Provider tab CRUD', () => {
     })
     // The success toast surfaces.
     expect(await screen.findByText(/已创建/)).toBeInTheDocument()
+  })
+})
+
+// ─── CLI 运行时 tab（2026-11：kind 收敛到 claude / openclaw）────────────────
+
+describe('SettingsView — CLI 运行时 tab', () => {
+  /** Override the suite fetch stub for `/api/cli-runtimes` (gateway rows). */
+  function stubRuntimes(runtimes: unknown[]): void {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (url.pathname === '/api/cli-runtimes') {
+        return jsonResponse({ success: true, data: { runtimes } })
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404)
+    }) as typeof globalThis.fetch
+  }
+
+  const CLAUDE = {
+    kind: 'claude',
+    binary: 'claude',
+    available: true,
+    path: '/usr/local/bin/claude',
+  }
+  const OPENCLAW = { kind: 'openclaw', binary: 'openclaw', available: false, path: null }
+
+  async function openRuntimesTab(): Promise<HTMLElement> {
+    await renderView()
+    fireEvent.click(screen.getByRole('tab', { name: 'CLI 运行时' }))
+    const section = screen.getByRole('region', { name: 'CLI 运行时' }) as HTMLElement
+    // wait for the detection round-trip to settle (claude installed → running pill)
+    await waitFor(() => expect(section.querySelector('.status.running')).not.toBeNull())
+    return section
+  }
+
+  it('lists the two supported kinds with their live install status (no 分组 column)', async () => {
+    stubRuntimes([CLAUDE, OPENCLAW])
+    const section = await openRuntimesTab()
+    // header + one row per supported kind
+    expect(within(section).getAllByRole('row')).toHaveLength(3)
+    expect(within(section).getByText('Claude')).toBeInTheDocument()
+    expect(within(section).getByText('OpenClaw')).toBeInTheDocument()
+    expect(within(section).getByText('已安装')).toBeInTheDocument()
+    expect(within(section).getByText('未安装')).toBeInTheDocument()
+    expect(within(section).getByText('/usr/local/bin/claude')).toBeInTheDocument()
+    expect(within(section).getByText('1 个已安装')).toBeInTheDocument()
+    for (const header of ['名称', '二进制', '协议', '状态', '说明']) {
+      expect(within(section).getByRole('columnheader', { name: header })).toBeInTheDocument()
+    }
+    expect(within(section).queryByRole('columnheader', { name: '分组' })).not.toBeInTheDocument()
+  })
+
+  it('a gateway still reporting a removed kind adds no row and no installed count', async () => {
+    stubRuntimes([
+      CLAUDE,
+      OPENCLAW,
+      { kind: 'codex', binary: 'codex', available: true, path: '/usr/bin/codex' },
+    ])
+    const section = await openRuntimesTab()
+    expect(within(section).getAllByRole('row')).toHaveLength(3)
+    expect(within(section).queryByText('Codex')).not.toBeInTheDocument()
+    expect(within(section).queryByText('/usr/bin/codex')).not.toBeInTheDocument()
+    expect(within(section).getByText('1 个已安装')).toBeInTheDocument()
   })
 })

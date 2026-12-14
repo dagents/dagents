@@ -4,19 +4,18 @@
  * （自然键），zh-CN 模式直接显示 key，无需中文词典。
  */
 export const agents: Record<string, string> = {
-  // ── agents-view（列表页） ──
-  运行: 'Running',
+  // ── 状态词（lib/flows.ts 的运行状态映射表经 t() 渲染；智能体卡片不再带状态） ──
+  运行: 'Run',
   排队: 'Queued',
-  空闲: 'Idle',
-  失败: 'Failed',
   人工暂停: 'Paused (manual)',
   完成: 'Done',
+
+  // ── agents-view（列表页） ──
   我的: 'Mine',
   全部: 'All',
   已归档: 'Archived',
   'agent 范围': 'agent scope',
   '{n} / {total} 个 agent': '{n} / {total} agents',
-  刷新: 'Refresh',
   从模板创建: 'Create from template',
   '新建 Agent': 'New agent',
   '搜索名称 / ID / 类型…': 'Search name / ID / kind…',
@@ -25,20 +24,11 @@ export const agents: Record<string, string> = {
   重试: 'Retry',
   '还没有 Agent': 'No agents yet',
   '没有匹配的 Agent': 'No matching agents',
-  '创建你的第一个 Agent，定义它的提示词、工具和模型。':
-    'Create your first agent — define its prompt, tools, and model.',
   '试试调整筛选条件或清除搜索。': 'Try adjusting the filters or clearing the search.',
   清除过滤器: 'Clear filters',
   '查看 agent {name} 详情': 'View agent {name} details',
-  查看详情: 'View details',
-  '按运行时长推算的负载估计，非实时监控':
-    'Load estimated from runtime duration — not live monitoring',
-  '{n}% 估': '{n}% est.',
-  '最近任务的实测成本；无单价数据时显示「—」（未计价）':
-    'Measured cost of the latest task; shows “—” (unpriced) when no price data exists',
 
   // ── agent-detail-view（详情页） ──
-  活动: 'Activity',
   指令: 'Instructions',
   日志: 'Logs',
   '返回 Agent 列表': 'Back to agents',
@@ -50,43 +40,23 @@ export const agents: Record<string, string> = {
   'id “{id}” 不存在，可能已被归档或删除。':
     'id “{id}” does not exist — it may have been archived or deleted.',
   在线: 'Online',
-  不稳定: 'Unstable',
   离线: 'Offline',
   编辑: 'Edit',
   归档: 'Archive',
-  删除: 'Delete',
   属性: 'Properties',
-  类型: 'Kind',
+  类型: 'Type',
   模型: 'Model',
   运行时: 'Runtime',
-  并发: 'Concurrency',
   可见性: 'Visibility',
   公开: 'Public',
   工作区: 'Workspace',
-  负责人: 'Owner',
   创建于: 'Created',
-  无: 'None',
-  当前任务: 'Current task',
-  '无活跃 Run': 'No active run',
-  '已用 {elapsed}': 'Elapsed {elapsed}',
-  '30 天总运行': 'Runs in 30 days',
-  成功率: 'Success rate',
-  失败次数: 'Failures',
-  '运行趋势（30 天）': 'Run trend (30 days)',
-  '30 天前': '30 days ago',
-  今天: 'Today',
-  '30 天运行趋势，总 {total} 次，失败 {fail} 次': '30-day run trend — {total} runs, {fail} failed',
-  '近 7 天 {n} 次运行 · 失败 {fail} 次': '{n} runs in the last 7 days · {fail} failed',
   '{n} 天前': '{n} days ago',
-  '{day} · {n} 次': '{day} · {n} runs',
-  最近活动: 'Recent activity',
-  暂无活动: 'No activity yet',
   系统提示词: 'System prompt',
   能力描述符: 'Capability descriptor',
   '输入 schema': 'Input schema',
   '输出 schema': 'Output schema',
   '已挂载 Skills（{n}）': 'Mounted skills ({n})',
-  已保存: 'Saved',
   '保存中…': 'Saving…',
   保存挂载: 'Save mounts',
   '保存失败（HTTP {status}）': 'Save failed (HTTP {status})',
@@ -101,66 +71,36 @@ export const agents: Record<string, string> = {
   '加载本地技能目录…': 'Loading the local skill directory…',
   '本地没有可用技能（~/.agents/skills 为空）。放入 <name>/SKILL.md 即可被发现。':
     'No skills available locally (~/.agents/skills is empty). Add <name>/SKILL.md to make one discoverable.',
-  最近日志: 'Recent logs',
-  '日志加载失败：{error}': 'Failed to load logs: {error}',
-  '等待重试…': 'Waiting to retry…',
-  暂无日志: 'No logs yet',
-  区域与资源: 'Region & resources',
-  区域: 'Region',
-  '所属 daemon': 'Daemon',
-  负载: 'Load',
-  今日成本: 'Cost today',
 
   // ── create-agent-dialog（新建对话框） ──
-  关闭: 'Close',
-  '加载 daemon 列表…': 'Loading daemons…',
-  '暂无已注册的 daemon。请先注册一个 daemon，再创建 agent。':
-    'No daemons registered yet. Register a daemon before creating an agent.',
   身份: 'Identity',
   '名称 *': 'Name *',
   '例如 claude-code': 'e.g. claude-code',
   描述: 'Description',
   '一句话说明这个 agent 做什么': 'One line on what this agent does',
-  执行: 'Execution',
-  执行位置: 'Execution target',
-  '本机（inline 直接执行，无需 daemon）': 'Local (inline execution, no daemon needed)',
-  'Daemon · {label}（{status}）': 'Daemon · {label} ({status})',
-  可执行路径: 'Executable path',
-  '例如 claude': 'e.g. claude',
+  // 「执行方式」：新建对话框里选 kind 的分区标题（运行洞察表里的列名「执行」在 flows.ts）
+  执行方式: 'Execution',
+  // 只读信息：所选 kind 的 CLI 二进制由网关从 PATH 解析（不再是表单字段）
+  'CLI 二进制 {binary} — 由网关按类型从 PATH 解析，无需填写路径':
+    'CLI binary {binary} — resolved from PATH by the gateway per kind; no path to enter',
   访问: 'Access',
   '创建中…': 'Creating…',
   创建: 'Create',
 
-  // ── kind 分组 + kindLabel / hint（lib 值经 t() 包裹渲染） ──
-  主流: 'Mainstream',
-  国产: 'China-built',
-  特殊: 'Special',
+  // ── kind 标签 / hint（lib 值经 t() 包裹渲染） ──
+  // '其他' 另被审计日志的目标类型兜底复用。
   其他: 'Other',
-  提示词: 'Prompt',
-  通义千问编码助手: 'Tongyi Qianwen coding assistant',
-  '开源编码 agent': 'Open-source coding agent',
-  '腾讯 CodeBuddy（Claude fork）': 'Tencent CodeBuddy (Claude fork)',
-  华为鸿蒙编码助手: 'Huawei HarmonyOS coding assistant',
-  '字节 TRAE CLI': 'ByteDance TRAE CLI',
-  'Qoder CLI（ACP）': 'Qoder CLI (ACP)',
-  'Hermes Agent（ACP）': 'Hermes Agent (ACP)',
   '开源 agent 引擎': 'Open-source agent engine',
-  'Pi CLI（JSON mode）': 'Pi CLI (JSON mode)',
-  '纯提示词 agent，无 CLI': 'Pure prompt agent, no CLI',
-  '远程 HTTP agent': 'Remote HTTP agent',
+  // 存量旧 kind（已退役适配器的 agents 行）的中性 chip 文案
+  不支持的类型: 'Unsupported kind',
+
+  // 内置快速开始库（quickstart-library/divisions.json）的分区标签，渲染处走 t(label)
+  快速开始: 'Quick start',
 
   // ── agent-template-gallery（模板库） ──
-  '从模板创建 Agent': 'Create agent from template',
-  '已从模板创建「{name}」': 'Created from template “{name}”',
-  默认: 'Default',
-  角色: 'Roles',
   模板分类: 'Template categories',
-  热门: 'Popular',
-  编码: 'Coding',
-  专家: 'Specialist',
   '加载模板失败：{error}': 'Failed to load templates: {error}',
   '该分类暂无模板。': 'No templates in this category yet.',
-  '从模板 {name} 创建': 'Create from template {name}',
   返回: 'Back',
 
   // ── agent-plaza（Agent 广场；原 agent-library-gallery modal 于 2026-10-01 升格页面） ──
@@ -170,7 +110,6 @@ export const agents: Record<string, string> = {
   去广场逛逛: 'Browse the plaza',
   '创建你的第一个 Agent，或去广场启用一个现成的专家人格。':
     'Create your first agent, or enable a ready-made specialist from the plaza.',
-  '从广场启用 Agent →': 'Enable agent from plaza →',
   '已启用「{name}」': 'Enabled “{name}”',
   '已重新导入「{name}」': 'Re-imported “{name}”',
   '已挂载目录：{dir}': 'Mounted directory: {dir}',
@@ -206,36 +145,17 @@ export const agents: Record<string, string> = {
   双方已改: 'Diverged',
   库中已移除: 'Removed upstream',
   '加载人格库失败：{error}': 'Failed to load persona library: {error}',
-  预览: 'Preview',
   内置: 'Built-in',
   人格文件体积: 'Persona file size',
   返回广场: 'Back to plaza',
-  广场模式: 'Plaza mode',
   '想要完整库（282+ 人格）？': 'Want the full library (282+ personas)?',
   复制命令: 'Copy command',
-  已复制: 'Copied',
   '复制失败，请手动复制': 'Copy failed — please copy manually',
 
-  // ── agent-plaza（团队场景） ──
-  人格: 'Personas',
-  团队场景: 'Team scenarios',
-  '加载团队场景失败：{error}': 'Failed to load team scenarios: {error}',
-  '查看团队场景 {name}': 'View team scenario {name}',
-  库中缺失: 'missing upstream',
-  可解析: 'resolvable',
-  '成员并行执行，最终由 LLM 节点汇总。':
-    'Members run in parallel; an LLM node synthesises the results.',
-  '成员按顺序执行，上游产出作为下游输入。':
-    'Members run sequentially; each step receives its predecessor’s output.',
-  '缺失的成员将自动启用为 claude Agent（slim 档）；已启用的直接复用。':
-    'Missing members are auto-enabled as claude agents (slim); enabled ones are reused.',
-  '已创建工作流「{name}」（{n} 个成员 Agent）': 'Workflow “{name}” created ({n} member agents)',
+  // 共用键：流程模板画廊（确认步「创建工作流」）/ 运行对话框与画布运行面板（「示例」）。
+  // 原「团队场景」tab 的词条已随协作入口收敛退役（2026-11）。
   创建工作流: 'Create workflow',
-  // 共用键：流程模板画廊 / 运行对话框也在用（原本寄居在 gallery 词条区）。
-  运行时需要输入: 'Input needed at run time',
   示例: 'Example',
-  '前几个成员并行启动，产出汇合后按顺序执行。':
-    'The first few members start in parallel; their outputs merge, then the rest run in sequence.',
 
   // ── 人格库运行时选择（模板体系退役后） ──
   模型档位: 'Model tier',
@@ -251,14 +171,7 @@ export const agents: Record<string, string> = {
   '还没有归档的 Agent': 'No archived agents yet',
   '归档的 Agent 会显示在这里，可在详情页归档。':
     'Archived agents appear here — archive from the detail page.',
-  'Daemon 列表加载失败：{error}': 'Daemon list failed to load: {error}',
-  '仍可创建（默认本机执行）': 'You can still create (runs locally by default)',
-  '未检测到已注册的 daemon — Agent 将在本机 inline 执行。':
-    'No registered daemon detected — the agent will run inline on this machine.',
-  'Agent 列表加载失败：{error}': 'Agent list failed to load: {error}',
-  '已创建 Agent「{name}」': 'Agent “{name}” created',
   按名称排序: 'Sort by name',
-  按负载排序: 'Sort by load',
   'id “{id}” 不存在，可能已被删除。': 'id “{id}” does not exist — it may have been deleted.',
   '编辑 Agent': 'Edit agent',
   未保存的更改: 'Unsaved changes',
@@ -269,5 +182,4 @@ export const agents: Record<string, string> = {
   '指令 (Instructions)': 'Instructions',
   '留空使用 CLI 默认模型': 'Leave empty to use the CLI default model',
   刷新列表: 'Refresh list',
-  ' · 仍可创建（默认本机执行）': ' · can still create (inline execution by default)',
 }

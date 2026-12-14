@@ -12,6 +12,7 @@ import { HumanInputPendingError, SeedHashMismatchError, NodeRejectedError } from
 import { RuntimeState } from './runtime.js'
 import { runUserCode } from '../nodes/custom-function/user-code-exec.js'
 import { computeInputHash } from '../utils/input-hash.js'
+import { tokenUsageCost } from '../utils/token-usage.js'
 import { resolveVariables } from '../utils/variables.js'
 
 /** Result of a DAG execution. */
@@ -34,7 +35,6 @@ export interface ExecuteOptions {
   runId: string
   state: Record<string, unknown>
   isLastNode: boolean
-  sseStreamer?: import('../types/stream.js').IServerSideEventStreamer
   startInput?: string
   sessionId?: string
   signal?: AbortSignal
@@ -46,8 +46,6 @@ export interface ExecuteOptions {
   toolRegistry?: IExecutionContext['toolRegistry']
   /** Human input resolver — passed through to HumanInput nodes. */
   humanInputResolver?: IExecutionContext['humanInputResolver']
-  /** 会话检索器（2026-10-04）— LLM 节点 includeChatHistory 用。 */
-  historyRetriever?: IExecutionContext['historyRetriever']
   /** 子流程执行器（2026-10-04）— ExecuteFlow 节点用（宿主注入，引擎 DB-free）。 */
   flowExecutor?: IExecutionContext['flowExecutor']
   /** 受控命令执行（R4，2026-10-07）— customFunction $exec 通道（宿主注入）。 */
@@ -477,7 +475,6 @@ export class DagExecutor {
       runId: opts.runId,
       state: ctx.runtime.state,
       isLastNode: isLast,
-      sseStreamer: opts.sseStreamer,
       nodeOrdinal: ordinal,
       startInput: opts.startInput,
       sessionId: opts.sessionId,
@@ -493,14 +490,12 @@ export class DagExecutor {
       agentFetcher: opts.agentFetcher,
       toolRegistry: ctx.toolRegistry,
       humanInputResolver: opts.humanInputResolver,
-      // 2026-10-04 新接缝：会话检索（LLM 节点 includeChatHistory）与
-      // 子流程执行（ExecuteFlow 节点）——漏传会让节点拿到 undefined 而
-      // 诚实报「宿主未装配」，测试逮出过一次。
-      historyRetriever: opts.historyRetriever,
+      // 2026-10-04 新接缝：子流程执行（ExecuteFlow 节点）——漏传会让节点拿到
+      // undefined 而诚实报「宿主未装配」，测试逮出过一次。
       flowExecutor: opts.flowExecutor,
       // R4 受控命令通道（2026-10-07）：漏传会让 customFunction 的 $exec 诚实
-      // 报「宿主未提供受控执行通道」——与 historyRetriever/flowExecutor 同款
-      // 接缝清单（design-permission §2.2）。
+      // 报「宿主未提供受控执行通道」——与 flowExecutor 同款接缝清单
+      // （design-permission §2.2）。
       execRunner: opts.execRunner,
       flowContext: opts.flowContext,
       // R10 试运行模式透传（design-sharp §3.4-②）：http 节点的 skip/real 短路
@@ -768,7 +763,9 @@ export class DagExecutor {
               input: output.input,
               output: output.output,
               tokens: output.usage ?? null,
-              cost: null,
+              // 成本（案例盈利轮）：宿主在 usage 上报（全部模型计价才有值）；
+              // 未计价 → null，span / 账单的诚实标记。
+              cost: tokenUsageCost(output.usage),
               ordinal,
               // resolved model（2026-10-07 R8 §3.6(c)）：节点输出携带
               // （llm/platform-agent 透传；无模型语义的节点缺席）。
@@ -848,6 +845,7 @@ export class DagExecutor {
               input: this.toRecord(nodeInput),
               output: {},
               tokens: errUsage ?? null,
+              cost: tokenUsageCost(errUsage),
               error: message,
               ordinal,
             }
@@ -1414,9 +1412,8 @@ export class DagExecutor {
    * be detected here, but it correctly handles linear DAGs and active branch
    * tails (which themselves have no outgoing edges). 并行多尾时**每个执行到
    * 的尾节点**都拿到 isLastNode=true —— 每条分支的终点各自是「最后一节
-   * 点」（SSE 终帧/DirectReply 语义）；静态挑唯一尾会被条件剪枝打破
-   * （被剪掉的更深尾节点 vs 实际执行的尾节点），语义钉在
-   * executor-semantics.test.ts。
+   * 点」；静态挑唯一尾会被条件剪枝打破（被剪掉的更深尾节点 vs 实际执行的
+   * 尾节点），语义钉在 executor-semantics.test.ts。
    *
    * Returns false when the caller disabled last-node handling (`isLastNodeFlag`).
    */

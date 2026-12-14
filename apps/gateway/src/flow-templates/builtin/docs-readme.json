@@ -26,6 +26,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "职责提取",
           "model": "",
           "systemPrompt": "分析上游输入的项目/模块信息，提取：定位一句话、核心能力清单、目标用户与使用场景、依赖与边界。"
@@ -40,6 +41,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "README 草稿",
           "model": "",
           "systemPrompt": "根据上游职责提取，为「{{项目名}}」生成 README 草稿（Markdown）：标题与一句话介绍、快速开始、核心功能、目录结构说明、常见问题。只输出 README 本体。"

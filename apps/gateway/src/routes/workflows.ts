@@ -11,7 +11,11 @@ import {
   validatePermissionDeclarations,
   extractFlowPermissions,
   httpDomainPolicy,
+  validateFlowTopology,
+  isExecutionFatalError,
 } from '@dagents/workflow'
+import { trustedRunSource } from '../lib/run-triggers.js'
+import { notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
 // R4 指标（metrics.ts 统一声明；warn 过渡期缺席放行计数）
 import { permissionUndeclaredHttpRunsTotal } from '../lib/metrics.js'
 import { sendToRunNode, runHasLiveSinks } from './workflow-clients.js'
@@ -25,6 +29,7 @@ import { buildWarmCacheSeed } from './warm-cache.js'
 import { runLineageChain, lineageTokensSpent } from '../lineage.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { makePersistentHumanInputResolver, makeCheckpointHook } from './resume-execution.js'
+import { checkpointAwaitingWindowMs } from '../repositories/run-checkpoints.repo.js'
 import { recordAudit } from '../audit.js'
 import { executionRegistry, type ExecutionHandle } from '../execution-registry.js'
 import {
@@ -45,6 +50,7 @@ import {
   type FlowRow,
 } from '../repositories/workflows.repo.js'
 import { getDirectoryPath } from '../repositories/directories.repo.js'
+import { emptyFlowEconomics, getFlowEconomics } from '../repositories/flow-economics.repo.js'
 import {
   getRunDeliverables,
   buildRunDeliverables,
@@ -62,6 +68,7 @@ import {
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import { runQuery } from '@dagents/db'
 import {
   tryAcquireRunSlot,
@@ -379,7 +386,7 @@ const runBodySchema = z.object({
   input: z.unknown().optional(),
   chatId: z.string().optional(),
   state: z.record(z.string(), z.unknown()).optional(),
-  /** 项目目录 —— CLI 兜底执行的工作目录（画布运行必选语境，chat 路径用会话绑定目录）。 */
+  /** 项目目录 —— CLI 兜底执行的工作目录（画布运行必选语境）。 */
   directoryId: z.string().uuid().optional(),
   /** run 级 token 预算（2026-10-04）：累计用量越线即停，终态 budget_exceeded。 */
   tokenBudget: z.number().int().positive().max(100_000_000).optional(),
@@ -436,6 +443,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
     return fail(c, 400, 'invalid flow data', { id })
   }
 
+  // 触发来源（2026-11 后台工作流）：调度 / Webhook 经进程内请求携带内部口令
+  // （lib/run-triggers.ts）时记为对应来源；外部请求一律按手动运行 canvas。
+  const triggerSource = trustedRunSource(c.req) ?? 'canvas'
+
   // R4 运行门（2026-10-07）：① 声明非法 → 422（invalid = deny-all 的提前
   // 失败；节点层守卫是最终不变量，这里把「跑到才炸」提前到提交时）；
   // ② enforce 策略下存在未声明 allowedDomains 的 http 节点 → 400（缺席即拒
@@ -455,6 +466,25 @@ workflowsRoutes.post('/:id/run', async (c) => {
       })
     }
     permissionUndeclaredHttpRunsTotal.inc()
+  }
+  // 运行前拓扑预检（2026-11 协作收敛）：只拦**执行必然失败**的结构错误——
+  // 环 / 悬空边 / 节点类型缺失或未知（isExecutionFatalError）。此前这类 flow
+  // 要进执行器才以「零 span 失败」收场；现在提前到提交时，错误带节点/边定位，
+  // 与保存面同一校验器。编辑约定类诊断（空流程 / 缺 start / 多个 start）
+  // 不拦——引擎从入度 0 的源节点起跑、空流程确定性空跑，都是既有契约
+  // （e2e ED-01b / WF-01），保存面照常标红提示。定时 / Webhook 触发的无人
+  // 值守运行同样经此门。
+  const topology = validateFlowTopology(flowData)
+  const fatalErrors = topology.ok ? [] : topology.errors.filter(isExecutionFatalError)
+  if (fatalErrors.length > 0) {
+    return fail(c, 422, '工作流结构无法执行——请先在画布修正（成环 / 悬空连线 / 未知节点类型）', {
+      errors: fatalErrors.map((e) => ({
+        code: e.code,
+        message: e.message,
+        ...(e.node ? { node: e.node } : {}),
+        ...(e.edge ? { edge: e.edge } : {}),
+      })),
+    })
   }
   // 审计（只记闭合集非空的 run，低频不淹审计日志）：声明了命令/域名清单的
   // run 是权限敏感操作，留档「谁在何时以什么声明面跑了哪个 flow」。
@@ -534,9 +564,9 @@ workflowsRoutes.post('/:id/run', async (c) => {
       flowContextMd: row.context_md ?? null,
       ...(frozenAgents ? { frozenAgents } : {}),
     })
-  // Non-interactive run: HumanInput answers must be pre-supplied via the
+  // Non-interactive run: HumanInput answers may be pre-supplied via the
   // request's state.humanInputs map (keyed by prompt); a missing answer
-  // fails the node with guidance to use the chat path instead.
+  // suspends the run (awaiting_input) until answered on the canvas.
   const humanInputsRaw = (data.state ?? {}).humanInputs
   const humanInputs: Record<string, string> =
     typeof humanInputsRaw === 'object' && humanInputsRaw !== null && !Array.isArray(humanInputsRaw)
@@ -586,7 +616,6 @@ workflowsRoutes.post('/:id/run', async (c) => {
     resolveDone = resolve
   })
   const execHandle: ExecutionHandle = {
-    chatId,
     runId,
     kind: 'workflow-run',
     startedAt: startedAt.getTime(),
@@ -598,6 +627,8 @@ workflowsRoutes.post('/:id/run', async (c) => {
     done,
   }
   executionRegistry.register(execHandle)
+  // 运行页实时刷新：起跑即发一帧 run-updated（非终态，不触发完成通知）。
+  notifyRunStarted({ runId, flowId: id })
 
   /** 执行 + 全部落库（runs 终态行 / usage / 批量 spans / Langfuse）。
    *  同步路径 await 它；异步路径（?async=1）void 它 —— 客户端靠轮询
@@ -638,21 +669,21 @@ workflowsRoutes.post('/:id/run', async (c) => {
       // 2026-10-07 R3：经 toRunStatus 单源（cancelled→stopped 写新，指标
       // 标签自动带新词——recordRunFinished 的 status 字符串透传）。
       recordRunFinished(
-        result.status === 'awaiting'
-          ? 'awaiting_input'
-          : toRunStatus(result.status).status,
+        result.status === 'awaiting' ? 'awaiting_input' : toRunStatus(result.status).status,
       )
       // journal 收口（R7）：flush delta 微批（write-behind 尾部落库）。
       journal.close()
     }
     // 持久挂起（P2 §6.3）：不判失败 —— checkpoint awaiting + runs awaiting_input
     if (result.status === 'awaiting' && result.awaiting) {
-      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖
-      const deadlineAt = new Date(
-        Date.now() + Number(process.env.HUMAN_INPUT_TIMEOUT_MS ?? 300_000),
-      ).toISOString()
+      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖。
+      // 应答窗用持久轨专属缺省 24h（checkpointAwaitingWindowMs）——人工验收
+      // 要给人充分时间；过短会进死胡同（answer 409 + resume 拒绝 awaiting 态）。
+      const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
       checkpointHook.suspend({ ...result.awaiting, deadlineAt })
       runStatus = 'awaiting_input'
+      // 运行页即时翻「待输入」（终态完成通知不走这条：awaiting 不算完成）
+      notifyRunUpdated({ runId, flowId: id, status: 'awaiting_input' })
     }
 
     // 终态 checkpoint 收敛（经钩子串行链：快照 failedAt 与 status 合并一次写，
@@ -717,7 +748,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
         directoryId: data.directoryId ?? null,
         // 2026-10-07 R10：触发来源实写（此前读面按 chat_id 派生——迁移后
         // source 列成为真相源，读面派生退位为 COALESCE 兜底）。
-        source: 'canvas',
+        source: triggerSource,
         // 2026-10-07 R3（§3.3(c)）：stop_reason 落库（stopped: user/superseded）。
         stopReason: stopReason ?? null,
         // 2026-10-07 R2（§3.7(a)）：暖缓存重跑写谱系指向被重跑 run——
@@ -729,14 +760,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
           ? JSON.stringify({ ...frozenAgents, sessions: collectRunSessions(runId) })
           : null,
         // 2026-10-07 R8（§3.6(c)）：run 级模型快照 { [nodeId]: resolvedModel }。
-        modelsJson:
-          (() => {
-            const modelsMap: Record<string, string> = {}
-            for (const en of result.executedNodes) {
-              if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
-            }
-            return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
-          })(),
+        modelsJson: (() => {
+          const modelsMap: Record<string, string> = {}
+          for (const en of result.executedNodes) {
+            if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
+          }
+          return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
+        })(),
       })
     } catch (err) {
       log.warn('persist runs row failed, spans still written below', {
@@ -751,7 +781,6 @@ workflowsRoutes.post('/:id/run', async (c) => {
     // 账单页每节点实际模型可查（AC-R8-4；此前 workflow 路径恒空）。
     await recordUsageEvent({
       source: 'workflow_run',
-      chatId,
       runId,
       flowId: id,
       usage: usageRollup.usage,
@@ -820,15 +849,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
         // Langfuse 导出器的 status 是四词联合（观测侧历史形状）：R3 新词
         // 就近归一（stopped→cancelled；awaiting_input→running；有产出的
         // 非纯成功→failed——Langfuse 只是观测投影，终态真相在 runs 行）。
-        status: (
-          runStatus === 'stopped'
-            ? 'cancelled'
-            : runStatus === 'awaiting_input'
-              ? 'running'
-              : runStatus === 'completed'
-                ? 'completed'
-                : 'failed'
-        ) as 'running' | 'completed' | 'failed' | 'cancelled',
+        status: (runStatus === 'stopped'
+          ? 'cancelled'
+          : runStatus === 'awaiting_input'
+            ? 'running'
+            : runStatus === 'completed'
+              ? 'completed'
+              : 'failed') as 'running' | 'completed' | 'failed' | 'cancelled',
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         input: data.input ?? null,
@@ -845,6 +872,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
         log.warn('langfuse export failed', { id, runId, error: langfuse.error })
       }
     }
+
+    // 站外事件（案例盈利轮 R3「值守」）：落库**之后**发——载荷从库里读终值
+    // （状态 / 成本 / 错误）。挂起也算事件：无人应答的交付会一直停在这里。
+    emitRunEvent(runId, runStatus === 'awaiting_input' ? 'run.awaiting_input' : 'run.finished')
   } // ← runAndPersist 闭包结束
 
   // ── 异步模式：立即返回，后台执行（画布/长流程用） ──
@@ -862,7 +893,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
             : JSON.stringify(data.input ?? null),
         startedAt,
         directoryId: data.directoryId ?? null,
-        source: 'canvas',
+        source: triggerSource,
       })
     } catch (err) {
       log.warn('async runs row init failed', { id, runId, error: String(err) })
@@ -882,15 +913,11 @@ workflowsRoutes.post('/:id/run', async (c) => {
   // 清单（含挂起分支——HumanInput 中断也交付已完成部分；R6 需求 3）。
   // 引擎视角投影（success 过滤、无 flow 语境 → subflowName 恒 null）；
   // 读面（node-spans 投影）与 runs.output 语义均不变（§①-5 / §⑤-6）。
-  const deliverables = buildRunDeliverables(
-    result.executedNodes,
-    nodeLabelById,
-    nodeTypeById,
-  )
+  const deliverables = buildRunDeliverables(result.executedNodes, nodeLabelById, nodeTypeById)
   deliverablesCounter.inc(deliverables.length, { source: 'response' })
 
   if (runStatus === 'awaiting_input' && result.awaiting) {
-    // 持久挂起（P2）：非失败 —— 返回挂起载荷（应答端点/聊天回复续跑）
+    // 持久挂起（P2）：非失败 —— 返回挂起载荷（应答端点回流续跑）
     return ok(c, {
       status: 'awaiting_input',
       awaiting: result.awaiting,
@@ -1026,6 +1053,8 @@ workflowsRoutes.post('/:id/versions/:versionId/restore', async (c) => {
  * 数据全部来自既有 run_node_spans / runs（只读聚合，零新表）：
  *  - nodeTypes：每类节点的执行次数 / 失败率 / 平均与 P95 耗时 / token 总量
  *  - runs：最近 30 次运行的状态 / 耗时 / 成本 趋势
+ *  - economics：案例账本（案例盈利轮 R5）——成品率 / 总花销 / 单位成品成本 / 浪费，
+ *    口径单源 flow-economics.repo（与卡片面的 POST /runs/summary 同一段 SQL）
  */
 workflowsRoutes.get('/:id/analytics', async (c) => {
   const id = c.req.param('id')
@@ -1065,7 +1094,9 @@ workflowsRoutes.get('/:id/analytics', async (c) => {
         LIMIT 30`,
       [id],
     )
+    const economics = (await getFlowEconomics([id])).get(id) ?? emptyFlowEconomics()
     return ok(c, {
+      economics,
       nodeTypes: typeRows.map((r) => ({
         nodeType: r.node_type ?? 'unknown',
         executions: Number(r.executions),

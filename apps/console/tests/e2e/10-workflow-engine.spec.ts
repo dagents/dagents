@@ -12,9 +12,10 @@ import { test, expect } from '@playwright/test'
  *
  * Still `test.fixme` (2026-08-19 更新):
  *   - UC-WF-01 / 12: run + SSE token stream —— 执行态覆盖已由
- *     `11-workflow-execution.spec.ts`（WF-01，Mock LLM 契约层）与
- *     `13-chat-flow-trigger.spec.ts`（TR-01/03/07，SSE 帧序列/流式渲染）
- *     以确定性 Mock LLM Provider 落地；此处 fixme 仅作 UC 编号占位。
+ *     `11-workflow-execution.spec.ts`（WF-01，Mock LLM 契约层）以确定性
+ *     Mock LLM Provider 落地（原 TR 系列的聊天触发 SSE 用例随 Chat 会话面
+ *     2026-11 退役删除；运行在画布上的渲染见 15-flows-ui-journey UI-02 与
+ *     22-run-terminal-view）；此处 fixme 仅作 UC 编号占位。
  *   - UC-WF-07: GET /:id/executions — route not implemented (only
  *     /runs/:runId/node-spans exists today).
  *   - UC-WF-08 ~ 11: 14 node types / DAG / branch / loop — engine-internal,

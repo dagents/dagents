@@ -5,15 +5,17 @@
 import { common } from './common'
 import { agents } from './agents'
 import { flows } from './flows'
-import { daemons } from './daemons'
 import { settings } from './settings'
 import { chat } from './chat'
+import { agentFactory } from './agent-factory'
+import { runs } from './runs'
 
 export const en: Record<string, string> = {
   ...common,
   ...agents,
   ...flows,
-  ...daemons,
   ...settings,
   ...chat,
+  ...agentFactory,
+  ...runs,
 }

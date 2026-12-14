@@ -4,6 +4,15 @@
 > 实施记录：引擎 ResumeOptions/迭代游标/awaiting（executor-resume.test 8 例）；run_checkpoints 表+迁移；三端点（checkpoint/resume/answer）+ BFF 透传；checkpoint 写入经串行链（波次/挂起/终态同链保序——迟到的波次快照不再覆盖终态 failedAt 或 awaiting 载荷，e2e 实测竞态修复）；MA-09 契约修订（缺答案 → awaiting 而非报错）；e2e RM-01~03（spec 24）含零重跑证明。与设计偏差：§7 P0 的「读 spans 干跑」未单独落地（spans 反演被否决后失去独立价值，表结构先行）；聊天回流优先走 DB awaiting（进程内 Promise 仅兜底）。
 > 关联：PM 优化批次建议 #1（失败节点断点续跑）· 2026-09-17 架构评审遗留（HumanInput 挂起态在内存）· `docs/workflow-engine.md` 执行模型
 > 落地节奏：三阶段（见 §7），P0 可独立先行
+>
+> **2026-11-29 更新**：聊天面移除后，HumanInput 只剩**持久 checkpoint 轨**——直跑（`routes/workflows.ts`）、续跑与应答回流
+> （`routes/resume-execution.ts`）共用 `makePersistentHumanInputResolver`（先查预供答案，无则 reject `HumanInputPendingError`，
+> 不持有任何内存 Promise），应答窗统一为 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`（默认 24h；过期挂起由
+> `convergeExpiredAwaitingRun` 收敛为 failed，boot sweep 同款）。本文 §1 / §3 描述的 `pendingByChat` 5 分钟内存轨、
+> `HUMAN_INPUT_TIMEOUT_MS` 与 `human-input.ts` 已随聊天面删除。两处与实施稿的差异：应答端点实际为
+> `POST /api/v1/workflows/runs/:runId/answer`（§6.5 设计稿写的是 `/chats/:chatId/answer`，未采用）；执行注册表现为 run 维度
+> 单键（§3 的 byRun/byChat 双键已无 byChat）。可续跑的运行除流程卡片历史外，也可在全局运行中心 `/runs` 里找到
+> （见 `background-workflows.md`）。
 
 ---
 

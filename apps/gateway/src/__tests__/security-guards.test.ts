@@ -1,7 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach } from 'vitest'
-import { fileURLToPath } from 'node:url'
 import { originAllowed, safeEqual } from '../auth.js'
-import { checkExecutablePath } from '../lib/executable-path.js'
 import { app } from '../app.js'
 
 describe('auth: safeEqual', () => {
@@ -37,24 +35,6 @@ describe('auth: originAllowed (default-mode browser guard)', () => {
     } finally {
       delete process.env.GATEWAY_ALLOWED_ORIGINS
     }
-  })
-})
-
-describe('lib: checkExecutablePath (spawn surface guard)', () => {
-  it('accepts an existing absolute file (this test file itself)', () => {
-    // fileURLToPath（不是 URL.pathname）：win32 上 pathname 是 `/C:/...`
-    // 形态，isAbsolute/statSync 都不认 —— 平台无关的正确解法。
-    const p = fileURLToPath(import.meta.url)
-    const check = checkExecutablePath(p)
-    expect(check.ok).toBe(true)
-  })
-  it('rejects relative paths, traversal and non-files', () => {
-    expect(checkExecutablePath('claude').ok).toBe(false)
-    expect(checkExecutablePath('../bin/claude').ok).toBe(false)
-    expect(checkExecutablePath('/definitely/not/here/claude').ok).toBe(false)
-    expect(checkExecutablePath('/tmp').ok).toBe(false) // 目录不是可执行文件
-    expect(checkExecutablePath('').ok).toBe(false)
-    expect(checkExecutablePath('/bin/ls\u0000x').ok).toBe(false)
   })
 })
 

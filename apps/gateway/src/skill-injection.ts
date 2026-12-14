@@ -3,13 +3,9 @@
  *
  * 技能注册表的执行侧消费（根治「技能只能看不能用」）：把 console 里
  * Agent 声明的 `agents.skills`（kebab-case 名称数组）解析为 SKILL.md 的
- * 真实指令正文，拼进 system prompt。两条执行路径共用：
- *
- *   - inline-executor：正文经 `ExecOptions.systemPrompt` 传给 CLI 适配器
- *     （claude/codebuddy/pi 走 --append-system-prompt，openclaw 内联进
- *     消息；不支持系统提示的 CLI 由适配器自行丢弃）。
- *   - workflow-clients 的 agentFetcher：预先组装进 instructions 再交给
- *     PlatformAgentNode，避免节点层的技能名清单与正文重复声明。
+ * 真实指令正文，拼进 system prompt。执行侧单一路径：workflow-clients 的
+ * agentFetcher 预先组装进 instructions 再交给 PlatformAgentNode，避免节点层
+ * 的技能名清单与正文重复声明（聊天 inline 路径已随聊天面移除，2026-11）。
  *
  * 尺寸护栏：单个技能 16k 字符、总计 48k 字符封顶（超出截断并标注），
  * 防止巨型 SKILL.md 撑爆上下文。找不到的技能名 warn 后跳过 —— 声明

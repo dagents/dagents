@@ -12,7 +12,6 @@ import {
   recordUsageEvent,
   hasTokens,
   aggregateExecutedNodesUsage,
-  aggregateModelUsage,
 } from '../usage-events.js'
 
 beforeEach(() => {
@@ -104,7 +103,8 @@ describe('aggregateExecutedNodesUsage (workflow run rollup)', () => {
       { tokens: { inputTokens: 10, outputTokens: 5 }, cost: 0.0002 },
       { tokens: null, cost: null }, // non-LLM node
     ])
-    expect(rollup.usage).toEqual({ inputTokens: 110, outputTokens: 55 })
+    expect(rollup.usage).toMatchObject({ inputTokens: 110, outputTokens: 55 })
+    expect(rollup.usage?.cost).toBeCloseTo(0.0012, 8)
     expect(rollup.cost).toBeCloseTo(0.0012, 8)
     expect(rollup.priced).toBe(true)
   })
@@ -114,9 +114,65 @@ describe('aggregateExecutedNodesUsage (workflow run rollup)', () => {
       { tokens: { inputTokens: 100, outputTokens: 50 }, cost: 0.001 },
       { tokens: { inputTokens: 10, outputTokens: 5 }, cost: null }, // engine has no price
     ])
-    expect(rollup.usage).toEqual({ inputTokens: 110, outputTokens: 55 })
+    expect(rollup.usage).toMatchObject({ inputTokens: 110, outputTokens: 55 })
+    expect('cost' in rollup.usage!).toBe(false)
     expect(rollup.cost).toBeNull()
     expect(rollup.priced).toBe(false)
+  })
+
+  it('双命名并存只记一次（翻倍记账回归钉：真实数据 span 合计 16.6 万被记成 33.3 万）', () => {
+    // CLI 路径的节点 tokens 同时带 prompt_tokens 与 inputTokens（值相同）
+    const rollup = aggregateExecutedNodesUsage([
+      {
+        tokens: {
+          prompt_tokens: 11126,
+          completion_tokens: 21192,
+          total_tokens: 32318,
+          inputTokens: 11126,
+          outputTokens: 21192,
+        },
+        cost: 0.2,
+      },
+    ])
+    expect(rollup.usage).toMatchObject({ inputTokens: 11126, outputTokens: 21192 })
+    // 落库形状只有 camelCase（TOKENS_SQL 四键求和才不会再翻倍）
+    expect(rollup.usage).not.toHaveProperty('prompt_tokens')
+    expect(rollup.usage).not.toHaveProperty('completion_tokens')
+  })
+
+  it('缓存 token 与按模型明细随 rollup 合并', () => {
+    const rollup = aggregateExecutedNodesUsage([
+      {
+        tokens: {
+          inputTokens: 10,
+          outputTokens: 1,
+          cacheReadTokens: 100,
+          cost: 0.01,
+          models: { 'm-a': { inputTokens: 10, outputTokens: 1, cacheReadTokens: 100, cost: 0.01, basis: 'reported' } },
+        },
+        cost: 0.01,
+      },
+      {
+        tokens: {
+          prompt_tokens: 5,
+          completion_tokens: 5,
+          cacheWriteTokens: 20,
+          cost: 0.02,
+          models: { 'm-a': { inputTokens: 5, outputTokens: 5, cacheWriteTokens: 20, cost: 0.02, basis: 'reported' } },
+        },
+        cost: 0.02,
+      },
+    ])
+    expect(rollup.usage).toMatchObject({ inputTokens: 15, outputTokens: 6, cacheReadTokens: 100, cacheWriteTokens: 20 })
+    expect(rollup.usage?.models?.['m-a']).toMatchObject({
+      inputTokens: 15,
+      outputTokens: 6,
+      cacheReadTokens: 100,
+      cacheWriteTokens: 20,
+      basis: 'reported',
+    })
+    expect(rollup.usage?.models?.['m-a']?.cost).toBeCloseTo(0.03)
+    expect(rollup.cost).toBeCloseTo(0.03)
   })
 
   it('returns cost null for a run with no tokens at all', () => {
@@ -127,36 +183,6 @@ describe('aggregateExecutedNodesUsage (workflow run rollup)', () => {
   })
 })
 
-describe('aggregateModelUsage (dispatch rollup)', () => {
-  it('sums per-model tokens and computes cost via the pricing table', () => {
-    const rollup = aggregateModelUsage({
-      sonnet: { inputTokens: 1_000_000, outputTokens: 1_000_000 }, // 3 + 15 = 18
-      haiku: { inputTokens: 1_000_000, outputTokens: 0 }, // 0.8
-    })
-    expect(rollup.usage).toEqual({ inputTokens: 2_000_000, outputTokens: 1_000_000 })
-    expect(rollup.cost).toBeCloseTo(18.8, 5)
-  })
-
-  it('returns cost null when any model is unpriced (no partial sums)', () => {
-    const rollup = aggregateModelUsage({
-      sonnet: { inputTokens: 100, outputTokens: 100 },
-      'totally-unknown': { inputTokens: 100, outputTokens: 100 },
-    })
-    expect(rollup.usage).toEqual({ inputTokens: 200, outputTokens: 200 })
-    expect(rollup.cost).toBeNull()
-  })
-
-  it('handles missing / malformed usage maps', () => {
-    expect(aggregateModelUsage(undefined).usage).toEqual({ inputTokens: 0, outputTokens: 0 })
-    expect(aggregateModelUsage(null).cost).toBeNull()
-    expect(aggregateModelUsage({ junk: 'not-an-object' }).usage).toEqual({
-      inputTokens: 0,
-      outputTokens: 0,
-    })
-  })
-})
-
-// ── R8 rollup 主模型（design-recover §3.6(c)，AC-R8-4 / AC-R2-3 对账面）──
 describe('rollupPrimaryModel (workflow run 主模型)', () => {
   it('取用量最大节点的 resolvedModel——usage_events.model 的填充值', () => {
     const model = rollupPrimaryModel([

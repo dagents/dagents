@@ -60,3 +60,29 @@ export function dualBasisTokens(
   if (inherited === 0 && fresh === 0) return null
   return { inherited, fresh, total: inherited + fresh }
 }
+
+export interface RunCostByFreshness {
+  /** 本次新增成本（USD）：非 cached 且带 token 的 span 的 cost 合计。 */
+  cost: number
+  /** 有 token 的节点里存在未计价的（cost 为 null）——合计不冒充全价。 */
+  unpriced: boolean
+}
+
+/**
+ * 本次新增成本（案例盈利轮）：口径同 `splitTokensBySource` 的 fresh 侧——
+ * cached span 继承的是前驱的花销，不计入本 run；带 token 却没有 cost 的
+ * 节点把 `unpriced` 置位（界面标「未计价」而不是显示 $0）。
+ */
+export function runFreshCost(spans: ReadonlyArray<RunNodeSpan>): RunCostByFreshness | null {
+  let cost = 0
+  let unpriced = false
+  let sawTokens = false
+  for (const sp of spans) {
+    if (sp.status === 'cached') continue
+    if (spanTotalTokens(sp) === 0) continue
+    sawTokens = true
+    if (typeof sp.cost === 'number' && Number.isFinite(sp.cost)) cost += sp.cost
+    else unpriced = true
+  }
+  return sawTokens ? { cost, unpriced } : null
+}

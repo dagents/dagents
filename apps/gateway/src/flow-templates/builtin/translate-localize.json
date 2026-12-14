@@ -26,6 +26,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "初译与本地化",
           "model": "",
           "systemPrompt": "把上游文本翻译为{{目标语言}}，并做本地化改写：惯用表达、度量与格式约定、避免直译腔。保留原文结构（标题/列表/代码块不译）。"
@@ -40,6 +41,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "术语校对",
           "model": "",
           "systemPrompt": "校对上游译文：术语前后一致、语气与受众匹配、无漏译与增译；输出校对后的最终版本，并在末尾附「术语表（原文 → 译文）」。"

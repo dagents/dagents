@@ -5,7 +5,7 @@
  * 「总预算 + 取舍序」——dsh agent-instructions 的原则：宽泛的先丢、最特定
  * 的最后截。对 LLM 节点，各块的牺牲序（先丢 → 后保）：
  *
- *   检索历史（最宽泛）→ 上游合并输入（核心工作数据，头尾保真截断）
+ *   上游合并输入（核心工作数据，头尾保真截断）
  *   → flow 上下文（特定）→ system+prompt+schema（常驻，不裁只如实标记超限）
  *
  * 字符制近似 token（ECC：散文 words×1.3 / 代码 chars÷4 的中庸近似——引擎
@@ -22,11 +22,7 @@ export interface ContextBudgetAccounting {
   flowContextChars: number
   /** 上游输入注入字符数（含截断标记）。 */
   inputChars: number
-  /** 检索历史：注入条数 / 丢弃条数 / 注入字符数（含摘要块）。 */
-  historyIncluded: number
-  historyDropped: number
-  historyChars: number
-  /** 常驻块自身超预算（诚实标记：这类超限裁历史无意义，需改节点配置）。 */
+  /** 常驻块自身超预算（诚实标记：这类超限裁上游输入无意义，需改节点配置）。 */
   overBudget: boolean
   /** 各步对账标记（进 span，审计用）。 */
   notes: string[]
@@ -42,12 +38,8 @@ export interface AssembleBudgetInput {
   schemaJson?: string
   /** flow 上下文（宿主已按自身子预算预裁，这里兜底）。 */
   flowContext?: string
-  /** 上游合并输入文本（牺牲序第二：超限头尾保真截断）。 */
+  /** 上游合并输入文本（牺牲序第一：超限头尾保真截断）。 */
   inputText: string
-  /** 检索历史消息（牺牲序第一：从排名末尾开始丢——检索器按相关性排序）。 */
-  historyMessages: Array<{ role: string; content: string }>
-  /** 滚动会话摘要块（牺牲序一之内、消息之前丢——摘要比原文宽泛）。 */
-  historySummary?: string | null
 }
 
 export interface AssembleBudgetResult {
@@ -55,10 +47,6 @@ export interface AssembleBudgetResult {
   userContent: string
   /** flow 上下文注入块（空串 = 不注入）。 */
   flowContextBlock: string
-  /** 预算内历史消息（已丢尾）。 */
-  historyUsed: Array<{ role: string; content: string }>
-  /** 预算内摘要（超预算先于任何消息丢弃）。 */
-  summaryUsed: string | null
   accounting: ContextBudgetAccounting
 }
 
@@ -106,53 +94,12 @@ export function assembleUnderBudget(input: AssembleBudgetInput): AssembleBudgetR
   if (overBudget) {
     notes.push(
       `常驻块（system+prompt+schema+flowContext）${fixedChars} 字符已超总预算 ${input.capChars}——` +
-        `历史与输入将不注入；请精简节点 prompt 或调大 contextCap`,
+        `上游输入将不注入；请精简节点 prompt 或调大 contextCap`,
     )
   }
 
-  // ── 牺牲序一：检索历史（摘要先丢，再从排名末尾丢消息）──
-  let remaining = input.capChars - fixedChars
-  let summaryUsed: string | null = null
-  let historyUsed: Array<{ role: string; content: string }> = []
-  let historyDropped = 0
-  if (!overBudget && input.historyMessages.length + (input.historySummary ? 1 : 0) > 0) {
-    const blocks: Array<{ role: string; content: string }> = input.historyMessages.map((m) => ({
-      role: m.role,
-      content: `[${m.role}] ${m.content}`,
-    }))
-    // 摘要块排最前（丢它优先于丢原文消息——摘要是最宽泛的形态）
-    if (input.historySummary && input.historySummary.trim().length > 0) {
-      blocks.unshift({ role: 'system', content: `【会话摘要】${input.historySummary.trim()}` })
-    }
-    const kept: typeof blocks = []
-    let used = 0
-    for (let i = 0; i < blocks.length; i++) {
-      const cost = blocks[i].content.length + 2
-      if (used + cost <= remaining) {
-        kept.push(blocks[i])
-        used += cost
-        continue
-      }
-      if (i === 0 && blocks[0].content.startsWith('【会话摘要】')) {
-        // 摘要块放不下：丢弃摘要、继续尝试原文消息（摘要先丢的语义——
-        // 不能让一个大摘要把后面放得下的短消息全部饿死）
-        notes.push(`会话摘要（${blocks[0].content.length} 字符）超出剩余预算，先丢弃`)
-        continue
-      }
-      // 排名靠后的消息放不下：到此为止（前缀即最相关集）
-      historyDropped = blocks.length - i
-      if (historyDropped > 0)
-        notes.push(`检索历史超出剩余预算，丢弃排名靠后的 ${historyDropped} 块`)
-      break
-    }
-    // 摘要块若被保留，从消息里拆出来单独注入
-    const summaryBlock = kept[0]?.content.startsWith('【会话摘要】') ? kept.shift() : undefined
-    summaryUsed = summaryBlock ? summaryBlock.content : null
-    historyUsed = kept
-    remaining -= used
-  }
-
-  // ── 牺牲序二：上游输入（头尾保真截断到剩余额度）──
+  // ── 牺牲序一：上游输入（头尾保真截断到剩余额度）──
+  const remaining = input.capChars - fixedChars
   let inputText = input.inputText
   if (overBudget) {
     // 常驻已超限：输入不注入（裁它也救不了 system/prompt 的超限）
@@ -167,17 +114,11 @@ export function assembleUnderBudget(input: AssembleBudgetInput): AssembleBudgetR
   return {
     userContent,
     flowContextBlock,
-    historyUsed,
-    summaryUsed,
     accounting: {
       capChars: input.capChars,
       fixedChars,
       flowContextChars: flowContextBlock.length,
       inputChars: inputText.length,
-      historyIncluded: historyUsed.length,
-      historyDropped,
-      historyChars:
-        historyUsed.reduce((n, m) => n + m.content.length, 0) + (summaryUsed?.length ?? 0),
       overBudget,
       notes,
     },

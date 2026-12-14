@@ -1,0 +1,150 @@
+/**
+ * 全局运行页的数据面（2026-11 后台工作流）：GET /api/v1/runs 的多状态过滤 /
+ * 来源词表（schedule · webhook）/ 分页 / 中止原因透出，以及 GET /stats 水位。
+ *
+ * 打真库 dagents_gw_test（globalSetup 供给），自插自清。此前路由把 status 白名单
+ * 写死成四值（partial_success / budget_exceeded / stopped / awaiting_input 被
+ * 静默丢弃成不过滤）——本套把九态钉住。
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { AppDataSource, runQuery } from '@dagents/db'
+import { app } from '../app.js'
+import { assertTestDatabase } from '../test-support/gw-test-db.js'
+
+interface RunItem {
+  runId: string
+  flowId: string | null
+  status: string
+  source: string
+  stopReason: string | null
+}
+interface ListBody {
+  success: boolean
+  data: RunItem[]
+  offset: number
+  hasMore: boolean
+}
+
+const flowId = randomUUID()
+const seeds: Array<{
+  id: string
+  status: string
+  source: string
+  stopReason?: string
+  ago: number
+}> = [
+  { id: randomUUID(), status: 'completed', source: 'schedule', ago: 5 },
+  { id: randomUUID(), status: 'running', source: 'canvas', ago: 4 },
+  { id: randomUUID(), status: 'awaiting_input', source: 'webhook', ago: 3 },
+  { id: randomUUID(), status: 'partial_success', source: 'canvas', ago: 2 },
+  { id: randomUUID(), status: 'stopped', source: 'canvas', stopReason: 'user', ago: 1 },
+]
+const newestFirst = seeds.map((s) => s.id).reverse()
+
+const list = async (query: string): Promise<ListBody> =>
+  (await (await app.request(`/api/v1/runs?flowId=${flowId}&${query}`)).json()) as ListBody
+
+beforeAll(async () => {
+  if (!AppDataSource.isInitialized) await AppDataSource.initialize()
+  assertTestDatabase(AppDataSource)
+  await runQuery(
+    `INSERT INTO flows (id, name, description, flow_data, status)
+     VALUES ($1::uuid, 'gw-runs-page', '', '{"nodes":[],"edges":[]}'::jsonb, 'draft')`,
+    [flowId],
+  )
+  for (const s of seeds) {
+    await runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                         duration_ms, cost, source, stop_reason, created_at)
+       VALUES ($1::uuid, $2, $3, $4, '{}'::jsonb, NULL, NOW(), 10, 0, $5, $6, NOW() - ($7 || ' seconds')::interval)`,
+      [s.id, s.id, flowId, s.status, s.source, s.stopReason ?? null, String(s.ago)],
+    )
+  }
+})
+
+afterAll(async () => {
+  await runQuery(`DELETE FROM runs WHERE id = ANY($1::uuid[])`, [seeds.map((s) => s.id)])
+  await runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [flowId])
+  if (AppDataSource.isInitialized) await AppDataSource.destroy()
+})
+
+describe('GET /api/v1/runs — 运行页数据面', () => {
+  it('无过滤：该流程全部 run，最新在前', async () => {
+    const body = await list('limit=50')
+    expect(body.data.map((r) => r.runId)).toEqual(newestFirst)
+    expect(body.offset).toBe(0)
+    expect(body.hasMore).toBe(false)
+  })
+
+  it('多状态过滤（逗号分隔）——运行中与待输入一组', async () => {
+    const body = await list('status=running,awaiting_input')
+    expect(body.data.map((r) => r.runId)).toEqual([seeds[2]!.id, seeds[1]!.id])
+  })
+
+  it('九态词表内的任一状态都可过滤（此前四值白名单之外的四个被静默丢弃成不过滤）', async () => {
+    for (const [status, seed] of [
+      ['partial_success', seeds[3]!],
+      ['stopped', seeds[4]!],
+      ['awaiting_input', seeds[2]!],
+      ['running', seeds[1]!],
+    ] as const) {
+      const body = await list(`status=${status}`)
+      expect(
+        body.data.map((r) => r.runId),
+        status,
+      ).toEqual([seed.id])
+    }
+  })
+
+  it('词表外的状态值被忽略（不过滤），而不是 500', async () => {
+    const body = await list('status=bogus')
+    expect(body.data).toHaveLength(seeds.length)
+  })
+
+  it('来源过滤：schedule / webhook 两个无人值守来源可单独查', async () => {
+    expect((await list('source=webhook')).data.map((r) => r.runId)).toEqual([seeds[2]!.id])
+    expect((await list('source=schedule')).data.map((r) => r.runId)).toEqual([seeds[0]!.id])
+    const webhook = (await list('source=webhook')).data[0]!
+    expect(webhook.source).toBe('webhook')
+    expect(webhook.flowId).toBe(flowId)
+  })
+
+  it('分页：limit + offset + hasMore', async () => {
+    const p1 = await list('limit=2')
+    expect(p1.data.map((r) => r.runId)).toEqual(newestFirst.slice(0, 2))
+    expect(p1.hasMore).toBe(true)
+
+    const p2 = await list('limit=2&offset=2')
+    expect(p2.data.map((r) => r.runId)).toEqual(newestFirst.slice(2, 4))
+    expect(p2.offset).toBe(2)
+    expect(p2.hasMore).toBe(true)
+
+    const p3 = await list('limit=2&offset=4')
+    expect(p3.data.map((r) => r.runId)).toEqual(newestFirst.slice(4))
+    expect(p3.hasMore).toBe(false)
+  })
+
+  it('透出中止/失败原因（stopReason）——运行页据此区分用户取消与网关重启中断', async () => {
+    const stopped = (await list('status=stopped')).data[0]!
+    expect(stopped.stopReason).toBe('user')
+    const completed = (await list('status=completed')).data[0]!
+    expect(completed.stopReason).toBeNull()
+  })
+})
+
+describe('GET /api/v1/runs/stats — 角标水位', () => {
+  it('返回 { active, awaiting } 两个非负整数，且计入本套种的运行中 / 待输入行', async () => {
+    const res = await app.request('/api/v1/runs/stats')
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      success: boolean
+      data: { active: number; awaiting: number }
+    }
+    expect(body.success).toBe(true)
+    expect(Number.isInteger(body.data.active)).toBe(true)
+    expect(Number.isInteger(body.data.awaiting)).toBe(true)
+    expect(body.data.active).toBeGreaterThanOrEqual(1)
+    expect(body.data.awaiting).toBeGreaterThanOrEqual(1)
+  })
+})

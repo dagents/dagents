@@ -5,9 +5,7 @@
   "packageManager": "pnpm@10.26.0",
   "scripts": {
     "build": "node scripts/guard-build.mjs && turbo run build",
-    "dev": "turbo run dev --parallel --filter='!@dagents/daemon'",
-    "dev:daemon": "tsx packages/daemon/src/cli.ts http://localhost:8080 dev-laptop claude",
-    "dev:all": "scripts/dev.sh --with-daemon",
+    "dev": "turbo run dev --parallel",
     "test": "node scripts/guard-build.mjs && turbo run test",
     "lint": "turbo run lint",
     "clean": "bash scripts/clean.sh",

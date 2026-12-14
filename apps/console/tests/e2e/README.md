@@ -1,10 +1,10 @@
-# Chat-First E2E Test Harness
+# Console E2E Test Harness
 
-> **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 全局 FAB 副驾）.
-> **Coverage:** UC 用户用例套件（01~10，源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（11~23：工作流执行契约 / 多 Agent 协作 / 聊天触发 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端）+ 视口矩阵.
-> **Status（2026-09-17 重数）:** 23 个编号 spec 共 **123 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **29 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **90 个用例**（10 屏 × 9 视口）.
+> **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 画布编辑器；Chat 会话面 —— FAB 副驾 / `/chats/[id]` / 侧栏会话树 / `@flow` 命令 —— 2026-11 整体退役，相关 spec 已删除或改走非聊天等价路径）.
+> **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 后台工作流（全局运行页 / 画布「定时」/ 画布「Webhook」）+ 视口矩阵.
+> **Status（2026-11-30 重数）:** 28 个编号 spec 共 **131 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
 
-This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the Chat-First UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
+This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the console UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
 Backend integration is covered by gateway route tests (`apps/gateway/src/__tests__/`, vitest + `app.request()`) — no separate in-process backend e2e suite exists today (原 `packages/e2e` 闭链套件已于 2026-08-16 审计中删除).
 
@@ -27,7 +27,7 @@ Backend integration is covered by gateway route tests (`apps/gateway/src/__tests
 ## Quick Start
 
 ```bash
-# 1. Bring up the dev stack (Postgres via infra; gateway 含 dispatch/scheduler/workflow 引擎)
+# 1. Bring up the dev stack (Postgres via infra; gateway 内聚 workflow 引擎)
 cd infra && docker compose up -d && cd ..
 pnpm --filter @dagents/gateway dev &
 
@@ -42,12 +42,12 @@ pnpm --filter @dagents/console exec playwright test tests/e2e/03-directories.spe
 
 ## Prerequisites
 
-The e2e suite needs the dev stack up（dispatch/scheduler 已并入 gateway，无独立服务；Redis 依赖已废弃）:
+The e2e suite needs the dev stack up（workflow 引擎内聚在 gateway，无独立服务；dispatch / daemon 舰队 2026-11 退役，Redis 依赖已废弃）:
 
 | Service | Port | Why |
 |---------|------|-----|
-| Postgres | `:15432` | directories / chats / chat_messages / runs / agents tables |
-| Gateway | `:8080` | `/api/v1/chats/*`, `/api/v1/directories/*`, `/api/v1/agents/*`, `/api/v1/workflows/*` + dispatch 协议路由 |
+| Postgres | `:15432` | directories / runs / agents / flows tables |
+| Gateway | `:8080` | `/api/v1/directories/*`, `/api/v1/agents/*`, `/api/v1/workflows/*` |
 | Console (Next) | `:3000` | Auto-booted by Playwright's `webServer` config — no need to start manually |
 
 ### Environment variables
@@ -86,11 +86,15 @@ prompt / 工具是否回灌 / 循环了几轮」的协作证据），不再依�
 > spec 成片挂。跑前先对目标库执行迁移；要彻底干净可整库重建：
 
 ```bash
+# 连接串别写死口令：infra 的缺省口令是 dagents_dev，但本机的 POSTGRES_PASSWORD 多半在 infra/.env
+# 里改过——写死会在 seed 直连时报 "password authentication failed for user dagents"，一批用例 0ms 失败、
+# 隔离网关也起不来（2026-12-14 实弹）。取仓库根 .env 的 POSTGRES_URL，只把库名换成 dagents_e2e：
+export E2E_PG_URL="$(grep -E '^POSTGRES_URL=' .env | cut -d= -f2-)"; export E2E_PG_URL="${E2E_PG_URL%/*}/dagents_e2e"
+
 # 0.（建议每次全量前）迁移/重建专用库：
 docker exec dagents-postgres-1 psql -U dagents -d postgres \
   -c "DROP DATABASE IF EXISTS dagents_e2e" -c "CREATE DATABASE dagents_e2e OWNER dagents"
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
-  pnpm --filter @dagents/db migration:run
+POSTGRES_URL="$E2E_PG_URL" pnpm --filter @dagents/db migration:run
 
 # 1. gateway 指向专用库重启（GATEWAY_PORT 可换端口并行跑）。
 #    DAGENTS_HTTP_ALLOW_PRIVATE=1：HTTP 节点用例指向 Mock :4010，SSRF 守卫
@@ -98,7 +102,7 @@ POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
 #    DAGENTS_DISABLE_LLM_FALLBACK=1（2026-10-04）：mock error 规则钉「节点
 #    失败」断言时，CLI 降级会把确定性失败变成真 claude 慢成功——关掉降级
 #    保持 e2e 确定性（生产不设）。
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
+POSTGRES_URL="$E2E_PG_URL" \
   DAGENTS_HTTP_ALLOW_PRIVATE=1 \
   DAGENTS_DISABLE_LLM_FALLBACK=1 \
   GATEWAY_PORT=8081 pnpm --filter @dagents/gateway dev &
@@ -106,9 +110,11 @@ POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
 # 2. 套件指向该 gateway + 专用库。⚠️ 换了网关端口时 GATEWAY_URL 必须同步
 #    （console BFF 只认 GATEWAY_URL，默认 :8080 —— 2026-09-17 全量重跑时
 #    84 例全灭即此因：E2E_GATEWAY_URL 只影响 seed 直连，BFF 路径全 502）。
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
+#    控制台另起一个端口：3000 被 dev console 占着，3001 被 Langfuse 占着，用 3002。
+POSTGRES_URL="$E2E_PG_URL" \
   GATEWAY_URL=http://127.0.0.1:8081 \
-  E2E_GATEWAY_URL=http://127.0.0.1:8081 pnpm --filter @dagents/console test:e2e
+  E2E_GATEWAY_URL=http://127.0.0.1:8081 \
+  E2E_PORT=3002 pnpm --filter @dagents/console test:e2e
 ```
 
 不重启 gateway 时套件退化为 dev 库 + 全套 seed/cleanup（默认路径，已稳定）。
@@ -123,14 +129,14 @@ Login was removed — the stack runs **auth-free** by design (本机模式). No 
 ## Running the Suite
 
 ```bash
-# Full suite (all 24 spec files, serial — workers:1 in config)
+# Full suite (all 29 spec files, serial — workers:1 in config)
 pnpm --filter @dagents/console test:e2e
 
 # Single spec file
-pnpm --filter @dagents/console exec playwright test tests/e2e/01-chat-home.spec.ts
+pnpm --filter @dagents/console exec playwright test tests/e2e/01-flows-home.spec.ts
 
 # Single UC (by test name substring)
-pnpm --filter @dagents/console exec playwright test -g "UC-CHAT-04"
+pnpm --filter @dagents/console exec playwright test -g "UC-DIR-04"
 
 # With UI mode (interactive watcher — recommended when writing new tests)
 pnpm --filter @dagents/console exec playwright test --ui
@@ -151,36 +157,60 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 
 ## Test Inventory
 
-24 spec files（23 个编号 spec + viewport-matrix；18 号编号已退役不再复用）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-09-17 grep 核实）。
+29 spec files（28 个编号 spec + viewport-matrix；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
 
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
-| [`01-chat-home.spec.ts`](01-chat-home.spec.ts) | Flows 工作台主页 + FAB 副驾（Workflow-First IA） | UC-CHAT-01~06 | 6 | 0 | 0 |
-| [`02-chat-detail.spec.ts`](02-chat-detail.spec.ts) | Chat Detail (`/chats/{id}`) | UC-CHAT-07~13 | 4 | 9 | 0 |
-| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 侧栏分组） | UC-DIR-01~05 | 5 | 1 | 0 |
-| [`04-agents.spec.ts`](04-agents.spec.ts) | Agents (`/agents`, `/agents/{id}`) | UC-AGT-01~04 | 2 | 3 | 0 |
-| [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态 | UC-FLW-01~07 | 4 | 5 | 0 |
-| [`06-daemons.spec.ts`](06-daemons.spec.ts) | Daemons (`/daemons`) | UC-DAE-01~06 | 3 | 3 | 0 |
-| [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`) | UC-SET-01~05 | 5 | 0 | 0 |
-| [`08-sidebar-nav.spec.ts`](08-sidebar-nav.spec.ts) | 主导航 + 项目维度会话树 | UC-NAV-01~07 | 7 | 0 | 0 |
-| [`09-chat-trigger.spec.ts`](09-chat-trigger.spec.ts) | Chat trigger (@ commands) | UC-TRG-01~05 | 5 | 1 | 0 |
+| [`01-flows-home.spec.ts`](01-flows-home.spec.ts) | Flows 工作台主页（Workflow-First IA；UC 编号沿用归档 gap-analysis 原编号） | UC-CHAT-01 / 01b | 2 | 0 | 0 |
+| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 设置页「项目目录」tab 的列表 / 添加 / 改名 / 删除确认） | UC-DIR-01~04 | 8 | 1 | 0 |
+| [`04-agents.spec.ts`](04-agents.spec.ts) | Agents (`/agents`, `/agents/{id}`；UC-AGT-02b = 存量旧 kind 行的中性「不支持的类型」chip) | UC-AGT-01~03 | 3 | 2 | 0 |
+| [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态（`/flows` = `/` 别名） | UC-FLW-01~07 | 4 | 5 | 0 |
+| [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`；UC-SET-CLI = CLI 运行时表只剩 claude / openclaw 两行) | UC-SET-01~05 + CLI | 6 | 0 | 0 |
+| [`08-sidebar-nav.spec.ts`](08-sidebar-nav.spec.ts) | 主导航（一级入口 / 折叠 / aria-current；终端 / 守护进程入口已下线）+ ⌘K 入口 + 设置页脚（无会话树） | UC-NAV-01~07 | 7 | 0 | 0 |
 | [`10-workflow-engine.spec.ts`](10-workflow-engine.spec.ts) | Workflow CRUD API 契约 | UC-WF-01~12 | 5 | 7 | 0 |
 | [`11-workflow-execution.spec.ts`](11-workflow-execution.spec.ts) | 工作流执行契约（Tier A：WF/OB） | WF-01~13, OB-01~06 | 16 | 0 | 0 |
 | [`12-multi-agent.spec.ts`](12-multi-agent.spec.ts) | 多 Agent 协作专项（核心） | MA-01~18 + 冒烟锚 | 16 | 0 | 0 |
-| [`13-chat-flow-trigger.spec.ts`](13-chat-flow-trigger.spec.ts) | 聊天触发 / SSE（Tier B） | TR-01~08 | 8 | 0 | 0 |
 | [`14-workflow-edge.spec.ts`](14-workflow-edge.spec.ts) | 失败与边界（Tier D） | ED-01~07 + CLI-SMOKE | 7 | 0 | 2 |
-| [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/04/05/08 | 5 | 0 | 0 |
-| [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移/团队场景） | — | 6 | 0 | 0 |
-| [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（内置/团队/我的） | — | 6 | 0 | 0 |
-| [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟 | IA-01~03 | 3 | 0 | 0 |
+| [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/05 | 3 | 0 | 0 |
+| [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移） | — | 4 | 0 | 0 |
+| [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（模板库含团队分类 / 我的） | — | 6 | 0 | 0 |
+| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新；2026-11 后台工作流，编号复用） | RN-01~04 | 4 | 0 | 0 |
+| [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟（含零 Flow Hero 四入口接线） | IA-01/03/05 | 3 | 0 | 0 |
 | [`20-canvas-layout-autosave.spec.ts`](20-canvas-layout-autosave.spec.ts) | 画布布局自动保存（CDP 真实拖拽） | CV-LAY-01~03 | 2 | 0 | 0 |
 | [`21-canvas-direct-url.spec.ts`](21-canvas-direct-url.spec.ts) | 画布直链 / 旁观渲染 | CV-01~02 | 2 | 0 | 0 |
 | [`22-run-terminal-view.spec.ts`](22-run-terminal-view.spec.ts) | 运行终端视图（全量事件流） | RT-01~03 | 2 | 0 | 0 |
 | [`23-operable-terminal.spec.ts`](23-operable-terminal.spec.ts) | 可操作终端（重跑/插话/stdin） | OT-01~04 | 4 | 0 | 0 |
-| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成） | 10 屏 × 9 视口 | 90* | 0 | 0 |
-| **Total** | | | **123 + 90\* = 213** | **29** | **2** |
+| [`24-run-resume.spec.ts`](24-run-resume.spec.ts) | 断点续跑（失败 resume / 拓扑护栏 / HumanInput 持久挂起） | RM-01~03 | 3 | 0 | 0 |
+| [`24-run-trace-view.spec.ts`](24-run-trace-view.spec.ts) | 运行结果「轨迹」视图（泳道时间线 / 事件台账 / Inspector） | TC-01~04 | 4 | 0 | 0 |
+| [`25-agent-verdict.spec.ts`](25-agent-verdict.spec.ts) | 结构化提交裁决（R5） | AC-R5-1/4/5/6 | 2 | 0 | 0 |
+| [`26-canvas-trial-run.spec.ts`](26-canvas-trial-run.spec.ts) | 画布试运行隔离口径（R10，直连网关 API） | AC-R10-1/3~7 | 3 | 0 | 0 |
+| [`26-run-deliverables.spec.ts`](26-run-deliverables.spec.ts) | 渐进产物与失败抢救（R6） | DL-01~04 | 4 | 0 | 0 |
+| [`27-agent-factory.spec.ts`](27-agent-factory.spec.ts) | 智能体工厂 UI 外壳（`/factory`：侧栏可达 / 名单池 / 点选 / 阵容记忆 / 生成闸门） | AF-01~05 | 5 | 0 | 0 |
+| [`28-permission-guard.spec.ts`](28-permission-guard.spec.ts) | 声明式权限闭环（R4） | PG-01~03 | 3 | 0 | 0 |
+| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除；2026-11 后台工作流） | SC-01~02 | 2 | 0 | 0 |
+| [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409） | WB-01~02 | 2 | 0 | 0 |
+| [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
+| **Total** | | | **132 + 99\* = 231** | **15** | **2** |
 
-> **Note:** `viewport-matrix.spec.ts` 的 90 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
+> **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
+
+#### 视口矩阵的 11 屏
+
+2026-11：daemon 舰队 / 浏览器终端退役同批，矩阵从「5 个已不存在的路由反复量 404 页」改为 10 个真实页面 —— 应用现有的全部 8 个路由（画布 / Agent 详情 / 编辑跑在 `beforeAll` 种下的 flow + agent 上）+ 可深链的 Agent 广场页面态 + 404 页本身（一条显式未知路由）。同月后台工作流落地后加第 11 屏 `/runs`（全局运行页；`beforeAll` 另插一条已完成的 run，量的才是最宽的行形态，<760px 时表格堆叠成卡片行）。矩阵因此依赖运行中的 e2e 栈。加一屏 = 往 `SCREENS` 追加一行（路径可带 `:flowId` / `:agentId` 占位符）。
+
+| # | Screen | Route | 说明 |
+|---|--------|-------|------|
+| 1 | Flows 工作台 | `/` | |
+| 2 | 全局运行页 | `/runs` | seeded run（2026-11 后台工作流） |
+| 3 | 画布编辑器 | `/workflows/:flowId/canvas` | seeded flow（start → directReply） |
+| 4 | 我的 Agents | `/agents` | |
+| 5 | Agent 广场 | `/agents?tab=plaza` | 深链 page state |
+| 6 | Agent 详情 | `/agents/:agentId` | seeded agent |
+| 7 | 编辑 Agent | `/agents/:agentId/edit` | seeded agent |
+| 8 | 智能体工厂 | `/factory` | |
+| 9 | 技能库 | `/skills` | |
+| 10 | 设置 | `/settings` | |
+| 11 | 404 页 | `/not-a-real-route` | `app/not-found.tsx` |
 
 ### Status legend
 
@@ -203,16 +233,19 @@ Add to the spec file whose UC range covers your case. Use the table above. If th
 
 ```typescript
 import { test, expect } from '@playwright/test'
-import { createSeedContext, seedDirectory, seedChat } from './helpers/seed'
+import { createSeedContext, seedFlow } from './helpers/seed'
+import { linearFlow, directReplyNode } from './helpers/flow-builder'
 
 test.describe('Module name (UC-XXX-NN ~ MM)', () => {
   let ctx: Awaited<ReturnType<typeof createSeedContext>>
-  let chatId: string
+  let flowId: string
 
   test.beforeAll(async ({ request }) => {
     ctx = await createSeedContext()
-    const dirId = await seedDirectory(ctx, { name: 'My test dir' })
-    chatId = await seedChat(ctx, { directoryId: dirId, title: 'My test chat' })
+    flowId = await seedFlow(ctx, request, {
+      name: 'My test flow',
+      flowData: linearFlow([directReplyNode('reply', { text: 'done' })]),
+    })
   })
 
   test.afterAll(async () => {
@@ -220,8 +253,8 @@ test.describe('Module name (UC-XXX-NN ~ MM)', () => {
   })
 
   test('UC-XXX-NN: short description', async ({ page }) => {
-    await page.goto(`/chats/${chatId}`)
-    await expect(page.getByRole('heading', { name: 'My test chat' })).toBeVisible()
+    await page.goto('/')
+    await expect(page.locator('.flow-card').filter({ hasText: 'My test flow' })).toBeVisible()
   })
 
   // For unimplemented features:
@@ -268,13 +301,10 @@ DAG 构造辅助（`node`/`edge`/`linearFlow`/`parallelFlow` + 各节点类型�
 |----------|---------|---------|
 | `createSeedContext()` | `SeedContext` | Initialize `@dagents/db`, return a context tracking seeded IDs |
 | `seedDirectory(ctx, opts?)` | `directoryId: string` | Insert a `directories` row |
-| `seedChat(ctx, opts)` | `chatId: string` | Insert a `chats` row (bind `agentId`/`flowId` to exercise routing) |
-| `seedMessage(ctx, opts)` | `messageId: string` | Insert a `chat_messages` row (any role) |
-| `seedAgent(ctx, request, opts?)` | `{ agentId, daemonId }` | Register a daemon via dispatch API + insert `agent_daemons` row |
+| `seedAgent(ctx, opts?)` | `agentId: string` | 直接插 `agents` 行（gateway `insertAgent` 同列集，各带一条 `workspaces` 行）；`opts.kind` 可传已退役 kind 造存量行 |
 | `seedMockLlmProvider(ctx)` | `providerId` | 把 active LLM provider 切到本地 mock（4010），dispose 恢复 |
-| `seedFlow(ctx, request, opts)` | `flowId` | 经 `POST /api/workflows` 建 flow（真实创建路径） |
+| `seedFlow(ctx, request, opts)` | `flowId: string` | 经 `POST /api/workflows` 建 flow（真实创建路径） |
 | `seedPlatformAgent(ctx, opts)` | `agentId` | 直接插 `agents` 行（PlatformAgent 节点的 fetcher 数据源） |
-| `seedChatBoundToFlow(ctx, opts)` | `chatId` | 建 chat 并绑定 flow_id（聊天触发 SSE 用） |
 | `setMockLlmScript(script)` / `resetMockLlm()` / `mockLlmCalls()` | — | Mock LLM 的编排/取证三件套 |
 | `ctx.dispose()` | `Promise<void>` | Delete all seeded rows in FK-safe order |
 
@@ -283,12 +313,12 @@ DAG 构造辅助（`node`/`edge`/`linearFlow`/`parallelFlow` + 各节点类型�
 - **Dynamic import of `@dagents/db`:** `@dagents/db` is not a declared console dependency (the console app itself never touches the DB layer — only the gateway does). The helpers dynamically import it inside `createSeedContext()` so the console's build graph stays clean.
 - **`POSTGRES_URL` must be set before the dynamic import:** `AppDataSource` captures the env at module-construction time. `createSeedContext()` sets it on `process.env` *before* `await import('@dagents/db')`.
 - **Cleanup is idempotent:** `dispose()` uses `DELETE ... WHERE id = ANY($1::uuid[])` on each tracked ID array. Empty arrays are skipped. Safe to call multiple times.
-- **FK-safe order:** messages → chats → directories; agent_daemons → daemons.
+- **FK-safe order:** spans → runs → flows → agents → workspaces → llm_providers → directories.
 
 ### When to seed via API vs. DB
 
-- **Via API (`seedAgent` registers daemon via `POST /daemons/register`):** when the seed exercises a real production path that the test depends on.
-- **Via DB (`seedDirectory`/`seedChat`/`seedMessage` use `runQuery` directly):** when no API exists for the row, or when the test needs exact field values the API would not accept. The gap analysis notes where create-agent API is missing — `seedAgent`'s DB insert has a `TODO` to swap for an API call when it lands.
+- **Via API (`seedFlow` via `POST /api/workflows`):** when the seed exercises a real production path that the test depends on.
+- **Via DB (`seedDirectory` / `seedAgent` / `seedPlatformAgent` use `runQuery` directly):** when no API exists for the row, or when the test needs exact field values the API would not accept (e.g. `seedAgent` with a retired kind — the create API rejects it with 400, but stored rows from before the 2026-11 adapter clean-up still exist).
 
 ---
 
@@ -316,15 +346,9 @@ When the feature lands:
 
 ### Known stale gap-analysis notes
 
-During spec writing, several subagents found that the gap analysis (written 2026-07-25) was **already stale** for a few cases — the code had advanced beyond what the analysis recorded. The specs handle this by writing **real `test()` for the working part** and a `test.fixme` only for the genuinely missing piece, with a comment noting the gap-analysis note is outdated. Known stale notes:
+During spec writing, several subagents found that the gap analysis (written 2026-07-25) was **already stale** for a few cases — the code had advanced beyond what the analysis recorded. The specs handle this by writing **real `test()` for the working part** and a `test.fixme` only for the genuinely missing piece, with a comment noting the gap-analysis note is outdated.
 
-- **UC-CHAT-02** (top directory selector): gap-analysis says "NO top selector UI"; `chat-home.tsx` now renders a functional `<DirectorySelector>`.
-- **UC-CHAT-03** (suggestion cards): gap-analysis says "ALL only call onPick"; `suggestion-cards.tsx` now has 2 `<Link>` cards navigating to `/flows` and `/agents`.
-- **UC-NAV-05** (chat status dot): gap-analysis says "only dot, no message count + status text"; `chat-nav-sidebar.tsx` now renders `.chat-nav-chat-item-count` and `.chat-nav-chat-item-status`.
-- **UC-NAV-08** (search): gap-analysis says "only New Chat button"; `chat-nav-sidebar.tsx` now renders `.chat-nav-search-input` with title-based filtering.
-- **UC-TRG-02/03/04** (@ commands): gap-analysis says "no parsing logic"; `chat-execute.ts` now has `parseCommand()` + `routeCommand()`, but the routing does not actually call scheduler/dispatch — the gap is now "execution not wired", not "parsing missing".
-
-When you activate any of these fixmes, **update the gap-analysis doc** to reflect the current state.
+2026-11：此前列在这里的过期条目（UC-CHAT-02 / 03、UC-NAV-05 / 08、UC-TRG-02 ~ 04）全部属于 Chat 会话面，已随会话面退役一并删除；归档的 gap-analysis 不再更新。
 
 ---
 
@@ -364,7 +388,6 @@ pnpm --filter @dagents/console exec playwright test --headed --workers=1
 |---------|--------------|-----|
 | `net::ERR_CONNECTION_REFUSED` on `/api/*` | Gateway (:8080) not running | `pnpm --filter @dagents/gateway dev &` |
 | `ECONNREFUSED 127.0.0.1:15432` | Postgres not up | `cd infra && docker compose up -d postgres` |
-| `agent_daemons insert did not RETURNING an id` | Dispatch 路由（gateway 内）挂了，daemon 注册静默失败 | Check gateway logs, restart |
 | 401 on `/api/*` | SSO gated on dev stack | Run against an SSO-gated-off stack |
 | 502/503 on `/api/flows/*` | Gateway 的 workflow 执行入口异常 | Check gateway logs（引擎已内聚在 gateway，无独立服务） |
 | Timeout on `goto('/')` | Console dev server failed to boot | Check `next dev` logs; try `E2E_PORT=3001` to avoid :3000 conflicts |

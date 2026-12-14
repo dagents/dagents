@@ -74,14 +74,56 @@ export async function updateCheckpointStatus(
   )
 }
 
-/** boot sweep 用：超时的挂起 checkpoint（deadline 已过仍未应答）。 */
-export async function listExpiredAwaiting(): Promise<
-  Array<{ run_id: string; flow_id: string }>
-> {
-  const { records } = await runQuery<{ run_id: string; flow_id: string }>(
-    `SELECT run_id, flow_id FROM run_checkpoints
-      WHERE status = 'awaiting_input'
-        AND (awaiting->>'deadlineAt')::timestamptz < NOW()`,
+/**
+ * HumanInput 挂起的应答窗毫秒数（唯一的挂起轨：状态在 DB 的 checkpoint 轨，
+ * 直跑与续跑/应答回流同源）。缺省 24h——人工验收本就该给人充分时间；
+ * 过期由 answer 端点自愈收敛为 failed + boot sweep 兜底。坏值/非正数回退
+ * 缺省（deadline 为 NaN 会让 answer 永不过期）。
+ */
+export function checkpointAwaitingWindowMs(): number {
+  const raw = Number(process.env.HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS ?? 86_400_000)
+  return Number.isFinite(raw) && raw > 0 ? raw : 86_400_000
+}
+
+/** 应答窗的人读时长（超时原因文案用）：整小时按小时，不足一小时按分钟。 */
+function describeAwaitingWindow(): string {
+  const ms = checkpointAwaitingWindowMs()
+  return ms % 3_600_000 === 0
+    ? `${ms / 3_600_000} 小时`
+    : `${Math.max(1, Math.round(ms / 60_000))} 分钟`
+}
+
+/**
+ * 运行期自愈：应答窗超时的挂起 run 收敛为 failed + checkpoint terminal
+ * （boot sweep 的运行期兄弟——此前只有网关重启才收敛，长活网关会让用户
+ * 无限期卡在「待输入」死胡同：应答 409、resume 又拒绝 awaiting 状态）。
+ * 幂等（WHERE 带旧状态），收敛后面板轮询到 failed 终态即翻红。
+ */
+export async function convergeExpiredAwaitingRun(runId: string): Promise<void> {
+  await runQuery(
+    `UPDATE runs SET status = 'failed', finished_at = NOW()
+      WHERE id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
   )
-  return records
+  await runQuery(
+    `UPDATE run_checkpoints SET status = 'terminal', updated_at = NOW()
+      WHERE run_id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
+  )
+  // 失败原因落到挂起节点的 span（运行页「错误」列 / 结果面板 / 站外事件的
+  // 数据源）——否则界面上只有一个没有任何解释的「失败」。只改非终态 span。
+  await runQuery(
+    `UPDATE run_node_spans s
+        SET status = 'failed',
+            finished_at = COALESCE(finished_at, NOW()),
+            error = $2
+       FROM run_checkpoints c
+      WHERE c.run_id = s.run_id
+        AND s.run_id = $1::uuid
+        AND s.node_id = COALESCE(c.awaiting->>'nodeId', '')
+        AND s.status IN ('running', 'paused', 'stopped')`,
+    [runId, `应答窗口超时：等待人工输入超过 ${describeAwaitingWindow()}，运行已收敛为失败`],
+  ).catch(() => {
+    // 标注失败不影响收敛本身（上面的状态已落库）
+  })
 }

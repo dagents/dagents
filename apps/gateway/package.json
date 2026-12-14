@@ -18,8 +18,8 @@
     "@dagents/shared": "workspace:*",
     "@dagents/workflow": "workspace:*",
     "@hono/node-server": "^1.12.0",
+    "croner": "^11.0.1",
     "hono": "^4.5.0",
-    "node-pty": "^1.1.0",
     "ws": "^8.18.0",
     "yaml": "^2.9.0",
     "zod": "^4.4.3"

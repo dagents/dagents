@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import type { TrialMockScript } from '@dagents/contracts'
 import {
   ruleMatches,
@@ -21,8 +21,8 @@ import { trialRunBodySchema } from '../routes/workflow-trial.js'
  *
  * 行为等价钉子（NFR-2：与 e2e server.mjs 同内核）——谓词命中序/未知谓词
  * 不命中/toolLoop/延迟/错误注入；claim 幂等与 superseded 零发射。
- * 文件只 import type 跨包类型（运行时零 dist 依赖），可在不重建 workspace
- * 包的条件下运行。
+ * 文件本身只 import type 跨包类型；但 trial-mock-llm 运行时依赖
+ * @dagents/workflow 的 dist（模板变量匹配式单源），改 workflow 源码后要先重建。
  */
 
 const body = (messages: Array<{ role: string; content: string }>, model = 'm1') => ({
@@ -209,6 +209,27 @@ describe('createTrialLlmClient', () => {
       script: { rules: [], fallback: { mode: 'malformed' } },
     })
     await expect(malformed.chat({ model: 'm', messages: [] })).rejects.toThrow(/JSON/)
+  })
+
+  it('单次等待封顶 30 秒：脚本里的超大 delayMs 不会真的等那么久（server.mjs 同款）', async () => {
+    vi.useFakeTimers()
+    try {
+      const client = createTrialLlmClient({
+        runId: 'trial-cap-' + Math.random().toString(36).slice(2),
+        script: { rules: [], fallback: { text: 'ok', delayMs: 10_000_000 } },
+      })
+      let settled = false
+      const pending = client.chat({ model: 'm', messages: [] }).then(() => {
+        settled = true
+      })
+      await vi.advanceTimersByTimeAsync(29_999)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      await pending
+      expect(settled).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('record/get/schedule registry：记录追加有序、清理后为 null', async () => {

@@ -7,7 +7,6 @@ export interface Directory {
   path: string
   name: string
   settings: Record<string, unknown>
-  chatCount?: number
   createdAt: string
   updatedAt: string
 }
@@ -27,11 +26,6 @@ export async function fetchDirectories(signal?: AbortSignal): Promise<Directory[
 export async function pickDirectory(): Promise<string | null> {
   const data = await apiFetch<{ path: string | null }>('/api/directories/pick', undefined, 'directory pick')
   return data.path
-}
-
-export async function fetchDirectory(id: string, signal?: AbortSignal): Promise<Directory> {
-  const data = await apiFetch<{ directory: Directory }>(`/api/directories/${encodeURIComponent(id)}`, { signal }, 'directory detail')
-  return data.directory
 }
 
 export async function createDirectory(body: {

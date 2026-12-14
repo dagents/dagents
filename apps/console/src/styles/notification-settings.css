@@ -157,6 +157,18 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-soft);
 }
+/* 「测试通知」右侧的结果提示：动作行是 flex，竖向 margin 在这里只是为了让
+ * 提示在窄屏折行时与按钮拉开距离。 */
+.notif-test-hint { margin-top: var(--space-2); }
+/* 站外通知块（案例盈利轮 R3）：与桌面通知卡片之间一条分隔线 */
+.notif-outbound {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-soft);
+}
+.notif-outbound .notif-settings-desc {
+  margin-bottom: var(--space-3);
+}
 
 .notif-test-btn {
   /* secondary button with an accent-tinted hover so it reads as a

@@ -10,6 +10,18 @@
 > flow-templates / chat-execute dev-data 守护）**不在本目录逐条展开**——用例与
 > 执行记录见 `e2e-test-plan.md` §12 与各 spec 文件；本文件仍作为 UI 用例基线目录维护。
 
+> **增量说明（2026-11-29）**：本目录是 2026-08-11 Chat-First 形态的用例基线，后续多轮 IA 重构未逐条回写，执行前先对照现行界面。
+> 最近一轮简化重构移除了下列用例的对象——**§3 首页 / 对话页**对应的聊天面（`/chats`、会话树、`@agent` / `@flow` / `@workflow` /
+> `@daemon` 命令；项目目录管理迁到「设置 → 项目目录」）、§2 里依赖会话树 / 侧栏目录区的项（G-002~G-007、G-020~G-028）、
+> **§7 Daemon 管理页**全部用例（`/daemons` 与 `/api/v1/dispatch/*`）、§17 的 E2E-005（Daemon 注册到 Agent 绑定）。
+> 现行页面与导航以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准，可自动化的执行态用例见 `e2e-test-plan.md` 与
+> `apps/console/tests/e2e/README.md`。
+
+> **增量说明（2026-11-30）**：重构收尾走查移除了智能体的「生命周期状态」与「活动」模型（daemon 退役后 `agents.status` /
+> `agents.activity` 无人写入，界面恒为空闲 / 零）——下列用例的对象已不存在：A-029~A-032（状态筛选）、A-053（状态显示）、
+> D-010 / D-020 / D-021（「活动」tab 的 KPI 与趋势线）与 §6.3 的趋势线相关项；Agent 详情页现为 指令 / Skills 两个 tab。
+> 设置页的「默认模型」占位 tab 同日撤下，UC-SET-02 随之撤下（e2e `07-settings.spec.ts` 文首有记录）。
+
 ### 已知问题追踪
 
 > 以下 Bug 在项目技能文档中记录并已修复。§16 专门覆盖回归测试。

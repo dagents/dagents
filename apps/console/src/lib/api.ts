@@ -11,16 +11,17 @@
  *     `err.status` 分支（如 404 → not-found 卡），消息里保留 `(status)`
  *     字样 —— agent-detail-view 的 notFound 检测正则 `/\(404\)/` 依赖它。
  *
- * 错误文案契约（与原 chats/directories/agents-catalog/skills/fleet-stats
- * 五模块的既有格式逐字一致，测试与 UI 检测钉住）：
+ * 错误文案契约（与原 chats/directories/agents-catalog/skills
+ * 等模块的既有格式逐字一致，测试与 UI 检测钉住）：
  *   - HTTP 非 2xx：`${label} failed (${status}): <body 前 200 字>`
  *   - 信封 success:false / 无 data：`${label} failed: <error | unknown error>`
  *
  * 默认 `cache: 'no-store'`（操作台数据一律新鲜），init 可覆盖。
  *
  * 例外（有意留在各自模块，勿强迁）：audit.ts / llm-providers-client.ts
- * 走 content-type 守卫变体（防代理层返回非 JSON 错误页），chat-stream.ts
- * 是 SSE 流式契约 —— 三者解包语义与标准信封不同。
+ * 走 content-type 守卫变体（防代理层返回非 JSON 错误页）—— 解包语义与
+ * 标准信封不同。（原第三例 chat-stream.ts 的 SSE 流式契约随 Chat 会话面
+ * 2026-11 退役删除。）
  */
 
 /** 网关统一响应信封 `{ success, data?, error? }`（CLAUDE.md API 约定）。 */

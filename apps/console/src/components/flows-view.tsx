@@ -45,7 +45,10 @@ import { useRouter } from 'next/navigation'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
 import { CreateFlowDialog } from '@/components/create-flow-dialog'
-import { FlowTemplateGallery } from '@/components/flow-template-gallery'
+import {
+  FlowTemplateGallery,
+  type FlowTemplateGalleryEntry,
+} from '@/components/flow-template-gallery'
 import { GenerateFlowDialog } from '@/components/generate-flow-dialog'
 import { FlowsEmptyHero } from '@/components/flows-empty-hero'
 import { FlowRunDialog } from '@/components/flow-run-dialog'
@@ -54,6 +57,13 @@ import { FlowRunsPanel } from '@/components/flow-runs-panel'
 import { SkeletonList } from '@/components/skeleton'
 import { useToast } from '@/components/toast'
 import { fetchDirectories, type Directory } from '@/lib/directories'
+import {
+  LOW_YIELD,
+  normalizeFlowEconomics,
+  unitCostLabel,
+  yieldPercent,
+  type FlowEconomics,
+} from '@/lib/flow-economics'
 import { type FlowSummary } from '@/lib/flows'
 import { truncateMiddle } from '@/lib/format'
 import { usePolling } from '@/lib/use-polling'
@@ -70,6 +80,8 @@ interface RunSummary {
   latestRunId: string | null
   latestRunAt: string | null
   runCount: number
+  /** 案例账本（案例盈利轮 R5）：卡片面的成品率 / 单位成品成本；没有运行的流程不带。 */
+  economics?: FlowEconomics
 }
 
 /** A single row in the gateway's `/api/v1/workflows` list response. */
@@ -146,9 +158,14 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   const [loadingList, setLoadingList] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
-  // 画廊入口 tab：空态 Hero「从团队场景开始」→ teams（按钮卖点即团队场景，
-  // 此前默认落 builtin 名不副实）；工具栏「从模板创建」→ builtin。
-  const [templateTab, setTemplateTab] = useState<'builtin' | 'teams'>('builtin')
+  // 画廊入口语义（每次打开都由这里指定，画廊不记忆上次停留位）：
+  // 工具栏「从模板创建」→ 模板库·全部；空态 Hero「从模板开始」→ 模板库·团队
+  // 分类（按钮卖点即多人格协作）；Hero 模板卡 → 直达该模板的确认步。
+  const [templateEntry, setTemplateEntry] = useState<FlowTemplateGalleryEntry>({})
+  const openTemplates = useCallback((entry: FlowTemplateGalleryEntry = {}) => {
+    setTemplateEntry(entry)
+    setTemplateOpen(true)
+  }, [])
   const [generateOpen, setGenerateOpen] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   // 运行输入对话框（对齐画布运行面板）：点「运行」先收集输入 + 项目目录，
@@ -166,7 +183,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   } | null>(null)
   const [runDirectories, setRunDirectories] = useState<Directory[]>([])
   const [runDirId, setRunDirId] = useState('')
-  // Inline delete confirmation per card (like the sidebar's chat delete).
+  // Inline delete confirmation per card (danger-tinted row; its class name
+  // .chat-nav-chat-delete-confirm is historical, styled in flows.css).
   const [deletingFlowId, setDeletingFlowId] = useState<string | null>(null)
   const [deletingFlowPending, setDeletingFlowPending] = useState(false)
   // Retry ticks — bump re-run the corresponding load effect.
@@ -212,7 +230,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
    *  （?async=1）：网关先落一行 running、后台执行、**立即**返回 runId ——
    *  同步等待会把 HTTP 响应压到整个流程跑完（CLI Agent 动辄几分钟），
    *  期间页面无跳转无进度，用户感知「点了没反应」。一次运行一个家：
-   *  发起落点与历史行、chat 入口一致，都是画布旁观（2026-08-30 三方
+   *  发起落点与历史行一致，都是画布旁观（2026-08-30 三方
    *  协商 —— 详情页退役）。输入作为 `{{$start.input}}` 传入；directoryId
    *  决定 CLI Agent 的工作目录。Failures land in the top banner. */
   const runFlow = useCallback(async (
@@ -355,7 +373,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
       })
       const json = (await res.json()) as { success?: boolean; data?: { summaries?: RunSummary[] } }
       if (json.success && json.data?.summaries) {
-        const next = Object.fromEntries(json.data.summaries.map((s) => [s.flowId, s]))
+        const next = Object.fromEntries(
+          (json.data.summaries as Array<RunSummary & { economics?: unknown }>).map((s) => {
+            const economics = normalizeFlowEconomics(s.economics)
+            return [s.flowId, { ...s, ...(economics ? { economics } : {}) }]
+          }),
+        )
         setRunSummaries(next)
         return json.data.summaries.some((s) => s.latestStatus === 'running')
       }
@@ -403,7 +426,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   return (
     <PageShell fullBleed>
       {/* LIST page（2026-08-30 三方协商后为唯一形态：详情页退役，一次运行
-          一个家 = 画布旁观 —— 发起运行/历史行/chat 入口统一跳 ?run=）。 */}
+          一个家 = 画布旁观 —— 发起运行/历史行统一跳 ?run=）。 */}
       <div className="flow-list-page active">
         {/* 首次运行环境自检（2026-09-18）：CLI/Provider 皆无时提前亮黄牌 ——
             「零配置基线」的前提是本机至少有一样；就绪时不渲染。 */}
@@ -452,10 +475,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             <button
               type="button"
               className="btn btn-secondary btn-sm"
-              onClick={() => {
-                setTemplateTab('builtin')
-                setTemplateOpen(true)
-              }}
+              onClick={() => openTemplates()}
             >
               <Icon name="zap" style={{ width: 14, height: 14 }} />
               {t('从模板创建')}
@@ -515,13 +535,13 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             </div>
           ) : visibleFlows.length === 0 ? (
             home && flows.length === 0 ? (
-              /* Workflow-First 首页空态（PRD F1）：三入口 + 模板横滑卡。
-               * 仅「真没有任何 Flow」时展示；筛选无结果仍走旧空态。 */
+              /* Workflow-First 首页空态（PRD F1）：四入口（AI 组队 / 从模板
+               * 开始 / 一句话生成 / 空白画布）+ 模板横滑卡。仅「真没有任何
+               * Flow」时展示；筛选无结果仍走旧空态。 */
               <FlowsEmptyHero
-                onTemplate={() => {
-                  setTemplateTab('teams')
-                  setTemplateOpen(true)
-                }}
+                onFactory={() => router.push('/factory')}
+                onTemplate={() => openTemplates({ initialCategory: 'team' })}
+                onTemplateCard={(templateId) => openTemplates({ initialTemplateId: templateId })}
                 onGenerate={() => setGenerateOpen(true)}
                 onCreate={() => setCreateOpen(true)}
               />
@@ -638,6 +658,38 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                             </>
                           )
                         })()}
+                        {(() => {
+                          /* 案例账本（案例盈利轮 R5）：卡片面一眼可见的成品率与
+                             每份成本——「哪条流水线在烧钱」不必展开、不必导出手算。
+                             还没有已结束的运行时不显示（不把「还没跑」说成 0%）。 */
+                          const e = runSummaries[f.id]?.economics
+                          const rate = e ? yieldPercent(e) : null
+                          if (!e || rate === null) return null
+                          const unit = unitCostLabel(e)
+                          const unpricedTitle = e.priced
+                            ? undefined
+                            : t('{n} 次运行未计价——单位成本是下限', { n: e.unpricedRuns })
+                          return (
+                            <>
+                              <span
+                                className={`flow-ledger-chip${e.yieldRate! < LOW_YIELD ? ' is-low' : ''}`}
+                                data-testid="flow-card-yield"
+                                title={t('成品 = 完成的运行；成品率 = 成品 ÷ 已结束运行')}
+                              >
+                                {t('成品率 {rate}', { rate: `${rate}%` })}
+                              </span>
+                              {unit ? (
+                                <span
+                                  className="flow-ledger-chip"
+                                  data-testid="flow-card-unit-cost"
+                                  title={unpricedTitle ?? t('总花销 ÷ 成品数')}
+                                >
+                                  {t('{cost}/份', { cost: unit })}
+                                </span>
+                              ) : null}
+                            </>
+                          )
+                        })()}
                       </div>
                     </div>
                     <div className="card-actions">
@@ -735,10 +787,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         onCreated={handleFlowCreated}
       />
 
-      {/* 流程模板中心（docs/flow-templates.md）：内置 / 团队场景 / 我的模板 */}
+      {/* 流程模板中心（docs/flow-templates.md）：模板库（含团队分类）/ 我的模板 */}
       <FlowTemplateGallery
         open={templateOpen}
-        initialTab={templateTab}
+        initialTab={templateEntry.initialTab}
+        initialCategory={templateEntry.initialCategory}
+        initialTemplateId={templateEntry.initialTemplateId}
         onClose={() => setTemplateOpen(false)}
       />
       <GenerateFlowDialog
@@ -746,7 +800,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         onClose={() => setGenerateOpen(false)}
         onCreated={(flowId) => {
           setReloadListTick((n) => n + 1)
-          router.push(`/workflows/${flowId}/canvas`)
+          // 与模板库 / 工厂同一落点：带首跑提示标记
+          router.push(`/workflows/${flowId}/canvas?created=1`)
         }}
       />
 

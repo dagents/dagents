@@ -32,6 +32,9 @@
 .flow-list-page .flow-info .nm { font-size: var(--text-md); font-weight: 600; color: var(--fg); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-list-page .flow-info .sub { font-size: var(--text-xs); color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .flow-list-page .flow-info .sub .mono { font-family: var(--font-mono); color: var(--meta); }
+/* 案例账本（2026-12-14）：卡片面的成品率 / 每份成本；成品率低于一半按警示色 */
+.flow-list-page .flow-info .sub .flow-ledger-chip { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.flow-list-page .flow-info .sub .flow-ledger-chip.is-low { color: var(--warn-text); }
 /* 删除 = 纯图标紧凑钮（2026-09-19）：28px 方形居中，去横向文字 padding。
    特异性须压过同文件 .flow-list-page .card-actions .btn-sm 的 12px 横向 padding
    （否则 28px 盒内只剩 2px 内容宽，图标被压成细条不可见）。 */
@@ -55,6 +58,18 @@
   .flow-list-page .flow-card:focus-within .card-actions .btn-secondary,
   .flow-list-page .flow-card:hover .card-actions .btn-ghost,
   .flow-list-page .flow-card:focus-within .card-actions .btn-ghost { opacity: 1; }
+}
+/* 卡内删除确认条（flows-view 行内二次确认）。类名是历史遗留 —— 规则原在
+   chat-nav-sidebar.css（Chat 会话行的删除确认），Chat 会话面 2026-11 退役
+   时随唯一消费者 flows-view 迁入本文件；类名不改以免无谓的机械 diff。
+   display/align/gap/padding 由元素上的内联样式覆盖。 */
+.chat-nav-chat-delete-confirm {
+  height: 30px;
+  padding: 0 8px 0 16px;
+  font-size: var(--text-xs);
+  color: var(--fg-2);
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
 }
 
 /* 展开区显隐规则在 flow-runs.css 单源维护（2026-09-06 修复跨文件
@@ -170,7 +185,8 @@
 .skel-flow-card .skel-actions { display: flex; gap: var(--space-1); flex-shrink: 0; }
 .skel-flow-card .skel-actions .btn { width: 56px; height: 28px; border-radius: var(--radius-sm); }
 
-/* agent-card 形状：头像圆 + 标题 40% + 描述条 + meta 圆点短条 */
+/* agent-card 形状：头像圆 + 标题 40% + 描述条（状态 meta 行已随生命周期
+   状态模型下线，2026-11-30） */
 .skel-agent-card {
   display: flex;
   align-items: flex-start;
@@ -183,8 +199,6 @@
 }
 .skel-agent-card .skel-avatar { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
 .skel-agent-card .skel-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.skel-agent-card .skel-meta { display: flex; align-items: center; gap: var(--space-2); }
-.skel-agent-card .skel-meta .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 
 /* ── 移动端（PX-G10 分项）：375px 无横向滚动 ─────────────────── */
 @media (max-width: 640px) {

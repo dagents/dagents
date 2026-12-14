@@ -1,6 +1,17 @@
 # Workflow 引擎（@dagents/workflow）
 
 > 本文是 dagents flow 系统的架构与设计文档：它做了什么、优点是什么、执行模型如何运转、哪些能力已到位 / 仍有限制。
+>
+> **2026-11-29 更新（聊天面与 Daemon 移除后）**：本文已按现行代码校正——没有聊天入口了
+> （`@flow` / `@workflow` 命令、`/chats` 页、`GET /api/v1/chats/:id/stream` 均已删除），LLM 节点
+> `includeChatHistory` / 宿主 `historyRetriever` 与 chat 时代的 `SseStreamer` 一并移除；HumanInput 只剩
+> 持久 checkpoint 轨。所有起跑都经同一个入口 `POST /workflows/:id/run?async=1`，触发源
+> （手动 / 续跑·应答 / 试运行 / 定时 / Webhook）见 [`background-workflows.md`](background-workflows.md)。
+> 另：节点注册表现为 10 类（start / platformAgent / llm / http / condition / iteration / executeFlow /
+> humanInput / directReply / customFunction）——下文 §3「Loop」小节、§4「Tool 节点」、条件路由里的
+> ConditionAgent 与「现状与限制」末条（普通 Agent 节点）描述的是 D8 精简（2026-09-05）之前的节点集，
+> 相关节点已删除（见 [`canvas-replacement-architecture.md`](canvas-replacement-architecture.md)），
+> 文字保留作历史。
 
 ## 总览
 
@@ -8,7 +19,7 @@
 console (Next.js)                      画布编辑器（自研 Canvas Kit，见 canvas-replacement-architecture.md）
    │  BFF（/api/* 直转发网关；Flowise 伪装层已随 vendor 拆除）
    ▼
-gateway (Hono)                         装配执行上下文（DB / LLM / 工具 / 检索）
+gateway (Hono)                         装配执行上下文（DB / LLM / 工具 / 子流程 / 持久人机输入）
    │
    ▼
 @dagents/workflow — DagExecutor        DB-free 的 DAG 执行引擎
@@ -25,11 +36,11 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 
 ### 1. 引擎与编辑器解耦，DB-free + 依赖注入
 
-引擎不直接碰数据库：LLM client、agent 拉取器、工具注册表、历史检索器、SSE 流、AbortSignal 全部通过 `IExecutionContext`（`packages/workflow/src/types/execution.ts`）注入，由 gateway 装配（`apps/gateway/src/routes/workflow-clients.ts`）。画布编辑器通过 BFF 协议适配层连接（`apps/console/src/app/api/flowise/api/v1/nodes/route.ts` 把 `CANVAS_NODES` 转成 Flowise schema）。两侧可以独立升级替换。
+引擎不直接碰数据库：LLM client、agent 拉取器、工具注册表、子流程执行器、AbortSignal 等全部通过 `IExecutionContext`（`packages/workflow/src/types/execution.ts`）注入，由 gateway 装配（`apps/gateway/src/routes/workflow-clients.ts` 提供 client / fetcher / 工具基座，`apps/gateway/src/routes/workflow-engine-service.ts` 组装引擎基座与子流程执行器）。画布是自研 Canvas Kit（`apps/console/src/components/flow-canvas/`），其 `registry/node-spec.ts` 直接消费 `CANVAS_NODES`——不经 BFF 协议适配层（原把 `CANVAS_NODES` 转成 Flowise schema 的 `/api/flowise/api/v1/nodes` 路由已随 vendor 于 2026-09-05 拆除）。两侧可以独立升级替换。
 
 ### 2. 一份节点元数据，三处复用
 
-画布节点面板、运行时节点注册表、AI 建流（`@workflow` 命令 / 画布生成对话框）的节点参考清单，共用 `packages/workflow/src/nodes/node-registry-canvas.ts` 的 `CANVAS_NODES`。加一种节点只改一处，不会出现"画布上有但引擎不认"的漂移。
+画布节点面板、运行时节点注册表、AI 建流（画布「一句话生成」生成对话框）的节点参考清单，共用 `packages/workflow/src/nodes/node-registry-canvas.ts` 的 `CANVAS_NODES`。加一种节点只改一处，不会出现"画布上有但引擎不认"的漂移。
 
 ### 3. 并行波次调度 + 条件路由 + 真循环
 
@@ -59,25 +70,26 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 
 ### 5. 全链路流式
 
-- `SseStreamer`（`packages/workflow/src/engine/sse-streamer.ts`）是**实时队列**：附流前缓冲、附流后直推，`end`/`error` 自动关流
-- 帧格式 `event: <type>` + `data: {"event":..,"data":..}` JSON envelope，与 console 的解析器（`apps/console/src/lib/sse.ts`）严格对齐
-- `LLM` 节点在末节点 + SSE 在场时走 `llmClient.chatStream` 逐 token 推流（OpenAI 兼容 SSE 解析，见 `workflow-clients.ts`），否则退回单次 `chat`
-- 聊天侧 flow 执行（`GET /api/v1/chats/:id/stream`）传齐全部执行依赖（input / llmClient / agentFetcher / toolRegistry / historyRetriever），结束后发 `end` 帧，并把助手回复写入 `chat_messages`（刷新不丢历史）
+- **节点增量回调是唯一的流式原语**：LLM / Agent 节点生成过程中逐段回调 `onNodeDelta`（`IStreamDelta`：`text` = 正文增量 / `activity` = 过程活动，如 thinking 摘要、工具调用、裁决轮次），由 executor 按「当前节点」绑定，节点内部不感知 nodeId；customFunction（`$exec` 起止）与 http 节点也发 `activity` 行
+- `LLM` 节点只要 `llmClient` 实现了 `chatStream`（且未声明 `outputSchema`）就走流式（OpenAI 兼容 SSE 解析，见 `workflow-clients.ts`），每个 delta 回调 `onNodeDelta`；客户端没有 `chatStream` 或走输出契约模式时退回单次 `chat`
+- **旁观端两条路拿同一份增量**：`GET /api/v1/workflows/runs/:runId/live`（SSE 直播帧流，`apps/gateway/src/routes/execution-live.ts` + `apps/gateway/src/run-live-registry.ts`——hello.replay 全量前缀 + 逐帧实时，条目 404 时由 `run_node_journal` 前缀回放兜底，两者皆无才让客户端回退轮询）或 `GET /api/v1/workflows/runs/:runId/node-spans` 轮询（宿主经 span-writer 节流落库）。结果面板的终端视图与轨迹视图是同一事件流的两个投影（`apps/console/src/lib/run-trace-model.ts`）
+- chat 时代的 `SseStreamer`（`packages/workflow/src/engine/sse-streamer.ts`，面向聊天 SSE 的 token 队列）与 console 解析器 `apps/console/src/lib/sse.ts` 已随聊天面移除（2026-11-29）
 
 ### 6. 节点级可观测 + Langfuse 落库
 
 - 每次 run 写一行 `runs` + 每个执行节点一行 `run_node_spans`（状态 / 起止 / 耗时 / token / cost / input / output），console Inspector 按节点渲染
 - **Iteration/Loop 终态可见**（2026-08-27）：controller 节点在体内执行完成后重发 `onNodeEnd`，span 的 `output` 落聚合终态（`completedIterations` / `iterations`），`ended_at` = 整轮循环真实完成时刻（此前 span 定格在 start 快照，终态字段永久丢失——6 例既有 e2e 失败的根因）
 - **失败节点也记 tokens**：被看门狗清理/取消的 CLI 调用把已产生 usage 附着到错误对象（`workflow-clients.ts`），executor 失败路径拾取落 span
+- **成本透传**（2026-12-14）：宿主在节点 `usage` 上报 `cost`（全部模型计价才有）→ `IExecutedNode.cost` → `run_node_spans.cost`；`usage.models` 是按真实模型的明细（含 `basis` 来源）。用量加总一律走 `utils/token-usage.ts` 的 `addTokenUsage`，不手写相加
 - **Langfuse 导出已接通**（v2 兼容）：`packages/shared/src/langfuse.ts` 把 executed nodes 组装成 trace + generation/span 事件，POST 到 v2 的 `/api/public/ingestion`（v2 无 OTLP 端点，这是 SDK 同款 REST 路径）；成功后把 trace_id（= runId）回填到 `run_node_spans.trace_id`
 - 开启方式（默认关）：在根 `.env` 填 `LANGFUSE_BASE_URL` / `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY`（UI → Settings → API Keys 申请），重启 gateway
 
-### 7. 融进聊天的一等公民
+### 7. 人机协同与子流程
 
-- 聊天可绑定 flow；`@flow <name>` 强制走 flow；`@workflow` 命令用 LLM 从自然语言生成 FlowData 存库并回画布链接（失败回退最小 Start→LLM→DirectReply 流）
-- `Retriever` 节点经注入的 `historyRetriever` 做当前会话的关键词检索，输出 `docs` + 拼接好的 `content`，可直接接 LLM 节点做上下文增强
-- **HumanInput 人机协同**（`apps/gateway/src/routes/human-input.ts`）：聊天中执行的 flow 遇到 HumanInput 节点会挂起——写一条系统消息提示需要输入、在 SSE 流上发 `custom:human_input` 事件，然后等用户的**下一条聊天消息**作为回答（消息路由会拦截并回执 `human_input_ack`），挂起的流在同一个 SSE 连接上继续；超时（`HUMAN_INPUT_TIMEOUT_MS`，默认 5 分钟）则节点明确失败。非交互的 `POST /workflows/:id/run` 走 `state.humanInputs`（按 prompt 键）预置答案，缺答案时报错引导
-- **ExecuteFlow 子流程**（`workflow-clients.ts` 的 `createFlowExecutor`）：加载目标 flow 并用父 run 的同一套 clients（LLM/工具/检索/人机输入）执行，上游输出自动作为子流程输入；嵌套上限 3 层（防自引用死循环）；子流程的 executed 节点会合并进父 run 的 span 落库与 Langfuse 导出；子流程不向父流推送 token（避免交错半截回复）
+> 2026-11-29：本节原题「融进聊天的一等公民」——聊天绑定 flow、`@flow` 强制走 flow、`@workflow` 命令建流、`Retriever` 会话检索四项均已随聊天面删除（`Retriever` 节点更早，2026-09-05 随 D8 删除）。AI 建流入口只剩「一句话生成」（流程页空态 / 画布工具栏，同一个生成对话框）与智能体工厂（`agent-factory.md`）。
+
+- **HumanInput 人机协同**（`apps/gateway/src/routes/resume-execution.ts` 的 `makePersistentHumanInputResolver`）：**全路径统一的持久挂起**——预供答案命中（run body `state.humanInputs`，按 prompt 键）直接放行；缺答案时节点 reject `HumanInputPendingError`，引擎本次执行以 `awaiting` 结束（不算失败），run 行置 `awaiting_input`，`run_checkpoints` 写 `awaiting_input` 载荷（含 `deadlineAt`）。应答窗 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`（默认 24h），**直跑与续跑 / 应答回流两条路径同源**；应答经 `POST /api/v1/workflows/runs/:runId/answer`（同 runId 原地继续），超时后 answer 回 409 并自愈收敛为 failed（`convergeExpiredAwaitingRun`；boot sweep 对过期挂起做同款收敛；**运行期由 `lib/awaiting-reaper.ts` 每分钟扫到期挂起并收敛 + 通知**，2026-12-14 起——挂起与超时都会发站外事件）。挂起态在 DB、不在网关内存——重启不丢。原聊天内存轨（等下一条聊天消息，`HUMAN_INPUT_TIMEOUT_MS` 默认 5 分钟）已随聊天面移除，该环境变量不复存在
+- **ExecuteFlow 子流程**（`workflow-engine-service.ts` 的 `flowExecutor`）：加载目标 flow，用父 run 的同一套 clients（LLM / agent 拉取 / 内置工具 / 受控执行通道）递归装配子引擎执行，上游输出自动作为子流程输入；嵌套上限 3 层 + 祖先链防环（超限 = 节点拒绝档，见下表）；子引擎以**同一 runId** 装配，其节点 span（span-writer）与直播帧（live tap）落在父 run 名下
 
 ## 执行模型速查
 
@@ -92,9 +104,8 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 | finalOutput | 拓扑序最深的已执行节点的输出 |
 | AbortSignal | 波次间与循环轮间检查；HTTP LLM 调用带 `LLM_HTTP_TIMEOUT_MS`（非流式总预算 / 流式空闲看门狗）+ signal；CLI 调用接 signal（SIGTERM→SIGKILL） |
 | 循环体边界 | `loop`/`iteration` 锚点可达子图；`result` 锚点承接聚合输出；**体内完成后重发 `onNodeEnd`**——controller 终态 span 含 `completedIterations`/`iterations`，endedAt 反映整轮真实耗时 |
-| HumanInput（聊天） | 挂起等下一条用户消息；系统消息 + `custom:human_input` SSE 事件；超时失败 |
-| HumanInput（API run） | `state.humanInputs`（按 prompt 键）预置答案，缺失即明确报错 |
-| ExecuteFlow | 子流程共享父 run clients；深度上限 3；span 合并进父 run；不向父流推 token |
+| HumanInput | **持久挂起（checkpoint 轨）**：`state.humanInputs`（按 prompt 键）预供答案命中即放行；缺失即 run `awaiting_input` + checkpoint `awaiting_input`（应答窗 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS` 默认 24h）→ `answer` 端点回流原地续跑；超时收敛 failed。直跑与续跑 / 应答回流同源（原聊天轨「挂起等下一条用户消息」已随聊天面移除，2026-11-29） |
+| ExecuteFlow | 子流程共享父 run clients；深度上限 3 + 祖先链防环；子引擎同 runId，span 落父 run 名下 |
 
 ## 上限与失败语义对照表（2026-10-07，R9 9d；R4/R5 档位 2026-10-08 集成裁决落地）
 
@@ -109,6 +120,7 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 |---|---|---|---|
 | run 并发闸（`apps/gateway/src/lib/run-gate.ts`，`DAGENTS_MAX_CONCURRENT_RUNS` 默认 8） | 准入型 | —（run 不创建，429） | 启动失败 toast（画布现状） |
 | CLI spawn 闸（`apps/gateway/src/lib/cli-spawn-gate.ts`，默认 16） | 资源型排队 | —（等待不失败） | 排队静默 + >5s warn 日志（现状） |
+| 模型侧限流（CLI 路径，`apps/gateway/src/lib/cli-rate-limit-retry.ts`：只认 429 / 速率限制 / overloaded，`DAGENTS_CLI_RATE_LIMIT_RETRIES` 默认 3、`DAGENTS_CLI_RATE_LIMIT_BACKOFF_MS` 默认 20 秒起指数退避、单次封顶 120 秒——案例盈利轮 R9） | 资源型等待 + 重跑（`chat` 整段重跑、`chatStream` 仅首增量前；失败那次的用量累进账单） | 预算耗尽后节点失败：`failed`（节点声明 `isolateFailure` 时 `partial_success`） | 过程流一行「模型侧限流（429）：N 秒后重试（第 k 次）」；`/metrics` 计数 `dagents_cli_rate_limit_retries_total` |
 | 迭代项上限 100（`iteration.node.ts` 主抛 + `executor.ts` runIterationBody 兜底） | **节点拒绝** | `partial_success` | 节点黄警徽章「已拒绝（可重试）」+ 错误带缩小列表指引 |
 | 子流程深度 3（`workflow-engine-service.ts` flowExecutor 守卫） | **节点拒绝** | `partial_success` | 同上（指引 = 减少嵌套） |
 | 节点重试耗尽（`executor.ts` runNode，**仅声明 `retries ≥ 1` 且耗尽**；缺省 retries=0 保持原错误直抛 = run failed） | **节点拒绝** | `partial_success` | 同上（指引 = 检查该节点后重跑） |
@@ -118,7 +130,7 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 | platformAgent maxIterations 软截断（`platform-agent.node.ts`） | 软截断（非失败） | `completed`（现状） | 尾注文本照流（现状） |
 | run 级 tokenBudget（`executor.ts`，越线停机） | 预算型 | `budget_exceeded`（现状） | 红态 + 对账数字（现状） |
 
-归类原则：资源型排队等待不失败；声明型超限（迭代项上限、子流程深度、声明了 retries
+归类原则：资源型排队等待不失败（CLI spawn 闸；模型侧限流同理是等待后重跑，但预算有限，耗尽即节点失败）；声明型超限（迭代项上限、子流程深度、声明了 retries
 的重试耗尽、R4 权限声明白名单拒绝、R5 outputSchema 契约不符）= 节点拒绝档；预算型 =
 run 级 `budget_exceeded` 终态；准入型 = 429 拒新 run 不变。
 
@@ -128,11 +140,11 @@ run 级 `budget_exceeded` 终态；准入型 = 429 拒新 run 不变。
 
 - **JS 执行（CustomFunction 已硬化，2026-09-06；2026-10-04 纠偏）**：CustomFunction 在 worker_threads 执行（`user-code-exec.ts`）—— 超时强杀（默认 5s，`CUSTOM_FN_TIMEOUT_MS`）、AbortSignal 贯穿、危险全局（require/process/globalThis/fetch/Worker）形参遮蔽。**这是隔离不是沙箱**：刻意逃逸（constructor 链）拦不住；多用户化之前需换 isolated-vm/子进程级真沙箱。（旧条目称「Tool handler 与 Loop condition 仍是同步 new Function」已过时——Tool/Loop/conditionAgent/retriever 节点随 D8 精简删除，仓内唯一用户 JS 是 CustomFunction；2026-10-04 起 iteration 的 whileCondition 求值也走 user-code-exec 硬化路径）
 - **声明式权限闭环（R4，2026-10-07，design `docs/zcode-borrow/design-permission.md`）**：http 节点 `allowedDomains`（hostname 精确匹配，重定向逐跳复检，与 SSRF 叠加——两层都过才放行）与 customFunction 节点 `allowedCommands`（裸命令名白名单，授权**新增的受控命令通道** `$exec(cmd, args)`——用户代码经 worker RPC → 引擎白名单裁决 → gateway `controlled-exec.ts` 受控 no-shell spawn；缺席 = 通道不存在 = 全封）。语义阶梯 fail-closed：`[]` = 显式空集 = 全拒；malformed 声明 = deny-all（改 JSON 绕不过——拓扑校验 error + 保存门 422 + 运行时守卫三层兜底）。策略开关 `DAGENTS_HTTP_DOMAIN_POLICY ∈ {enforce(默认)|warn|off}`（**2026-10-08 OQ-4 终裁：版本线裁决，enforce 随 R4 批次同版发布**——模板中心与生成器产物已全量带声明（内置模板零缺席由 CI `scan-template-permissions.mjs` 阻断层把守），未声明 http flow 拒跑且错误自带补声明指引；存量用户流程迁移逃生门 = 显式设 warn（缺席放行 + 过程流留痕 + `dagents_permission_undeclared_http_runs_total` 计数）或 off；declared-but-violated 在任何策略下都拒绝；未知 env 值回落更严一侧 enforce）；单次 exec 超时 `DAGENTS_CUSTOM_EXEC_TIMEOUT_MS`（默认 15s，上限 60s）。**诚实边界（防误读）**：闭环了 http **节点** ≠ 闭环全部出站面——platformAgent 的 `http_request` 内置工具与 CLI Bash 工具不在 R4 v1 管辖（OQ-3，`workflow-clients.ts` 的 `--disallowedTools` 反向先例留在原地）；受控通道拒收 win32 npm `.cmd`/`.bat` shim（shell spawn + 用户可控 args = 注入面，宁拒不裸奔）。`$exec` 的异步形态：函数体契约是「同步 return 或 return Promise」——await 需 async IIFE 写法 `return (async () => { const r = await $exec(...) })()`；**worker 墙钟与在途 exec 的交互（2026-10-08 验收遗留 #6c 裁决落地，取代旧「调大 env」临时口径）**：worker 超时是 deadline 模型——初始预算（`CUSTOM_FN_TIMEOUT_MS` 默认 5s）只管用户自己的计算，在途受控 exec 把 deadline **单调抬升**到至少「该 exec 超时 + 2s 余量」（等待宿主的时间不烧计算预算；抬升有界 ≤ 单次 exec 上限 60s + 余量，exec 回执后死循环照样被杀）；宿主 abort/函数 settle 仍级联 abort 在途 exec（`user-code-exec.test.ts` 三例钉住）
-- **Retriever 已随 D8 删除（2026-10-04 补位）**：会话上下文改为 LLM 节点 `includeChatHistory` 输入——宿主注入的 `historyRetriever`（`workflow-engine-service.ts`）做「关键词命中 ×3 + 时间衰减 ×2 + 同会话 +2」混合排序，作用域 = 当前会话 + 同目录其他会话（近 7 天）。接向量库时替换该实现即可（节点契约不变）
-- **HumanInput 的挂起状态在 gateway 内存里**（单进程本机模式）：gateway 重启会丢挂起中的输入（流随超时失败）；boot 清扫把悬空 chats/runs 收敛为 failed + 留 system 提示，**且 2026-09-06 起 boot 会把「聊天最后一条是 human_input 提示」的会话补一条中断说明**（历史不说谎）；挂起中的 run 本身不可恢复（恢复 = 持久化整个 DAG 执行态，单机不立项）。（旧条目称「前端暂未渲染专用输入框」已过时——悬浮副驾 F6 早有内联应答条，2026-10-04 聊天详情页对齐补齐：SSE `custom:human_input` 事件清 sending + 末条为 human_input 提示时输入区上方常驻应答条）。「内存挂起 vs 持久 checkpoint 挂起」的边界判据与完整红线论证见 ADR `docs/superpowers/specs/2026-10-07-pending-state-in-memory-red-line.md`（2026-10-07 R9a 固化）
+- **会话历史层已不存在（2026-11-29）**：Retriever 节点随 D8 删除（2026-09-05），其后补位的 LLM 节点 `includeChatHistory`（宿主 `historyRetriever` 的「关键词命中 ×3 + 时间衰减 ×2 + 同会话 +2」混合检索）又随聊天面一并移除——引擎与上下文预算（`utils/context-budget.ts`）不再有「聊天历史」这一层，`IExecutionContext` 也没有 `historyRetriever` 接缝
+- **HumanInput 的挂起态是持久的（checkpoint 轨，单进程本机模式）**：挂起状态落 `run_checkpoints`（`awaiting_input` + `deadlineAt`），不在网关内存——重启不丢，应答窗内 `answer` 即可原地续跑。应答窗 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`（默认 24h；坏值 / 非正数回退缺省），**直跑与续跑 / 应答回流两条路径同源**；超时后 `answer` 回 409 并自愈收敛为 failed + checkpoint terminal（`convergeExpiredAwaitingRun`），boot sweep 对过期挂起做同款收敛。原「聊天内存轨」（挂进程内 Promise、`HUMAN_INPUT_TIMEOUT_MS` 5 分钟、重启即丢）已随聊天面整体移除（2026-11-29）——该环境变量不复存在；「控制通道住进程内、状态事实落 DB」的红线论证见 ADR `docs/superpowers/specs/2026-10-07-pending-state-in-memory-red-line.md`（文中 `pendingByChat` 相关段落描述的是已移除的聊天轨）。应答面在画布（挂起态的应答输入区）与运行中心 `/runs`（见 `background-workflows.md`）
 - **「kill 网关」级真 e2e（26-run-recovery.spec）v1 不立项（2026-10-08 验收遗留 #2 裁决）**：可恢复性语义已由等价模型分锚钉住——boot sweep 收敛（`boot-sweep.test.ts`：kill→`stopped(interrupted)` + 悬空 span + checkpoint→resumable 三件）、kill=停止发射模型下的 journal 回放一致性（`journal-replay-superset.test.ts`：订阅者已收每帧 ⊆ journal 行集、seq 对齐后 canonical 逐字节相等）、暖缓存全链真执行（`warm-cache-lineage-tokens.test.ts`：真跑前驱 → `warmFromRunId` → cached span 继承 + lineage 对账，经 dist 引擎消费段兼作 src↔dist 漂移门禁）、迭代断点 per-ordinal（`executor-resume.test.ts`）、resume 旅程真 e2e（`24-run-resume.spec.ts` RM-01）。真「进程杀死 + 浏览器断连重连」旅程需要 playwright 之外的进程编排 fixture（webServer 生命周期不覆盖测试中段 kill/restart）——升级路径：自托管 e2e runner 落地后按 `docs/e2e-test-plan.md` 补 26 号 spec（kill :8081 → 重启 → health → 断连页重连 → resume 续跑断言）；在此之前 UI 断连重连面如实留在验收报告 notCovered。
 - **Langfuse 需手工申请 keys**；未配置时导出静默关闭，不影响 run
-- **LLM 请求与 CLI 执行的超时与显式取消**（2026-08-22 执行取消 spec；2026-08-27 修订超时策略）：HTTP 调用带 `LLM_HTTP_TIMEOUT_MS`（默认 120s，流式为空闲看门狗）；CLI 执行**不设墙钟上限**（Agent 自主长跑是常态——曾有 4 路并行 Agent 在 180s 墙被截断成「部分文本 + done」的假成功），全部 CLI 路径只保留静默看门狗：inline 聊天 `INLINE_INACTIVITY_TIMEOUT_MS`、工作流节点 `WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS`（均默认 300s，逐行输出即重置）；看门狗触发或显式取消 → 非完成状态一律抛错（节点 failed、span 记录原因与已产生 tokens）。用户显式取消经 `POST /chats/:id/cancel` / `POST /workflows/runs/:runId/cancel` → 内存执行注册表 → AbortSignal → adapter SIGTERM/SIGKILL；**dispatch/daemon 远程任务取消已补齐（2026-09-06，spec §7 还债）**——chat/run 取消级联名下非终态任务（queued/claimed 直接终态、running 打 `cancel_requested_at` 标记），daemon 事件流循环 2s 轮询发现即 abort 子进程并以 failTask('cancelled') 收尾；@daemon 命令现在落真实 runs 行（取消可级联、boot 可收敛、usage rollup 不再跳过）。仍存的取舍：SSE/WS 掉线**不**隐式取消（显式取消才停）
+- **LLM 请求与 CLI 执行的超时与显式取消**（2026-08-22 执行取消 spec；2026-08-27 修订超时策略）：HTTP 调用带 `LLM_HTTP_TIMEOUT_MS`（默认 120s，流式为空闲看门狗）；CLI 执行**不设墙钟上限**（Agent 自主长跑是常态——曾有 4 路并行 Agent 在 180s 墙被截断成「部分文本 + done」的假成功），全部 CLI 路径只保留静默看门狗：工作流节点 `WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS`（默认 300s，逐行输出即重置）；看门狗触发或显式取消 → 非完成状态一律抛错（节点 failed、span 记录原因与已产生 tokens）。用户显式取消经 `POST /api/v1/workflows/runs/:runId/cancel` → 内存执行注册表 → AbortSignal → adapter SIGTERM/SIGKILL。（2026-11-29：聊天 inline 路径的 `INLINE_INACTIVITY_TIMEOUT_MS`、`POST /chats/:id/cancel`，以及 dispatch/daemon 远程任务取消、`@daemon` 命令，已随聊天面与 Daemon 移除。）仍存的取舍：SSE/WS 掉线**不**隐式取消（显式取消才停）
 - **普通 Agent 节点无工具循环**：`agentAgentflow` 是单次 LLM 调用（不读 tools/maxIterations）；需要工具循环用 `platformAgentAgentflow`
 
 ## 2026-10-04 多人格优化轮（12 项）
@@ -144,14 +156,14 @@ run 级 `budget_exceeded` 终态；准入型 = 429 拒新 run 不变。
 |---|---|---|
 | 1 | Backend Architect | 失败分支隔离（`isolateFailure` → `partial_success`）+ 显式 `finalOutput` 指定 |
 | 2 | Prompt Engineer | LLM 节点 `outputSchema` 输出契约（schema 编入 system + 解析校验 + 一轮修复重试 + `json` 字段供 `{{id.json}}`）+ 多入边合并 64KB 截断（`DAGENTS_MERGE_CONTENT_CAP`，保头尾+省略标记） |
-| 3 | AI Engineer | `includeChatHistory` 混合会话检索（关键词×3 + 时间衰减×2 + 同会话+2；pgvector 升级路径=换 `historyRetriever` 实现） |
+| 3 | AI Engineer | `includeChatHistory` 混合会话检索（关键词×3 + 时间衰减×2 + 同会话+2；pgvector 升级路径=换 `historyRetriever` 实现）——**已随聊天面移除（2026-11-29）** |
 | 4 | Reality Checker | golden/property 测试网：`executor-v2-semantics.test.ts` 钉新语义 |
 | 5 | AppSec Engineer | 诚实清单纠偏（Tool/Loop 已删，唯一用户 JS 已硬化）+ whileCondition 求值复用 user-code-exec |
 | 6 | DevOps Automator | iteration `concurrency`（1-8 有界并行，项序归并保确定性）+ run 级 `tokenBudget`（→ `budget_exceeded`） |
 | 7 | Frontend Developer | 校验错误画布高亮（`applyRunStates` 标红问题节点 + 悬停错误）；子图折叠待立项（需产品/设计输入） |
 | 8 | Analytics Reporter | `GET /workflows/:id/analytics`（节点类型×执行/失败率/平均/P95/tokens + 近 30 run 趋势）+ FlowRunsPanel「节点画像」表 |
 | 9 | Product Manager | iteration `whileCondition`（「循环直到 X」原生表达）+ 生成器词汇更新 |
-| 10 | UX Researcher | 聊天详情页 HITL 应答条（对齐悬浮副驾 F6） |
+| 10 | UX Researcher | 聊天详情页 HITL 应答条（对齐悬浮副驾 F6）——**聊天面已移除（2026-11-29），应答面现为画布与运行中心** |
 | 11 | Codebase Archaeologist | `flow_versions` 版本快照链（结构保存自动存档近 20 版、回滚先存档可撤销）+ 画布「版本」面板 |
 | 12 | Agents Orchestrator | `executeFlowAgentflow` 子流程一等节点复活（引擎 DB-free，宿主注入 `flowExecutor`；同 runId 子引擎 spans 并入父 run；深度上限 3 + 祖先链防环）；运行谱系——runs 列表带 `resumedFromRunId`，FlowRunsPanel 续跑行缩进 + ↩ chip |
 
@@ -165,7 +177,7 @@ finalOutput 指定、版本快照/回滚往返（回滚先存档）、analytics 
 引擎如何对待折叠组，暂不立项）。
 
 新终态语义（runs.status / 引擎 ExecutionStatus）：`partial_success`（有产出 + 隔离失败记账）、
-`budget_exceeded`（预算停机，产出截至停机点）——chat 路径分别映射为「完成 + 提示行」与
+`budget_exceeded`（预算停机，产出截至停机点）——chat 路径（已移除）分别映射为「完成 + 提示行」与
 「停机消息」；画布直跑 200 + 显式 status 字段。
 
 ## 关键文件索引
@@ -173,15 +185,15 @@ finalOutput 指定、版本快照/回滚往返（回滚先存档）、analytics 
 | 关注点 | 位置 |
 |---|---|
 | 执行器（波次调度 / 循环体） | `packages/workflow/src/engine/executor.ts` |
-| SSE 实时流 | `packages/workflow/src/engine/sse-streamer.ts` |
+| 运行直播（SSE 帧流） | `apps/gateway/src/routes/execution-live.ts` + `apps/gateway/src/run-live-registry.ts` |
 | 执行上下文契约 | `packages/workflow/src/types/execution.ts` |
 | 节点注册 + 画布元数据 | `packages/workflow/src/nodes/node-registry-canvas.ts` |
-| gateway 装配（LLM/工具/检索/子流程） | `apps/gateway/src/routes/workflow-clients.ts` |
-| 人机协同（挂起/回答/超时） | `apps/gateway/src/routes/human-input.ts` |
+| gateway 装配（LLM client / agent 拉取 / 内置工具） | `apps/gateway/src/routes/workflow-clients.ts` |
+| 引擎基座组装 + 子流程执行器 | `apps/gateway/src/routes/workflow-engine-service.ts` |
+| 人机协同（持久挂起 / 应答 / 超时收敛） | `apps/gateway/src/routes/resume-execution.ts`（resolver + checkpoint 钩子）· `apps/gateway/src/routes/execution-resume.ts`（resume / answer / checkpoint 端点）· `apps/gateway/src/repositories/run-checkpoints.repo.ts`（应答窗 / 超时收敛） |
 | run 路由 + span 落库 + Langfuse | `apps/gateway/src/routes/workflows.ts` |
-| 聊天流式执行 | `apps/gateway/src/routes/chats.ts`（`GET /:id/stream`） |
 | 执行取消（注册表/cancel 端点） | `apps/gateway/src/execution-registry.ts` + `routes/execution-cancel.ts` |
-| 统一 AI 生成管线（@workflow + 画布） | `apps/gateway/src/routes/flow-generator.ts` |
+| 统一 AI 生成管线（画布「一句话生成」） | `apps/gateway/src/routes/flow-generator.ts` |
 | flow 拓扑校验（单源） | `packages/workflow/src/utils/validate-topology.ts` |
 | Langfuse 客户端 | `packages/shared/src/langfuse.ts` |
-| console SSE 解析 | `apps/console/src/lib/sse.ts` |
+| console 直播帧解析 | `apps/console/src/lib/run-live-protocol.ts` |

@@ -1,14 +1,18 @@
 import { serve, type ServerType } from '@hono/node-server'
-import { AppDataSource, initDb, runQuery } from '@dagents/db'
+import { AppDataSource, initDb } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { startTracing } from '@dagents/shared/otel'
 import { app } from './app.js'
 import { wsHub } from './ws-hub.js'
 import { executionRegistry } from './execution-registry.js'
 import { startRetentionTimer } from './retention.js'
+// 后台工作流定时触发（2026-11）：DB 游标驱动的 cron 调度器，见 lib/scheduler.ts
+import { createScheduler, startScheduler } from './lib/scheduler.js'
+import { triggerRun } from './lib/run-trigger-fire.js'
 import { sweepDanglingExecutions } from './boot-sweep.js'
-import { markOrphanedHumanInputs } from './routes/human-input.js'
 import { reportErrorToSink } from './lib/error-sink.js'
+import { startAwaitingReaper } from './lib/awaiting-reaper.js'
+import { emitScheduleFailedEvent } from './lib/run-events-webhook.js'
 import { retryUntilDeadline, DB_INIT_RETRY_MS } from './lib/db-init-retry.js'
 
 const tracing = startTracing('gateway')
@@ -40,50 +44,42 @@ await retryUntilDeadline(() => initDb(), {
  * index.ts 内联抽出为独立模块，gateway 单测可做 DB 断言。
  */
 await sweepDanglingExecutions()
-// HumanInput 挂起态是进程内 Promise（单进程红线）—— 重启即死。挂起时写进
-// 会话历史的提示（"直接在本聊天中回复即可"）在重启后成为谎言：用户回复会
-// 被当成新消息正常路由，流程却早已不在。boot 时把「聊天最后一条消息是
-// human_input 提示」的会话补一条中断说明，让历史不说谎（2026-09-06）。
-await markOrphanedHumanInputs()
 // 执行轨迹保留清理（90 天默认，DAGENTS_RETENTION_DAYS 可调/关闭）
 startRetentionTimer()
 
-/**
- * Daemon offline reaper — marks daemons as `offline` when their
- * `last_heartbeat_at` is older than the staleness threshold.
- *
- * Without this, a daemon that crashes without sending a final `offline`
- * heartbeat stays `online` forever in the `daemons` table, causing the fleet
- * panel to show stale data and allowing the task router to dispatch work to a
- * dead daemon. The reaper runs every 15s and only updates rows whose status
- * is `online` or `draining` (not already `offline`), so it's idempotent.
- *
- * Staleness threshold: 3x the default heartbeat interval (5s × 3 = 15s),
- * giving a daemon enough grace to survive a transient network blip before
- * being marked offline.
- */
-const REAPER_INTERVAL_MS = 15_000
-const STALE_THRESHOLD_SECONDS = 15
-
-async function reapStaleDaemons(): Promise<void> {
-  try {
-    const { affected } = await runQuery(
-      `UPDATE daemons
-         SET status = 'offline'
-       WHERE status IN ('online', 'draining')
-         AND last_heartbeat_at < NOW() - ($1 || ' seconds')::interval`,
-      [String(STALE_THRESHOLD_SECONDS)],
-    )
-    if (affected && affected > 0) {
-      log.info('marked stale daemons offline', { count: affected, thresholdSec: STALE_THRESHOLD_SECONDS })
-    }
-  } catch (err) {
-    log.warn('reaper query failed', { error: err instanceof Error ? err.message : String(err) })
-  }
+// 流程级 cron 调度器（docs/background-workflows.md）：启动即 tick 一次承接重启后
+// 的游标（停机期间错过的缺省不补跑；调度声明 catch_up=run_once 则补跑一次，
+// 重叠保护 overlap=skip 亦在调度器内），之后每 DAGENTS_SCHEDULER_TICK_MS（默认 30s）。
+// DAGENTS_SCHEDULER_DISABLED=1 关闭——只想手动跑流程、或由外部调度器经
+// Webhook 触发的部署用它。单网关进程假设（本机模式）。
+let stopScheduler: (() => void) | undefined
+if (process.env.DAGENTS_SCHEDULER_DISABLED === '1') {
+  log.info('scheduler disabled by DAGENTS_SCHEDULER_DISABLED')
+} else {
+  stopScheduler = startScheduler(
+    createScheduler({
+      fire: (schedule) =>
+        triggerRun({
+          flowId: schedule.flow_id,
+          source: 'schedule',
+          input: schedule.input,
+          directoryId: schedule.directory_id,
+        }).then((result) => {
+          if (!result.ok) throw new Error(`${result.error} (HTTP ${result.status})`)
+          return result.runId
+        }),
+      // 起跑失败（运行门 429 / 预检 422 / 流程不存在 404）：站外事件
+      // schedule.failed_to_start —— 没人盯着时这是唯一会说出来的通道。
+      onFireFailed: (schedule, error) => emitScheduleFailedEvent(schedule, error),
+    }),
+  )
 }
 
-const reaperTimer = setInterval(() => { void reapStaleDaemons() }, REAPER_INTERVAL_MS)
-reaperTimer.unref?.()
+// 应答窗超时的运行期收敛（lib/awaiting-reaper.ts）：挂起超过
+// HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS 仍无人应答的 run 收敛为 failed 并通知——
+// 此前只有「有人来应答」与「网关重启」两个收敛点，长活网关上会永远停在待输入。
+const stopAwaitingReaper = startAwaitingReaper()
+
 
 /**
  * Graceful shutdown（2026-09-17 补齐）：停机不再是 process.exit(0) 甩手 ——
@@ -97,6 +93,8 @@ let shuttingDown = false
 async function shutdown(signal: string, server: ServerType | undefined): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
+  stopScheduler?.()
+  stopAwaitingReaper()
   log.warn('gateway shutting down', { signal, activeExecutions: executionRegistry.activeCount() })
   // 硬退出看门狗：优雅路径任何一步（连接排空/trace flush/池销毁）挂起
   // 也不能让进程赖着不死 —— tsx watch/编排器的强杀窗口不等人
@@ -104,7 +102,6 @@ async function shutdown(signal: string, server: ServerType | undefined): Promise
   // 被 tsx force kill，整轮 e2e 断流）。
   const hardExit = setTimeout(() => process.exit(0), 3_000)
   hardExit.unref?.()
-  if (reaperTimer) clearInterval(reaperTimer)
 
   // 停止接受新连接（已有 keep-alive 连接随 server.closeIdleConnections 收敛）
   try {
@@ -148,7 +145,7 @@ process.on('SIGTERM', () => void shutdown('SIGTERM', server))
 process.on('SIGINT', () => void shutdown('SIGINT', server))
 
 /**
- * 进程级异常兜底（稳定性专项 2026-10-04）：后台定时器（retention / reaper /
+ * 进程级异常兜底（稳定性专项 2026-10-04）：后台定时器（retention /
  * sweeper）、SSE 流、fire-and-forget 链里任何一个漏接的 rejection，在新版
  * Node 默认 throw 语义下都会直接杀死网关——连带全部在跑 run 与 CLI 子进程
  *（agent-invoke 的 collect 兜底注释就是活证据）。此处收口：

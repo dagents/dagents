@@ -4,7 +4,8 @@ import { apiFetch, unwrapEnvelope, ApiError } from '@/lib/api'
 /**
  * api.ts 单源的契约测试（2026-09-17 数据获取收敛）：
  *  - 错误文案格式是 load-bearing 的 —— agent-detail-view 用 `/\(404\)/`
- *    检测 not-found，fleet-stats.test 断言 /fleet stats failed/，钉住不许漂移；
+ *    检测 not-found，agents-catalog.test 断言 /agent detail failed \(404\)/，
+ *    钉住不许漂移；
  *  - ApiError 携带 HTTP status（消费方按状态码分支）；
  *  - 非 JSON 错误页（代理层 502 HTML）按信封失败处理，不炸调用方。
  */
@@ -38,8 +39,8 @@ describe('unwrapEnvelope', () => {
   })
 
   it('信封 success:false（HTTP 200）：消息携带信封 error', async () => {
-    const err = await unwrapEnvelope(jsonResponse({ success: false, error: 'upstream error' }), 'fleet stats').catch((e: unknown) => e)
-    expect((err as Error).message).toBe('fleet stats failed: upstream error')
+    const err = await unwrapEnvelope(jsonResponse({ success: false, error: 'upstream error' }), 'agents list').catch((e: unknown) => e)
+    expect((err as Error).message).toBe('agents list failed: upstream error')
   })
 
   it('非 2xx 信封：只取 error 字段，不再泄漏原始 JSON 转储（走查五）', async () => {
@@ -85,7 +86,7 @@ describe('apiFetch', () => {
 
   it('label 缺省用 path 自描述', async () => {
     vi.stubGlobal('fetch', async () => jsonResponse({ success: false, error: 'boom' }))
-    const err = await apiFetch('/api/daemons').catch((e: unknown) => e)
-    expect((err as Error).message).toBe('/api/daemons failed: boom')
+    const err = await apiFetch('/api/skills').catch((e: unknown) => e)
+    expect((err as Error).message).toBe('/api/skills failed: boom')
   })
 })

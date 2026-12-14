@@ -2,11 +2,11 @@
  * Boot sweep（execution-cancellation spec D7 / architecture AD-6）：gateway
  * 重启杀死一切在途执行——inline CLI spawn、引擎 run、HumanInput 挂起 Promise
  * 都活在本进程里，无人再写它们的终态。启动时收敛悬空 DB 行，杜绝「永远
- * running」。受影响的 chat 补一条可见系统消息。
+ * running」。
  *
  * 2026-10-07 可恢复性地基（design-recover §3.2）：三件收敛语义升级——
  *  ① runs 在途行 → `stopped` + `stop_reason='interrupted'`（中断事实诚实，
- *     与真失败 failed 区分；无 checkpoint 的 chat 路径 run 同样标注——resume
+ *     与真失败 failed 区分；无 checkpoint 的 run 同样标注——resume
  *     可用性判据才是 checkpoint resumable，UI 入口联动见 console 批次）；
  *  ② run_node_spans 悬空 running → `stopped`（唯一写入方就是本进程，boot 时
  *     任何 running span 必然悬空）——依赖 CHECK 放宽迁移 1720000106200
@@ -30,8 +30,8 @@ const log = createLogger({ svc: 'gateway:reaper' })
 
 export async function sweepDanglingExecutions(): Promise<void> {
   // 每步独立容错：一条 SQL 失败（如列名演进）不能让其余收敛项陪葬
-  //（首版实现整段一个 try/catch，run_node_spans 的列名错就连带
-  // dispatch_tasks 也不收敛了 —— e2e 库 boot 日志暴露）。
+  //（首版实现整段一个 try/catch，一步的列名错会连带其余收敛项
+  // 一起不执行 —— e2e 库 boot 日志暴露）。
   const step = async (name: string, sql: string, params: unknown[] = []): Promise<void> => {
     try {
       const { affected } = await runQuery(sql, params)
@@ -47,26 +47,6 @@ export async function sweepDanglingExecutions(): Promise<void> {
   }
 
   try {
-    const { records } = await runQuery<{ id: string }>(
-      `SELECT id FROM chats WHERE status = 'running'`,
-      [],
-    )
-    if (records.length > 0) {
-      for (const chat of records) {
-        await runQuery(
-          `INSERT INTO chat_messages (chat_id, role, content, created_at)
-           VALUES ($1::uuid, 'system', '执行被 gateway 重启中断（如有需要请重新发起）', NOW())`,
-          [chat.id],
-        ).catch(() => {
-          // best-effort message — the status flip below is what matters
-        })
-      }
-      await runQuery(
-        `UPDATE chats SET status = 'failed', updated_at = NOW() WHERE status = 'running'`,
-        [],
-      )
-      log.warn('boot sweep: dangling chats converged to failed', { count: records.length })
-    }
     // ① runs：在途行收敛为 stopped(interrupted)——gateway 重启是「中断」不是
     //    「失败」（用户可 resume；真失败仍由 catch 路径落 failed）。
     await step(
@@ -91,13 +71,10 @@ export async function sweepDanglingExecutions(): Promise<void> {
       'run_checkpoints',
       `UPDATE run_checkpoints SET status = 'resumable', updated_at = NOW() WHERE status = 'running'`,
     )
-    // dispatch_tasks：daemon 与 gateway 是两个进程 —— daemon 活着时它的
-    // claimed/running 任务仍会正常回报终态，不能一刀切。只收敛「认领
-    // daemon 已离线」的任务；未被认领的 queued 任务留给调度路径（daemon
-    // 重连后仍可 claim）。
     // 持久挂起超时收敛（断点续跑 P2）：deadline 已过的 awaiting run →
-    // failed + checkpoint terminal（应答窗 = HUMAN_INPUT_TIMEOUT_MS）——
-    // 维持 failed（真实失败语义，见文件头）。
+    // failed + checkpoint terminal（应答窗 = HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS，
+    // 缺省 24h；直跑与续跑/应答回流两条路径同源）——维持 failed（真实失败
+    // 语义，见文件头）。
     await step(
       'run_checkpoints_expired_awaiting',
       `UPDATE runs r
@@ -114,20 +91,6 @@ export async function sweepDanglingExecutions(): Promise<void> {
           SET status = 'terminal', updated_at = NOW()
         WHERE status = 'awaiting_input'
           AND (awaiting->>'deadlineAt')::timestamptz < NOW()`,
-    )
-    await step(
-      'dispatch_tasks',
-      `UPDATE dispatch_tasks t
-          SET status = 'failed',
-              finished_at = NOW(),
-              failure_reason = 'claiming daemon offline (gateway boot sweep)'
-        WHERE t.status IN ('claimed', 'running')
-          AND t.claimed_by_daemon_id IS NOT NULL
-          AND EXISTS (
-            SELECT 1 FROM daemons d
-             WHERE d.id = t.claimed_by_daemon_id
-               AND (d.status = 'offline' OR d.last_heartbeat_at < NOW() - interval '15 seconds')
-          )`,
     )
   } catch (err) {
     log.warn('boot sweep failed', { error: err instanceof Error ? err.message : String(err) })

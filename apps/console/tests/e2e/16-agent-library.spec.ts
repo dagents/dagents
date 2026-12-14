@@ -68,8 +68,11 @@ test.describe('Agent Library (spec-16)', () => {
   }) => {
     // 2026-10-04 广场 IA（commit 4470a3b）：人格库从 modal 升格一等页面
     // tab——spec 随新 IA 对齐（旧「从人格库启用」按钮已不存在）。
+    // 2026-11 协作入口收敛：广场只剩人格（原「团队场景」tab 退役，多人格协作
+    // 模板并入流程模板库的「团队」分类，见 17-flow-templates.spec.ts）。
     await page.goto('/agents?tab=plaza')
-    await expect(page.getByRole('tab', { name: '人格' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: '团队场景' })).toHaveCount(0)
+    await expect(page.getByLabel('搜索人格库')).toBeVisible()
 
     await page.getByLabel('搜索人格库').fill(PERSONA_NAME)
 
@@ -121,27 +124,6 @@ test.describe('Agent Library (spec-16)', () => {
     expect(mine?.state).toBe('up-to-date')
   })
 
-  // Phase 3：团队场景 tab。成员可解析性取决于挂载的库（本机真库 vs CI 无库），
-  // 断言只锁环境无关的渲染结构：模板卡片、成员 chips、确认步成员清单。
-  test('team scenarios tab renders template cards and member list', async ({ page }) => {
-    await page.goto('/agents?tab=plaza')
-    await page.getByRole('tab', { name: '团队场景' }).click()
-
-    const card = page.getByRole('button', { name: '查看团队场景 创业 MVP 构建' })
-    await expect(card).toBeVisible()
-    await expect(card.locator('.alib-member-chip', { hasText: '上线质检' })).toBeVisible() // 成员 chip
-
-    await card.click()
-    await expect(page.getByText('成员按顺序执行，上游产出作为下游输入。')).toBeVisible()
-    // 确认步列出全部成员行（名字 + 职责标签 + 状态角标）。创业 MVP 模板
-    // 2026-08-31 扩为 7 人格（冲刺规划∥用户验证并行发现头）。
-    const members = page.locator('.alib-team-member')
-    await expect(members).toHaveCount(7)
-    await expect(
-      page.locator('.alib-team-member').filter({ hasText: 'Backend Architect' }),
-    ).toBeVisible()
-  })
-
   // ── 测试工程师补口（2026-08-20）────────────────────────────────────────
 
   // 顺序依赖：上方 UI journey 已启用 E2E Persona One（spec 内按序执行）。
@@ -150,61 +132,5 @@ test.describe('Agent Library (spec-16)', () => {
     await page.getByLabel('搜索人格库').fill('E2E Persona One')
     const card = page.locator('.atg-card.alib-card', { hasText: 'E2E Persona One' })
     await expect(card.locator('.alib-badge-up-to-date')).toHaveText('已启用')
-  })
-
-  // 团队全链 UI 旅程：挂载含 marketing-launch 5 成员的 fixture（真库路径
-  // shadow / CI 唯一来源，两端都确定可解析）→ 团队 tab → 确认步 → 创建
-  // 工作流 → 落在画布。清理删除本次 flow 与成员 agents（这些 library id
-  // 只可能来自本 spec —— 成员人格随时可在库页一键重启用）。
-  test('team scenario full journey: create workflow and land on canvas', async ({
-    page,
-    request,
-  }) => {
-    const teamFixture = join(__dirname, 'fixtures', 'agent-library-teams')
-    await request.delete(`/api/agent-library/roots?dir=${encodeURIComponent(teamFixture)}`)
-    const mount = await request.post('/api/agent-library/roots', { data: { dir: teamFixture } })
-    expect(mount.ok(), `mount team fixture: ${await mount.text()}`).toBe(true)
-
-    try {
-      await page.goto('/agents?tab=plaza')
-      await page.getByRole('tab', { name: '团队场景' }).click()
-      await page.getByRole('button', { name: '查看团队场景 营销活动发布' }).click()
-      await expect(page.locator('.alib-team-member')).toHaveCount(5)
-      await page
-        .locator('.alib-confirm-actions')
-        .getByRole('button', { name: '创建工作流', exact: true })
-        .click()
-
-      await page.waitForURL(/\/workflows\/[0-9a-f-]{36}\/canvas$/, { timeout: 30_000 })
-
-      const flowId = page.url().match(/\/workflows\/([0-9a-f-]{36})\/canvas$/)![1]
-      const memberRows = await ctx!.db.runQuery<{ count: string }>(
-        `SELECT count(*)::text AS count FROM agents
-          WHERE library_meta->>'id' = ANY($1::text[])`,
-        [
-          [
-            'marketing/content-creator',
-            'marketing/twitter-engager',
-            'marketing/instagram-curator',
-            'marketing/reddit-community-builder',
-            'support/analytics-reporter',
-          ],
-        ],
-      )
-      expect(Number(memberRows.records[0].count)).toBeGreaterThanOrEqual(5)
-
-      await ctx!.db.runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [flowId])
-      await ctx!.db.runQuery(`DELETE FROM agents WHERE library_meta->>'id' = ANY($1::text[])`, [
-        [
-          'marketing/content-creator',
-          'marketing/twitter-engager',
-          'marketing/instagram-curator',
-          'marketing/reddit-community-builder',
-          'support/analytics-reporter',
-        ],
-      ])
-    } finally {
-      await request.delete(`/api/agent-library/roots?dir=${encodeURIComponent(teamFixture)}`)
-    }
   })
 })

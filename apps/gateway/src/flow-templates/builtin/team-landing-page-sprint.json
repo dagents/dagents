@@ -1,0 +1,160 @@
+{
+  "name": "落地页冲刺",
+  "description": "文案 ∥ 设计规格并行出稿，前端汇合构建单文件页面，增长复盘转化优化——一天节奏的多人格落地页流水线。",
+  "icon": "🎯",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述要做的落地页：产品是什么、目标人群、语气偏好、定价结构（若有）",
+          "inputExample": "产品：FlowSync——5 分钟连接任意两个 SaaS 的 API 集成平台。受众：开发者和技术 PM。语气：自信简洁。定价 Free/Pro/Enterprise。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "页面文案",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出转化导向的落地页全套文案——Hero（主标题+副标题+CTA）、痛点陈述、工作原理（3 步）、社会证明（占位格式）、定价分层、收尾 CTA，保持可扫读、无废话。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "设计规格",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出落地页设计规格——版式线框（分区顺序与间距）、色板（主/辅/强调/背景）、字体配对与字号阶梯、关键组件规格（Hero、特性卡、定价表、CTA）、响应式断点。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "页面构建",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据上游的文案与设计规格，产出单文件可部署的落地页（HTML + Tailwind，移动优先、无重资源、无障碍：语义标题/alt/焦点态，含可接通的注册表单）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "转化优化",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对构建产出做转化审查——CTA 是否在折叠线以上、价值主张 5 秒内是否清晰、注册流程有无摩擦、首批 A/B 测试清单、SEO 基础（meta/OG/结构化数据）。给具体修改，不给泛泛建议。",
+            "thinkingLevel": "medium"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 1440,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「落地页冲刺」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_1_node_3",
+        "source": "node_1",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_2_node_4",
+        "source": "node_2",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_3_node_4",
+        "source": "node_3",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_4_node_5",
+        "source": "node_4",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_5_node_6",
+        "source": "node_5",
+        "target": "node_6"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Content Creator",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出转化导向的落地页全套文案——Hero（主标题+副标题+CTA）、痛点陈述、工作原理（3 步）、社会证明（占位格式）、定价分层、收尾 CTA，保持可扫读、无废话。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "UI Designer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出落地页设计规格——版式线框（分区顺序与间距）、色板（主/辅/强调/背景）、字体配对与字号阶梯、关键组件规格（Hero、特性卡、定价表、CTA）、响应式断点。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Frontend Developer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据上游的文案与设计规格，产出单文件可部署的落地页（HTML + Tailwind，移动优先、无重资源、无障碍：语义标题/alt/焦点态，含可接通的注册表单）。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "Growth Hacker",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对构建产出做转化审查——CTA 是否在折叠线以上、价值主张 5 秒内是否清晰、注册流程有无摩擦、首批 A/B 测试清单、SEO 基础（meta/OG/结构化数据）。给具体修改，不给泛泛建议。"
+    }
+  ]
+}

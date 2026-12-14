@@ -1,0 +1,638 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { RunsView } from '@/components/runs-view'
+import type { RunItem } from '@/lib/runs'
+
+/**
+ * RunsView（全局运行页）组件测试 —— 不能靠肉眼验收时的行为护栏：
+ *   §1 行渲染：时间 / 流程链接（?run=）/ 来源 chip / 状态 chip（九态词 + 色调）
+ *   §2 筛选 → 查询串（状态分组逗号分隔 / 来源 / flowId）
+ *   §3 行内动作：取消 / 去应答 / 续跑（仅 checkpoint resumable）/ 重跑（暖缓存）
+ *   §4 加载更多（offset 翻页）
+ *   §5 空态三来源 / 筛选无结果 / 加载失败重试
+ *   §6 live 刷新：帧 tick 重拉已加载范围；WS 断线 10s 轮询兜底
+ *   §7 流程已删的行不给死入口
+ *
+ * useRunActivity 用替身（真实现开 WS + 轮询，纯逻辑另有单测）；
+ * fetch 桩按网关语义过滤 + 分页。
+ */
+
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  activity: { stats: { active: 0, awaiting: 0 }, loaded: false, tick: 0, connected: true },
+}))
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mocks.push }),
+}))
+vi.mock('@/lib/use-run-activity', () => ({
+  useRunActivity: () => mocks.activity,
+}))
+
+function run(partial: Partial<RunItem> & { runId: string }, minute: number): RunItem {
+  return {
+    flowId: F1,
+    flowName: 'Alpha flow',
+    status: 'completed',
+    source: 'canvas',
+    startedAt: `2026-11-01T00:${String(minute).padStart(2, '0')}:00.000Z`,
+    finishedAt: null,
+    durationMs: 1200,
+    inputPreview: `input of ${partial.runId}`,
+    input: `full input of ${partial.runId}`,
+    error: null,
+    directoryId: null,
+    createdAt: `2026-11-01T00:${String(minute).padStart(2, '0')}:00.000Z`,
+    resumedFromRunId: null,
+    stopReason: null,
+    cost: null,
+    priced: null,
+    tokens: null,
+    ...partial,
+  }
+}
+
+const F1 = '11111111-1111-4111-8111-111111111111'
+const F2 = '22222222-2222-4222-8222-222222222222'
+
+const FIXTURE: RunItem[] = [
+  run(
+    { runId: 'r-run', status: 'running', source: 'canvas', flowId: F1, flowName: 'Alpha flow' },
+    59,
+  ),
+  run(
+    {
+      runId: 'r-wait',
+      status: 'awaiting_input',
+      source: 'webhook',
+      flowId: F1,
+      flowName: 'Alpha flow',
+    },
+    58,
+  ),
+  run(
+    { runId: 'r-ok', status: 'completed', source: 'schedule', flowId: F2, flowName: 'Beta flow' },
+    57,
+  ),
+  run(
+    {
+      runId: 'r-part',
+      status: 'partial_success',
+      source: 'canvas',
+      flowId: F2,
+      flowName: 'Beta flow',
+    },
+    56,
+  ),
+  run({ runId: 'r-budget', status: 'budget_exceeded', source: 'canvas' }, 55),
+  run({ runId: 'r-fail', status: 'failed', source: 'canvas', error: 'boom: node x' }, 54),
+  run({ runId: 'r-stop', status: 'stopped', source: 'canvas', stopReason: 'user' }, 53),
+  run({ runId: 'r-int', status: 'stopped', source: 'canvas', stopReason: 'interrupted' }, 52),
+  run(
+    { runId: 'r-canc', status: 'cancelled', source: 'chat', flowId: F2, flowName: 'Beta flow' },
+    51,
+  ),
+  run({ runId: 'r-pend', status: 'pending', source: 'resume', resumedFromRunId: 'r-fail' }, 50),
+  run({ runId: 'r-trial', status: 'completed', source: 'trial' }, 49),
+  run({ runId: 'r-gone', status: 'failed', source: 'canvas', flowName: null }, 48),
+]
+
+interface Call {
+  url: URL
+  method: string
+  body: string
+}
+
+interface FetchOptions {
+  rows?: RunItem[]
+  /** runId → checkpoint 状态；未列出的候选行回 404。 */
+  resumable?: string[]
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+/** 按网关语义过滤 + 分页的 /api/runs 桩，外加本页用到的其余端点。 */
+function installFetch(opts: FetchOptions = {}): Call[] {
+  const rows = opts.rows ?? FIXTURE
+  const calls: Call[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: typeof init?.body === 'string' ? init.body : '' })
+      const p = url.searchParams
+      if (url.pathname === '/api/runs') {
+        let hit = rows
+        const statuses = (p.get('status') ?? '').split(',').filter(Boolean)
+        const source = p.get('source')
+        const flowId = p.get('flowId')
+        if (statuses.length > 0) hit = hit.filter((r) => statuses.includes(r.status))
+        if (source && source !== 'all') hit = hit.filter((r) => r.source === source)
+        if (flowId) hit = hit.filter((r) => r.flowId === flowId)
+        const limit = Number(p.get('limit'))
+        const offset = Number(p.get('offset'))
+        const page = hit.slice(offset, offset + limit)
+        return json({
+          success: true,
+          data: page,
+          offset,
+          hasMore: offset + page.length < hit.length,
+        })
+      }
+      if (url.pathname === '/api/workflows') {
+        return json({
+          success: true,
+          data: {
+            flows: [
+              { id: F2, name: 'Beta flow' },
+              { id: F1, name: 'Alpha flow' },
+            ],
+          },
+        })
+      }
+      if (url.pathname.endsWith('/checkpoint')) {
+        const id = url.pathname.split('/')[4] ?? ''
+        return (opts.resumable ?? []).includes(id)
+          ? json({ success: true, data: { runId: id, status: 'resumable', completedNodeCount: 2 } })
+          : json({ success: false, error: 'no checkpoint for run' }, 404)
+      }
+      if (url.pathname.endsWith('/cancel'))
+        return json({ success: true, data: { status: 'cancelled' } })
+      if (url.pathname.endsWith('/resume'))
+        return json({ success: true, data: { runId: 'new-resume' } })
+      if (url.pathname.endsWith('/run'))
+        return json({ success: true, data: { runId: 'new-rerun' } })
+      return json({ success: false, error: `stub miss ${method} ${url.pathname}` }, 404)
+    }),
+  )
+  return calls
+}
+
+const listCalls = (calls: Call[]) => calls.filter((c) => c.url.pathname === '/api/runs')
+
+function row(runId: string): HTMLElement {
+  const el = document.querySelector<HTMLElement>(`tr[data-run-id="${runId}"]`)
+  if (!el) throw new Error(`row ${runId} not rendered`)
+  return el
+}
+
+beforeEach(() => {
+  mocks.push.mockReset()
+  mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: false, tick: 0, connected: true }
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+describe('RunsView — §1 行渲染', () => {
+  it('每行：流程名链接带 ?run=、来源 chip、九态状态词与色调、输入预览 title = 全文', async () => {
+    const calls = installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    // 等探测静默（续跑入口）落地，避免测试结束后仍有请求在途：
+    // 候选终态行（非试运行的 partial / budget / fail / stop / int / canc / gone）各探一次
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url.pathname.endsWith('/checkpoint'))).toHaveLength(7),
+    )
+
+    const ok = row('r-ok')
+    expect(within(ok).getByRole('link', { name: 'Beta flow' })).toHaveAttribute(
+      'href',
+      `/workflows/${F2}/canvas?run=r-ok`,
+    )
+    expect(ok.querySelector('[data-source="schedule"]')).toHaveTextContent('定时')
+
+    const sourceWords: Array<[string, string]> = [
+      ['r-run', '手动'],
+      ['r-wait', 'Webhook'],
+      ['r-ok', '定时'],
+      ['r-trial', '试运行'],
+      ['r-pend', '续跑'],
+      ['r-canc', '历史'],
+    ]
+    for (const [id, word] of sourceWords) {
+      expect(row(id).querySelector('.runs-source'), `${id} source`).toHaveTextContent(word)
+    }
+
+    const statusWords: Array<[string, string, string]> = [
+      ['r-run', '运行中', 'live'],
+      ['r-pend', '排队中', 'live'],
+      ['r-wait', '等待输入', 'waiting'],
+      ['r-ok', '已完成', 'ok'],
+      ['r-part', '部分成功', 'warn'],
+      ['r-budget', '预算停机', 'warn'],
+      ['r-fail', '失败', 'fail'],
+      ['r-stop', '已停止', 'neutral'],
+      ['r-int', '已中断', 'neutral'],
+      ['r-canc', '已取消', 'neutral'],
+    ]
+    for (const [id, word, tone] of statusWords) {
+      const chip = row(id).querySelector('.runs-status')
+      expect(chip, `${id} status`).toHaveTextContent(word)
+      expect(chip).toHaveClass(`runs-st-${tone}`)
+    }
+    expect(within(row('r-ok')).getByText('input of r-ok')).toHaveAttribute(
+      'title',
+      'full input of r-ok',
+    )
+    expect(within(row('r-fail')).getByText('boom: node x')).toBeInTheDocument()
+    expect(within(row('r-budget')).getByText('1.2s')).toBeInTheDocument()
+  })
+
+  it('最新在前（按网关返回顺序），并显示已加载条数', async () => {
+    installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const ids = Array.from(document.querySelectorAll('tr[data-run-id]')).map((tr) =>
+      tr.getAttribute('data-run-id'),
+    )
+    expect(ids?.[0]).toBe('r-run')
+    expect(ids?.[1]).toBe('r-wait')
+    expect(screen.getByText('已加载 12 条')).toBeInTheDocument()
+  })
+
+  it('水位已加载时页头显示进行中 / 待输入，分组 tab 带计数', async () => {
+    mocks.activity = { stats: { active: 3, awaiting: 1 }, loaded: true, tick: 0, connected: true }
+    installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    expect(screen.getByTestId('runs-watermark')).toHaveTextContent('3 个进行中 · 1 个待输入')
+    expect(screen.getByRole('tab', { name: /进行中/ })).toHaveTextContent('3')
+    expect(screen.getByRole('tab', { name: /待输入/ })).toHaveTextContent('1')
+    expect(screen.getByRole('tab', { name: '全部' })).not.toHaveTextContent(/\d/)
+  })
+})
+
+describe('RunsView — §2 筛选 → 查询串', () => {
+  it('缺省：limit=50、offset=0、不带 source（网关缺省口径：排除试运行）、无 status / flowId', async () => {
+    const calls = installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const q = listCalls(calls)[0]!.url.searchParams
+    expect(Object.fromEntries(q)).toEqual({ limit: '50', offset: '0' })
+    expect(screen.getByRole('tab', { name: '全部' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('button', { name: '全部来源' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('状态分组「进行中」→ status=pending,running；行只剩在途两行', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(screen.getByRole('tab', { name: /进行中/ }))
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /进行中/ })).toHaveAttribute('aria-selected', 'true')
+    })
+    await waitFor(() => {
+      expect(listCalls(calls).at(-1)?.url.searchParams.get('status')).toBe('pending,running')
+    })
+    await waitFor(() => expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(2))
+    expect(row('r-run')).toBeInTheDocument()
+    expect(row('r-pend')).toBeInTheDocument()
+  })
+
+  it('来源 chip「定时」→ source=schedule；流程下拉 → flowId', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(screen.getByRole('button', { name: '定时' }))
+    await waitFor(() =>
+      expect(listCalls(calls).at(-1)?.url.searchParams.get('source')).toBe('schedule'),
+    )
+    await waitFor(() => expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(1))
+    expect(row('r-ok')).toBeInTheDocument()
+
+    await user.selectOptions(screen.getByLabelText('按工作流筛选'), F1)
+    await waitFor(() => expect(listCalls(calls).at(-1)?.url.searchParams.get('flowId')).toBe(F1))
+    await waitFor(() => expect(document.querySelector('tr[data-run-id]')).toBeNull())
+    expect(screen.getByText('没有匹配的运行')).toBeInTheDocument()
+  })
+})
+
+describe('RunsView — §3 行内动作', () => {
+  it('在途：打开 + 取消（confirm → POST cancel）；挂起：去应答链接；不出现重跑', async () => {
+    const calls = installFetch()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const running = row('r-run')
+    expect(within(running).getByRole('link', { name: '打开' })).toHaveAttribute(
+      'href',
+      `/workflows/${F1}/canvas?run=r-run`,
+    )
+    expect(within(running).queryByRole('button', { name: '重跑' })).not.toBeInTheDocument()
+    await user.click(within(running).getByRole('button', { name: '取消' }))
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.url.pathname === '/api/workflows/runs/r-run/cancel' && c.method === 'POST',
+        ),
+      ).toBe(true),
+    )
+
+    const wait = row('r-wait')
+    expect(within(wait).getByRole('link', { name: '去应答' })).toHaveAttribute(
+      'href',
+      `/workflows/${F1}/canvas?run=r-wait`,
+    )
+    expect(within(wait).queryByRole('link', { name: '打开' })).not.toBeInTheDocument()
+  })
+
+  it('取消：用户在 confirm 里反悔 → 不发请求', async () => {
+    const calls = installFetch()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-run')).getByRole('button', { name: '取消' }))
+    expect(calls.some((c) => c.url.pathname.endsWith('/cancel'))).toBe(false)
+  })
+
+  it('续跑：只对 checkpoint resumable 的行出现 → POST resume → 跳新 run 的画布', async () => {
+    const calls = installFetch({ resumable: ['r-fail'] })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    expect(await within(row('r-fail')).findByRole('button', { name: '续跑' })).toBeInTheDocument()
+    // 同为终态失败类、但 checkpoint 是 404 的行：没有入口（诚实不假承诺）
+    expect(within(row('r-part')).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+    expect(within(row('r-budget')).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+
+    await user.click(within(row('r-fail')).getByRole('button', { name: '续跑' }))
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith(`/workflows/${F1}/canvas?run=new-resume`),
+    )
+    const resume = calls.find((c) => c.url.pathname === '/api/workflows/runs/r-fail/resume')
+    expect(resume?.method).toBe('POST')
+  })
+
+  it('重跑：暖缓存（warmFromRunId = 当前行 + 原输入与目录）→ 跳新 run 的画布', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.pathname.endsWith('/checkpoint'))).toBe(true),
+    )
+    // 候选终态行（非试运行的 partial / budget / fail / stop / int / canc / gone）各探一次
+    await waitFor(() => {
+      expect(calls.filter((c) => c.url.pathname.endsWith('/checkpoint'))).toHaveLength(7)
+    })
+    await user.click(within(row('r-ok')).getByRole('button', { name: '重跑' }))
+    await waitFor(() =>
+      expect(mocks.push).toHaveBeenCalledWith(`/workflows/${F2}/canvas?run=new-rerun`),
+    )
+    const rerun = calls.find((c) => c.url.pathname === `/api/workflows/${F2}/run`)
+    expect(rerun?.url.search).toBe('?async=1')
+    expect(rerun?.method).toBe('POST')
+    expect(JSON.parse(rerun!.body)).toEqual({
+      input: 'full input of r-ok',
+      warmFromRunId: 'r-ok',
+    })
+  })
+})
+
+describe('RunsView — §4 加载更多', () => {
+  it('hasMore → 「加载更多」→ offset=50 追加第二页 → 到底显示「已加载全部」', async () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      run({ runId: `m-${String(i).padStart(3, '0')}` }, 59 - Math.floor(i / 60) - (i % 2)),
+    )
+    const calls = installFetch({ rows: many })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 50 条')
+    expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(50)
+    await user.click(screen.getByRole('button', { name: '加载更多' }))
+    await screen.findByText('已加载 60 条')
+    expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(60)
+    const last = listCalls(calls).at(-1)!.url.searchParams
+    expect(last.get('offset')).toBe('50')
+    expect(last.get('limit')).toBe('50')
+    expect(screen.getByText('已加载全部')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RunsView — §5 空态 / 错误态', () => {
+  it('无任何运行：三种来源入口卡 + 去工作流；不出现「没有匹配」', async () => {
+    installFetch({ rows: [] })
+    render(<RunsView />)
+    const empty = await screen.findByTestId('runs-empty')
+    expect(within(empty).getByText('还没有运行记录')).toBeInTheDocument()
+    for (const title of ['手动运行', '定时', 'Webhook']) {
+      expect(within(empty).getByText(title)).toBeInTheDocument()
+    }
+    expect(within(empty).getByRole('link', { name: '去工作流' })).toHaveAttribute('href', '/')
+    expect(screen.queryByText('没有匹配的运行')).not.toBeInTheDocument()
+  })
+
+  it('筛选无结果：「没有匹配的运行」+ 清除过滤器回到全部', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(screen.getByRole('tab', { name: /待输入/ }))
+    await waitFor(() => expect(row('r-wait')).toBeInTheDocument())
+    await user.click(screen.getByRole('button', { name: '手动' }))
+    // 待输入 ∩ 手动 = 空
+    await screen.findByText('没有匹配的运行')
+    await user.click(screen.getByRole('button', { name: '清除过滤器' }))
+    await screen.findByText('已加载 12 条')
+    const q = listCalls(calls).at(-1)!.url.searchParams
+    expect(q.get('status')).toBeNull()
+    expect(q.get('source')).toBeNull()
+    expect(screen.getByRole('tab', { name: '全部' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('首屏失败：「加载失败」+ 网关原因 + 重试；重试成功后出表', async () => {
+    let fail = true
+    const calls: Call[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+        calls.push({ url, method: 'GET', body: '' })
+        if (url.pathname === '/api/runs' && fail) {
+          return json({ success: false, error: 'gateway unavailable' }, 502)
+        }
+        if (url.pathname === '/api/workflows') return json({ success: true, data: { flows: [] } })
+        if (url.pathname === '/api/runs')
+          return json({ success: true, data: [FIXTURE[2]], offset: 0, hasMore: false })
+        return json({ success: false, error: 'miss' }, 404)
+      }),
+    )
+    const user = userEvent.setup()
+    render(<RunsView />)
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('加载失败')
+    expect(alert).toHaveTextContent('runs list failed (502): gateway unavailable')
+    fail = false
+    await user.click(within(alert).getByRole('button', { name: '重试' }))
+    await screen.findByText('已加载 1 条')
+    expect(listCalls(calls)).toHaveLength(2)
+  })
+})
+
+describe('RunsView — §6 live 刷新', () => {
+  it('帧 tick +1 → 重拉「已加载范围」（offset=0、limit=已加载行数）整表替换', async () => {
+    let rows = FIXTURE
+    const calls: Call[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+        calls.push({ url, method: 'GET', body: '' })
+        if (url.pathname === '/api/runs') {
+          const limit = Number(url.searchParams.get('limit'))
+          const offset = Number(url.searchParams.get('offset'))
+          const page = rows.slice(offset, offset + limit)
+          return json({
+            success: true,
+            data: page,
+            offset,
+            hasMore: offset + page.length < rows.length,
+          })
+        }
+        if (url.pathname === '/api/workflows') return json({ success: true, data: { flows: [] } })
+        return json({ success: false, error: 'no checkpoint for run' }, 404)
+      }),
+    )
+    const { rerender } = render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    // 期间：r-run 跑完
+    rows = rows.map((r) => (r.runId === 'r-run' ? { ...r, status: 'completed' } : r))
+    const before = listCalls(calls).length
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 1, connected: true }
+    rerender(<RunsView />)
+    await waitFor(() => expect(listCalls(calls).length).toBeGreaterThan(before))
+    await waitFor(() =>
+      expect(row('r-run').querySelector('.runs-status')).toHaveTextContent('已完成'),
+    )
+    const refresh = listCalls(calls).at(-1)!.url.searchParams
+    expect(refresh.get('offset')).toBe('0')
+    expect(refresh.get('limit')).toBe('12')
+    expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(12)
+  })
+
+  it('WS 未连通 → 10s 轮询兜底（页面隐藏暂停）；重新连通后停轮询', async () => {
+    // 假定时器下不用 waitFor（它自己也靠定时器轮询）—— 用 act + advance 显式推进
+    vi.useFakeTimers()
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 0, connected: false }
+    const calls = installFetch()
+    const { rerender } = render(<RunsView />)
+    const flush = async (ms = 0): Promise<void> => {
+      for (let i = 0; i < 3; i++) {
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(ms)
+          ms = 0
+        })
+      }
+    }
+    await flush()
+    expect(screen.getByText('已加载 12 条')).toBeInTheDocument()
+    expect(screen.getByText('轮询')).toBeInTheDocument()
+    const afterLoad = listCalls(calls).length
+
+    // 10s 一拍：重拉已加载范围（offset=0、limit=已加载行数）
+    await flush(10_000)
+    expect(listCalls(calls).length).toBe(afterLoad + 1)
+    const poll = listCalls(calls).at(-1)!.url.searchParams
+    expect(poll.get('offset')).toBe('0')
+    expect(poll.get('limit')).toBe('12')
+
+    // 页面隐藏：跳过轮询
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
+    await flush(30_000)
+    expect(listCalls(calls).length).toBe(afterLoad + 1)
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => false })
+
+    // 重新连通：补拉一次后不再轮询
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 0, connected: true }
+    rerender(<RunsView />)
+    await flush()
+    const afterReconnect = listCalls(calls).length
+    expect(afterReconnect).toBe(afterLoad + 2)
+    expect(screen.getByText('实时')).toBeInTheDocument()
+    await flush(30_000)
+    expect(listCalls(calls).length).toBe(afterReconnect)
+  })
+})
+
+describe('RunsView — §6b 空表也能被点亮', () => {
+  it('空态页面上别处起了一个运行：帧 tick → 重拉第一页 → 行出现、空态消失', async () => {
+    let rows: RunItem[] = []
+    const calls: Call[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request) => {
+        const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+        calls.push({ url, method: 'GET', body: '' })
+        if (url.pathname === '/api/runs') {
+          return json({ success: true, data: rows, offset: 0, hasMore: false })
+        }
+        if (url.pathname === '/api/workflows') return json({ success: true, data: { flows: [] } })
+        return json({ success: false, error: 'no checkpoint for run' }, 404)
+      }),
+    )
+    const { rerender } = render(<RunsView />)
+    await screen.findByTestId('runs-empty')
+    const before = listCalls(calls).length
+
+    // 页面开着：一个定时运行在后台起跑
+    rows = [FIXTURE[2]!]
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 1, connected: true }
+    rerender(<RunsView />)
+    await screen.findByText('已加载 1 条')
+    expect(screen.queryByTestId('runs-empty')).not.toBeInTheDocument()
+    expect(row('r-ok')).toBeInTheDocument()
+    expect(listCalls(calls).length).toBe(before + 1)
+    expect(listCalls(calls).at(-1)!.url.searchParams.get('limit')).toBe('50')
+  })
+})
+
+describe('RunsView — §7 流程已删', () => {
+  it('flowName 为 null 的行：显示（已删除的 Flow），不给任何跳转 / 重跑入口', async () => {
+    installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const gone = row('r-gone')
+    expect(within(gone).getByText('（已删除的 Flow）')).toBeInTheDocument()
+    expect(gone.querySelector('a')).toBeNull()
+    expect(within(gone).queryByRole('button', { name: '重跑' })).not.toBeInTheDocument()
+    expect(within(gone).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+  })
+})
+
+describe('RunsView — 成本（案例盈利轮：每次运行的实测成本上表）', () => {
+  it('已计价显示四位小数成本；有 token 但单价未知标「未计价」；没有记账行不渲染', async () => {
+    installFetch({
+      rows: [
+        run({ runId: 'r-priced', cost: 0.0631, priced: true, tokens: 1200 }, 59),
+        run({ runId: 'r-unpriced', cost: 0, priced: false, tokens: 55 }, 58),
+        run({ runId: 'r-bare', cost: null, priced: null, tokens: null }, 57),
+      ],
+    })
+    render(<RunsView />)
+    await screen.findByText('已加载 3 条')
+
+    expect(screen.getByRole('columnheader', { name: '耗时 / 成本' })).toBeInTheDocument()
+    const priced = within(row('r-priced')).getByTestId('runs-cost')
+    expect(priced).toHaveTextContent('$0.0631')
+    expect(within(row('r-unpriced')).getByTestId('runs-cost')).toHaveTextContent('未计价')
+    // 不冒充 $0：未计价不是零成本
+    expect(row('r-unpriced')).not.toHaveTextContent('$0.0000')
+    expect(row('r-bare').querySelector('[data-testid="runs-cost"]')).toBeNull()
+  })
+})

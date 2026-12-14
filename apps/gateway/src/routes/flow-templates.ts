@@ -15,7 +15,9 @@ import {
   instantiateFlowTemplate,
   scanTemplateParams,
   type AgentRef,
+  TEMPLATE_CATEGORIES,
   type FlowTemplateSpec,
+  type TemplateCategory,
 } from '../flow-template-pipeline.js'
 import {
   listUserTemplates,
@@ -150,11 +152,20 @@ function templateLayers(
   return [...buckets.keys()].sort((a, b) => a - b).map((d) => buckets.get(d)!)
 }
 
+/**
+ * 用户另存模板可用的分类。`team` 只属于内置团队剧本（随仓库分发的 JSON）——
+ * `flow_templates` 表的 CHECK 约束（迁移 1720000017000）也只认这五类，放行
+ * `team` 会在 INSERT 时才失败。
+ */
+const USER_TEMPLATE_CATEGORIES = TEMPLATE_CATEGORIES.filter(
+  (c): c is Exclude<TemplateCategory, 'team'> => c !== 'team',
+)
+
 const fromFlowSchema = z.object({
   name: z.string().min(1).max(128).optional(),
   description: z.string().max(2000).optional(),
   icon: z.string().max(8).optional(),
-  category: z.enum(['dev', 'research', 'content', 'ops', 'custom']).optional(),
+  category: z.enum(USER_TEMPLATE_CATEGORIES).optional(),
   /** 参数默认值（PX-CV04 画布另存为模板的 chip 网格输入）：按名合并进
    *  服务端扫描结果 —— 名单仍以扫描为准，客户端只补 defaultValue。 */
   params: z

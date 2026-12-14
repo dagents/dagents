@@ -1,6 +1,13 @@
 # 产品方案（2026-08-22 起）
 
 > 从 [product-review.md](product-review.md) 的推敲结论落下来的可执行方案。每个方案含：**现状锚点（代码事实）→ 设计 → 验收标准**。本文是产品层输入；工程落地仍走仓库的 brainstorm → spec → plan 流水线（见 `docs/README.md`），本文档随方案推进更新状态。架构层分析与决策（AD-1~AD-6）见 [product-architecture.md](product-architecture.md)。
+>
+> **2026-11-29 更新**：各方案的「现状锚点」是 2026-08-22 的代码事实，多处在后续重构中已变；状态标记保留为当时记录，现状以
+> [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准。与最近一轮简化重构直接相关的：方案 A 的 `@workflow` 聊天命令与 console 侧生成路由
+> （`app/api/flowise/...`、`flowise-canvas.tsx`）已删除——生成入口现为流程页 / 画布的「一句话生成」，管线在
+> `apps/gateway/src/routes/flow-generator.ts`；方案 C（codex 回归）因 codex 适配器删除而失去对象（受支持适配器仅 `claude` / `openclaw`）；
+> 方案 E 已交付的 `tiers.ts` 与 daemons 页「核心」徽标已删除（只剩两个适配器，无分级）；方案 B 的 chat 取消链与 dispatch Deferred 项
+> 已随聊天面 / Daemon 移除。
 
 **状态标记**：`待启动` / `进行中` / `已交付`。
 
@@ -141,6 +148,8 @@ WHERE a.outcome = 'success';
 
 ## 方案 D（P1）：成本从估算到实测 + 账单页 —— `已交付（2026-08-22：usage_events 三路写入 / runs.cost 补 writer / 多厂商价格表 + DAGENTS_PRICE_OVERRIDES 覆写 / Settings「用量与成本」tab / flat 假估算已删）`
 
+> **2026-12-14 补记**：「已交付」只到数据模型与账单页——价格表与 `computeCost()` 此前**没有生产调用**（全库 1382 条用量 0 条计价）。案例盈利轮 R2 接通计价（CLI 上报的厂商金额优先），并修掉 2 倍记账与续跑漏记账，见 [`case-profit.md`](case-profit.md)。
+
 ### 现状锚点
 
 - 已通：claude 适配器解析 per-model usage（`modelUsage`）；inline-executor `aggregateUsage` + `computeCost`（仅 `ANTHROPIC_MODEL_PRICES`，未知模型诚实返回 undefined 不造假）；usage/cost 写入 `chat_messages.metadata` 并随 `chat:done` 下发。
@@ -151,7 +160,7 @@ WHERE a.outcome = 'success';
 1. **新表 `usage_events`**：`source(chat|workflow_run|dispatch_task) + chat_id/run_id/task_id/agent_id/model + usage jsonb + cost + priced bool`；chat / workflow run / dispatch 终态各写一条，账单页只读此表。`priced=false`（单价未知）的行在价格表更新后**可回算重定价**——「不造假」原则的数据模型表达。旧 4 处 usage 数据不回填，账单页标注起点。
 2. **runs 补 writer**：workflow run 完成时聚合 node spans 写 `runs.cost`（消灭死列）；`@flow` 聊天路径写 usage_event 即可，不补 runs。
 3. **价格表扩展**：`ANTHROPIC_MODEL_PRICES` 代码常量 → 多厂商基线（openai / deepseek / moonshot / qwen 至少覆盖主流模型）+ `llm_providers` 加 JSONB per-model 单价覆写；无价格模型显式显示「单价未知」。
-4. **账单页**：`/settings` 下新增「用量与成本」：按时间（日/周/月）、按 Agent、按 Flow 三个维度，含「单价未知」的 token 单列。CLI Agent 的成本来自 usage×价格表，HTTP Provider 成本来自响应 usage。
+4. **账单页**：`/settings` 下新增「用量与成本」：按时间（日/周/月）、按 Agent、按 Flow 三个维度，含「单价未知」的 token 单列。（2026-11-30 注：「按 Agent」维度随对话路径移除——`usage_events.agent_id` 只有对话路径写过；工作流 run 记账不带 agent，按 Agent 分摊要等节点级记账落地。）CLI Agent 的成本来自 usage×价格表，HTTP Provider 成本来自响应 usage。
 5. **删假估算**：`agents-catalog.ts` 的 flat 折算层删除，Agent 列表 cost 统一走 gateway 真值；「估」标记只在数据真缺失时出现。
 
 ### 验收标准

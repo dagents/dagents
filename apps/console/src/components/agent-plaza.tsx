@@ -12,7 +12,8 @@
  * - 分区陈列：quickstart 置顶 → 各分部独立小节（原来是单块「全部人格」），
  *   配合 content-visibility 廉价虚拟化承接 300+ 卡。
  * - 卡片新增 vibe 人格标语行；体积降级为 hover 次要信息。
- * - 团队场景模式保留（懒加载），人格/团队双 tab 同前。
+ * - 只做人格（浏览 / 启用 / 重新导入）：原「团队场景」tab 已随协作入口收敛
+ *   退役（2026-11），多人格协作模板并入流程模板库的「团队」分类。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -20,29 +21,27 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
-import { AGENT_KINDS } from '@/lib/agents-catalog'
+import {
+  AGENT_KINDS,
+  DEFAULT_AGENT_KIND,
+  isSupportedKind,
+  type AgentKind,
+} from '@/lib/agents-catalog'
 import { formatBytes } from '@/lib/format'
 import {
   type AgentLibraryCatalog,
   type AgentLibraryDetail,
   type AgentLibraryDriftItem,
   type PersonaProfile,
-  type TeamTemplateSummary,
   addAgentLibraryRoot,
   fetchAgentLibrary,
   fetchAgentLibraryDrift,
   fetchAgentLibraryEntry,
-  fetchTeamTemplates,
   instantiateAgentFromLibrary,
-  instantiateTeamTemplate,
   reimportAgentFromLibrary,
 } from '@/lib/agent-library'
 import '@/styles/agent-templates.css'
 import '@/styles/agent-library.css'
-
-/** Runtime kinds offered for instantiation — labels resolve through the
- *  shared AGENT_KINDS catalog. */
-const RUNTIME_KINDS = ['claude', 'codex', 'copilot', 'qwen'] as const
 
 /** Quickstart division key (gateway quickstart-library root) — pinned as the
  *  first section above the per-division grid. */
@@ -79,20 +78,15 @@ export function AgentPlaza(): React.ReactElement {
   const [search, setSearch] = useState('')
   const [detail, setDetail] = useState<AgentLibraryDetail | null>(null)
   const [profile, setProfile] = useState<PersonaProfile>('slim')
-  // 运行时档位：预填人格 frontmatter 建议（快速开始人格锁定 kind/model），可改
-  const [runtimeKind, setRuntimeKind] = useState('claude')
+  // 运行时档位：预填人格 frontmatter 建议（快速开始人格锁定 kind/model），可改。
+  // 可选值 = 受支持的两类（claude / openclaw）；建议值不受支持时回落缺省
+  // （与网关 personaHostKind 同一策略 —— 网关对其它 kind 返回 400）。
+  const [runtimeKind, setRuntimeKind] = useState<AgentKind>(DEFAULT_AGENT_KIND)
   const [runtimeModel, setRuntimeModel] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [rootInput, setRootInput] = useState('')
   const [addingRoot, setAddingRoot] = useState(false)
   const [copied, setCopied] = useState(false)
-
-  // ── 团队场景模式：静态模板目录，懒加载 ──
-  const [mode, setMode] = useState<'personas' | 'teams'>('personas')
-  const [teamTemplates, setTeamTemplates] = useState<TeamTemplateSummary[] | null>(null)
-  const [teamLoading, setTeamLoading] = useState(false)
-  const [teamError, setTeamError] = useState<string | null>(null)
-  const [teamConfirm, setTeamConfirm] = useState<TeamTemplateSummary | null>(null)
 
   const driftById = useMemo(() => {
     const map = new Map<string, AgentLibraryDriftItem>()
@@ -122,24 +116,6 @@ export function AgentPlaza(): React.ReactElement {
     void load()
   }, [load])
 
-  const loadTeam = useCallback(async () => {
-    setTeamLoading(true)
-    setTeamError(null)
-    try {
-      setTeamTemplates(await fetchTeamTemplates())
-    } catch (err) {
-      setTeamError(err instanceof Error ? err.message : String(err))
-      setTeamTemplates(null)
-    } finally {
-      setTeamLoading(false)
-    }
-  }, [])
-
-  // 切到团队场景时懒加载目录（人格模式的数据已由 load() 负责）。
-  useEffect(() => {
-    if (mode === 'teams' && teamTemplates === null && !teamLoading) void loadTeam()
-  }, [mode, teamTemplates, teamLoading, loadTeam])
-
   // 搜索变更时退出确认步（返回列表看新结果）。
   useEffect(() => {
     setDetail(null)
@@ -165,9 +141,14 @@ export function AgentPlaza(): React.ReactElement {
     return counts
   }, [entries])
 
+  // 部门标签是库目录（divisions.json）里的数据：内置库的中文标签经 t() 译出
+  // （「快速开始」→ Quick start），用户自挂库的标签没有词条、原样回退。
   const divisionLabel = useCallback(
-    (key: string): string => catalog?.divisions.find((d) => d.key === key)?.label ?? key,
-    [catalog],
+    (key: string): string => {
+      const label = catalog?.divisions.find((d) => d.key === key)?.label ?? key
+      return t(label)
+    },
+    [catalog, t],
   )
 
   /** 分区陈列：搜索 = 单块无题结果网格；选中部门 = 单分区；全部 =
@@ -208,8 +189,8 @@ export function AgentPlaza(): React.ReactElement {
     try {
       const d = await fetchAgentLibraryEntry(id)
       setDetail(d)
-      // 快速开始人格锁定档位；普通人格默认 claude
-      setRuntimeKind(d.suggestedKind ?? 'claude')
+      // 快速开始人格锁定档位（建议值受支持才采纳）；普通人格默认 claude
+      setRuntimeKind(isSupportedKind(d.suggestedKind) ? d.suggestedKind : DEFAULT_AGENT_KIND)
       setRuntimeModel(d.suggestedModel ?? '')
       setProfile('slim')
       window.scrollTo({ top: 0 })
@@ -267,25 +248,6 @@ export function AgentPlaza(): React.ReactElement {
     }
   }
 
-  const handleTeamInstantiate = async () => {
-    if (!teamConfirm) return
-    setSubmitting(true)
-    try {
-      const result = await instantiateTeamTemplate(teamConfirm.id, { profile })
-      toast.success(
-        t('已创建工作流「{name}」（{n} 个成员 Agent）', {
-          name: teamConfirm.name,
-          n: result.members.length,
-        }),
-      )
-      router.push(`/workflows/${result.flowId}/canvas`)
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
   const copyCloneCmd = async () => {
     try {
       await navigator.clipboard.writeText(FULL_LIBRARY_CLONE_CMD)
@@ -329,20 +291,20 @@ export function AgentPlaza(): React.ReactElement {
                   className="alib-runtime-select"
                   value={runtimeKind}
                   onChange={(e) => {
-                    setRuntimeKind(e.target.value)
+                    const next = isSupportedKind(e.target.value)
+                      ? e.target.value
+                      : DEFAULT_AGENT_KIND
+                    setRuntimeKind(next)
                     // 非 claude 无模型档位概念，清空
-                    if (e.target.value !== 'claude') setRuntimeModel('')
+                    if (next !== 'claude') setRuntimeModel('')
                   }}
                   aria-label={t('运行时')}
                 >
-                  {RUNTIME_KINDS.map((k) => {
-                    const meta = AGENT_KINDS.find((m) => m.kind === k)
-                    return (
-                      <option key={k} value={k}>
-                        {meta ? t(meta.label) : k}
-                      </option>
-                    )
-                  })}
+                  {AGENT_KINDS.map((k) => (
+                    <option key={k.kind} value={k.kind}>
+                      {t(k.label)}
+                    </option>
+                  ))}
                 </select>
                 {runtimeKind === 'claude' ? (
                   <select
@@ -425,309 +387,168 @@ export function AgentPlaza(): React.ReactElement {
             )}
           </div>
         </div>
-      ) : teamConfirm ? (
-        <div className="alib-team-confirm">
-          <div className="alib-confirm-head">
-            <span className="alib-confirm-emoji" aria-hidden="true">
-              {teamConfirm.icon}
-            </span>
-            <div>
-              <div className="alib-confirm-name">{teamConfirm.name}</div>
-              <div className="alib-confirm-desc">{teamConfirm.description}</div>
-            </div>
-          </div>
-          <div className="alib-team-shape-hint">
-            {teamConfirm.shape === 'fan-out'
-              ? t('成员并行执行，最终由 LLM 节点汇总。')
-              : t('成员按顺序执行，上游产出作为下游输入。')}
-            {t('缺失的成员将自动启用为 claude Agent（slim 档）；已启用的直接复用。')}
-          </div>
-          <div className="alib-team-member-list">
-            {teamConfirm.members.map((m) => (
-              <div key={m.persona} className="alib-team-member">
-                <span className="alib-member-emoji" aria-hidden="true">
-                  {m.emoji ?? '🤖'}
-                </span>
-                <div className="alib-member-body">
-                  <div className="alib-member-name">{m.persona}</div>
-                  <div className="alib-member-label">
-                    {m.label}
-                    {m.division ? ` · ${m.division}` : ''}
-                  </div>
-                </div>
-                <span
-                  className={`alib-badge alib-badge-${m.available ? 'up-to-date' : 'diverged'}`}
-                >
-                  {m.available ? t('可解析') : t('库中缺失')}
-                </span>
-              </div>
-            ))}
-          </div>
-          <div className="alib-confirm-actions">
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setTeamConfirm(null)}
-              disabled={submitting}
-            >
-              {t('返回广场')}
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => void handleTeamInstantiate()}
-              disabled={submitting}
-            >
-              {submitting ? t('创建中…') : t('创建工作流')}
-            </button>
-          </div>
-        </div>
       ) : (
         <>
-          <div className="alib-mode-tabs" role="tablist" aria-label={t('广场模式')}>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'personas'}
-              className={`alib-chip${mode === 'personas' ? ' active' : ''}`}
-              onClick={() => setMode('personas')}
-            >
-              {t('人格')}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === 'teams'}
-              className={`alib-chip${mode === 'teams' ? ' active' : ''}`}
-              onClick={() => setMode('teams')}
-            >
-              {t('团队场景')}
-            </button>
+          <div className="alib-toolbar">
+            <div className="list-search alib-search">
+              <Icon name="search" />
+              <input
+                type="search"
+                placeholder={t('搜索人格名称 / 简介 / 标语…')}
+                aria-label={t('搜索人格库')}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <span className="alib-count">
+              {t('{n} / {total} 个人格', { n: visible.length, total: entries.length })}
+            </span>
           </div>
 
-          {mode === 'teams' ? (
-            teamLoading ? (
-              <div className="atg-grid">
-                {Array.from({ length: 4 }, (_, i) => (
-                  <div key={i} className="atg-card atg-skeleton">
-                    <div className="atg-card-icon skeleton" />
-                    <div className="atg-card-body">
-                      <div className="skeleton-text alib-skel-w1" />
-                      <div className="skeleton-text alib-skel-w2" />
-                      <div className="skeleton-text alib-skel-w3" />
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : teamError ? (
-              <div className="atg-error">
-                <div>{t('加载团队场景失败：{error}', { error: teamError })}</div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void loadTeam()}
-                >
-                  {t('重试')}
-                </button>
-              </div>
-            ) : (
-              <div className="atg-grid alib-team-grid">
-                {(teamTemplates ?? []).map((tpl) => (
+          {hasAnyEntry && (
+            <div className="alib-divisions" role="tablist" aria-label={t('部门筛选')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={division === 'all'}
+                className={`alib-chip${division === 'all' ? ' active' : ''}`}
+                onClick={() => setDivision('all')}
+              >
+                {t('全部')}
+              </button>
+              {catalog?.divisions
+                .filter((d) => divisionCounts.get(d.key))
+                .map((d) => (
                   <button
-                    key={tpl.id}
-                    type="button"
-                    className="atg-card alib-team-card"
-                    onClick={() => setTeamConfirm(tpl)}
-                    aria-label={t('查看团队场景 {name}', { name: tpl.name })}
-                  >
-                    <div className="atg-card-icon" aria-hidden="true">
-                      {tpl.icon}
-                    </div>
-                    <div className="atg-card-body">
-                      <div className="atg-card-name">{tpl.name}</div>
-                      <div className="atg-card-desc">{tpl.description}</div>
-                      <div className="alib-team-members">
-                        {tpl.members.map((m) => (
-                          <span
-                            key={m.persona}
-                            className={`alib-member-chip${m.available ? '' : ' missing'}`}
-                          >
-                            {m.emoji ?? '🤖'} {m.label}
-                            {!m.available && <em> {t('库中缺失')}</em>}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )
-          ) : (
-            <>
-              <div className="alib-toolbar">
-                <div className="list-search alib-search">
-                  <Icon name="search" />
-                  <input
-                    type="search"
-                    placeholder={t('搜索人格名称 / 简介 / 标语…')}
-                    aria-label={t('搜索人格库')}
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                  />
-                </div>
-                <span className="alib-count">
-                  {t('{n} / {total} 个人格', { n: visible.length, total: entries.length })}
-                </span>
-              </div>
-
-              {hasAnyEntry && (
-                <div className="alib-divisions" role="tablist" aria-label={t('部门筛选')}>
-                  <button
+                    key={d.key}
                     type="button"
                     role="tab"
-                    aria-selected={division === 'all'}
-                    className={`alib-chip${division === 'all' ? ' active' : ''}`}
-                    onClick={() => setDivision('all')}
+                    aria-selected={division === d.key}
+                    className={`alib-chip${division === d.key ? ' active' : ''}`}
+                    onClick={() => setDivision(d.key)}
                   >
-                    {t('全部')}
+                    {t(d.label)}
+                    <span className="alib-chip-count">{divisionCounts.get(d.key)}</span>
                   </button>
-                  {catalog?.divisions
-                    .filter((d) => divisionCounts.get(d.key))
-                    .map((d) => (
-                      <button
-                        key={d.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={division === d.key}
-                        className={`alib-chip${division === d.key ? ' active' : ''}`}
-                        onClick={() => setDivision(d.key)}
-                      >
-                        {d.label}
-                        <span className="alib-chip-count">{divisionCounts.get(d.key)}</span>
-                      </button>
-                    ))}
-                </div>
-              )}
+                ))}
+            </div>
+          )}
 
-              {loading ? (
+          {loading ? (
+            <div className="atg-grid">
+              {Array.from({ length: 8 }, (_, i) => (
+                <div key={i} className="atg-card atg-skeleton">
+                  <div className="atg-card-icon skeleton" />
+                  <div className="atg-card-body">
+                    <div className="skeleton-text alib-skel-w1" />
+                    <div className="skeleton-text alib-skel-w2" />
+                    <div className="skeleton-text alib-skel-w3" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : error ? (
+            <div className="atg-error">
+              <div>{t('加载人格库失败：{error}', { error })}</div>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => void load()}
+              >
+                {t('重试')}
+              </button>
+            </div>
+          ) : !hasAnyEntry ? (
+            <div className="alib-empty">
+              <div className="alib-empty-title">{t('库是空的 —— 挂载一个人格库目录')}</div>
+              <div className="alib-empty-hint">
+                {t('在下面直接添加本机路径，或用底部的命令挂载完整 The Agency 库：')}
+              </div>
+              <div className="alib-empty-form">
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="/Users/you/Projects/agency-agents"
+                  aria-label={t('库目录路径')}
+                  value={rootInput}
+                  onChange={(e) => setRootInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => void handleAddRoot()}
+                  disabled={addingRoot || !rootInput.trim()}
+                >
+                  {addingRoot ? t('挂载中…') : t('挂载')}
+                </button>
+              </div>
+            </div>
+          ) : visible.length === 0 ? (
+            <div className="atg-empty">{t('没有匹配的人格。')}</div>
+          ) : (
+            sections.map((section) => (
+              <div key={section.key} className="alib-section">
+                {section.title ? (
+                  <div className="alib-section-title">
+                    {t(section.title)}
+                    <span className="alib-chip-count">{section.entries.length}</span>
+                  </div>
+                ) : null}
                 <div className="atg-grid">
-                  {Array.from({ length: 8 }, (_, i) => (
-                    <div key={i} className="atg-card atg-skeleton">
-                      <div className="atg-card-icon skeleton" />
-                      <div className="atg-card-body">
-                        <div className="skeleton-text alib-skel-w1" />
-                        <div className="skeleton-text alib-skel-w2" />
-                        <div className="skeleton-text alib-skel-w3" />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : error ? (
-                <div className="atg-error">
-                  <div>{t('加载人格库失败：{error}', { error })}</div>
-                  <button
-                    type="button"
-                    className="btn btn-secondary btn-sm"
-                    onClick={() => void load()}
-                  >
-                    {t('重试')}
-                  </button>
-                </div>
-              ) : !hasAnyEntry ? (
-                <div className="alib-empty">
-                  <div className="alib-empty-title">{t('库是空的 —— 挂载一个人格库目录')}</div>
-                  <div className="alib-empty-hint">
-                    {t('在下面直接添加本机路径，或用底部的命令挂载完整 The Agency 库：')}
-                  </div>
-                  <div className="alib-empty-form">
-                    <input
-                      type="text"
-                      className="input"
-                      placeholder="/Users/you/Projects/agency-agents"
-                      aria-label={t('库目录路径')}
-                      value={rootInput}
-                      onChange={(e) => setRootInput(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => void handleAddRoot()}
-                      disabled={addingRoot || !rootInput.trim()}
-                    >
-                      {addingRoot ? t('挂载中…') : t('挂载')}
-                    </button>
-                  </div>
-                </div>
-              ) : visible.length === 0 ? (
-                <div className="atg-empty">{t('没有匹配的人格。')}</div>
-              ) : (
-                sections.map((section) => (
-                  <div key={section.key} className="alib-section">
-                    {section.title ? (
-                      <div className="alib-section-title">
-                        {t(section.title)}
-                        <span className="alib-chip-count">{section.entries.length}</span>
-                      </div>
-                    ) : null}
-                    <div className="atg-grid">
-                      {section.entries.map((entry) => {
-                        const d = driftById.get(entry.id)
-                        const isBuiltin = entry.source === 'builtin'
-                        return (
-                          <div
-                            key={entry.id}
-                            className="atg-card alib-card"
-                            onClick={() => void openDetail(entry.id)}
-                          >
-                            <div className="atg-card-icon" aria-hidden="true">
-                              {entry.emoji ?? '🤖'}
-                            </div>
-                            <div className="atg-card-body">
-                              <div className="atg-card-name">{entry.name}</div>
-                              <div className="atg-card-desc">{entry.description}</div>
-                              {entry.vibe ? (
-                                <div className="alib-card-vibe">{entry.vibe}</div>
-                              ) : null}
-                            </div>
-                            {/* 唯一主操作（启用/更新 = 墨色）；整卡可点开预览确认步。
+                  {section.entries.map((entry) => {
+                    const d = driftById.get(entry.id)
+                    const isBuiltin = entry.source === 'builtin'
+                    return (
+                      <div
+                        key={entry.id}
+                        className="atg-card alib-card"
+                        onClick={() => void openDetail(entry.id)}
+                      >
+                        <div className="atg-card-icon" aria-hidden="true">
+                          {entry.emoji ?? '🤖'}
+                        </div>
+                        <div className="atg-card-body">
+                          <div className="atg-card-name">{entry.name}</div>
+                          <div className="atg-card-desc">{entry.description}</div>
+                          {entry.vibe ? <div className="alib-card-vibe">{entry.vibe}</div> : null}
+                        </div>
+                        {/* 唯一主操作（启用/更新 = 墨色）；整卡可点开预览确认步。
                                 角标优先级：drift 状态 > 内置 > 体积（hover 次要信息）。 */}
-                            <div className="alib-card-side">
-                              {d ? (
-                                <span className={`alib-badge alib-badge-${d.state}`}>
-                                  {t(DRIFT_BADGES[d.state] ?? d.state)}
-                                </span>
-                              ) : isBuiltin ? (
-                                <span className="alib-badge alib-badge-builtin">{t('内置')}</span>
-                              ) : null}
-                              <span className="alib-card-size" title={t('人格文件体积')}>
-                                {formatBytes(entry.sizeBytes)}
-                              </span>
-                              <span className="alib-card-preview" aria-hidden="true">
-                                {t('预览')}
-                              </span>
-                              <button
-                                type="button"
-                                className="btn btn-primary btn-sm"
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  void openDetail(entry.id)
-                                }}
-                              >
-                                {d ? t('重新导入') : t('启用')}
-                              </button>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ))
-              )}
-            </>
+                        <div className="alib-card-side">
+                          {d ? (
+                            <span className={`alib-badge alib-badge-${d.state}`}>
+                              {t(DRIFT_BADGES[d.state] ?? d.state)}
+                            </span>
+                          ) : isBuiltin ? (
+                            <span className="alib-badge alib-badge-builtin">{t('内置')}</span>
+                          ) : null}
+                          <span className="alib-card-size" title={t('人格文件体积')}>
+                            {formatBytes(entry.sizeBytes)}
+                          </span>
+                          <span className="alib-card-preview" aria-hidden="true">
+                            {t('预览')}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void openDetail(entry.id)
+                            }}
+                          >
+                            {d ? t('重新导入') : t('启用')}
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))
           )}
 
           {/* 广场脚注：完整库挂载引导 + 当前挂载根（docs/agent-plaza.md D4）。 */}
-          {!(detail || teamConfirm) && (
+          {!detail && (
             <div className="alib-footer">
               <div className="alib-footer-clone">
                 <span className="alib-footer-label">{t('想要完整库（282+ 人格）？')}</span>

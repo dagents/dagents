@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto'
-import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import {
   HumanInputPendingError,
@@ -13,6 +12,7 @@ import {
   rollupPrimaryModel,
 } from '../usage-events.js'
 import {
+  checkpointAwaitingWindowMs,
   getCheckpoint,
   updateCheckpointStatus,
   upsertCheckpoint,
@@ -22,7 +22,8 @@ import { runLineageChain, lineageTokensSpent } from '../lineage.js'
 import { persistWorkflowRunRow } from '../repositories/runs.repo.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { tryAcquireRunSlot, recordRunFinished } from '../lib/run-gate.js'
-import { notifyRunFinished } from '../lib/run-notify.js'
+import { notifyRunFinished, notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import {
   assembleWorkflowEngine,
   toRunStatus,
@@ -39,9 +40,6 @@ const log = createLogger({ svc: 'gateway:resume' })
  * 历史混乱）。checkpointRunId 维度的进程内 Set，执行 done 时清除。
  */
 const activeResumeCheckpoints = new Set<string>()
-
-/** HumanInput 挂起时限（应答窗；过期由 boot sweep 收敛 failed）。 */
-const AWAITING_TIMEOUT_MS = Number(process.env.HUMAN_INPUT_TIMEOUT_MS ?? 300_000)
 
 /**
  * 断点续跑编排（docs/design-run-checkpoint-resume.md §6）。
@@ -172,10 +170,9 @@ export function makeCheckpointHook(ctx: CheckpointContext): CheckpointHook {
  * answer 回流注入），无则 reject HumanInputPendingError —— 引擎收敛为
  * awaiting，本函数不持有任何内存 Promise（重启安全）。
  *
- * 边界判据互引（2026-10-07 R9a）：本 resolver 是挂起双轨制的「持久
- * checkpoint 轨」（兑现者 = resume/应答回流的新执行，跨进程/跨时段可续）；
- * 与 chat SSE 内存 promise 轨（pendingByChat，同连接续流、重启即死）的
- * 选择规则见 ADR：
+ * 挂起态唯一落点（2026-11 起）：聊天面的内存 promise 轨已随聊天面移除，
+ * 所有 HumanInput 挂起都走这条持久 checkpoint 轨（兑现者 = resume/应答回流的
+ * 新执行，跨进程/跨时段可续；过期自愈收敛）。红线论证见 ADR：
  * docs/superpowers/specs/2026-10-07-pending-state-in-memory-red-line.md
  */
 export function makePersistentHumanInputResolver(
@@ -314,7 +311,6 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
     resolveDone = r
   })
   const handle: ExecutionHandle = {
-    chatId: req.chatId,
     runId: req.runId,
     kind: 'workflow-run',
     startedAt,
@@ -322,6 +318,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
     done,
   }
   executionRegistry.register(handle)
+  notifyRunStarted({ runId: req.runId, flowId: req.flowId })
 
   // runs 行落库收敛到 repo 单源（架构优化轮）：此前这里是裸 SQL 副本，
   // runs 表结构知识存在第二处漂移风险；upsert + COALESCE 语义由
@@ -333,6 +330,8 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
       durationMs?: number
       resumedFrom?: string
       stopReason?: string | null
+      /** 本执行段的成本（USD）；runs.cost 按 run 累加各执行段。 */
+      cost?: number
     },
   ): Promise<void> => {
     await persistWorkflowRunRow({
@@ -347,7 +346,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
       startedAt: new Date(startedAt),
       finishedAt: new Date(),
       durationMs: extra?.durationMs ?? Date.now() - startedAt,
-      cost: 0,
+      cost: extra?.cost ?? 0,
       chatId: req.chatId || null,
       directoryId: req.directoryId ?? null,
       resumedFromRunId: extra?.resumedFrom ?? null,
@@ -434,13 +433,40 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         },
       )
 
+      /**
+       * 本执行段的用量入账（对齐 workflows.ts AD-3 路径）。续跑 / 应答 / 再挂起
+       * 每个执行段各记一条 usage_events。此前这里把 rollup 的包装对象
+       * （`{usage, cost, priced}`）当 usage 传——`hasTokens` 在顶层找不到
+       * 计数器，续跑段烧掉的 token **一条账都没记**（账单与谱系累计双双少记）。
+       */
+      // 入账本身逐项容错（recordUsageEvent 内部吞 DB 错误），这里 await 是
+      // 为了让紧随其后的 runs 行与站外事件读到完整的账单。
+      const settleUsage = async (): Promise<{ cost: number }> => {
+        const usageRollup = aggregateExecutedNodesUsage(result.executedNodes)
+        await recordUsageEvent({
+          source: 'workflow_run',
+          runId: req.runId,
+          flowId: req.flowId,
+          usage: usageRollup.usage,
+          cost: usageRollup.cost,
+          model: rollupPrimaryModel(result.executedNodes),
+        })
+        return { cost: usageRollup.cost ?? 0 }
+      }
+
       if (result.status === 'awaiting' && result.awaiting) {
         // 持久挂起（§6.3）：经钩子串行链写 awaiting —— 直连写会被在途波次
-        // 快照（status=running）后发覆盖（RM-03 全量 e2e 实测竞态）
-        const deadlineAt = new Date(Date.now() + AWAITING_TIMEOUT_MS).toISOString()
+        // 快照（status=running）后发覆盖（RM-03 全量 e2e 实测竞态）。
+        // 应答窗与直跑路径同源（checkpointAwaitingWindowMs，缺省 24h）——
+        // 续跑/应答回流后再遇 HumanInput 属同一条持久 checkpoint 轨。
+        const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
         checkpointHook.suspend({ ...result.awaiting, deadlineAt })
-        await persistRunRow('awaiting_input')
+        const suspendedUsage = await settleUsage()
+        await persistRunRow('awaiting_input', { cost: suspendedUsage.cost })
+        // 站外事件：挂起等待人工输入（落库之后发）
+        emitRunEvent(req.runId, 'run.awaiting_input')
         finalStatus = 'awaiting_input'
+        notifyRunUpdated({ runId: req.runId, flowId: req.flowId, status: 'awaiting_input' })
         return
       }
 
@@ -471,22 +497,16 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
         }
         return Object.keys(modelsMap).length > 0 ? modelsMap : null
       })()
+      // 用量入账（本执行段）先于 runs 行落库：runs.cost 累加这一段的真实成本
+      const segmentUsage = await settleUsage()
       await persistRunRow(runStatus, {
         output: result.finalOutput,
         durationMs: Date.now() - startedAt,
         stopReason: stopReason ?? null,
+        cost: segmentUsage.cost,
       })
-
-      // usage rollup（对齐 workflows.ts AD-3 路径）；model（R8 §3.6(c)）=
-      // rollup 主模型（用量最大节点的 resolvedModel）。
-      const usageRollup = aggregateExecutedNodesUsage(result.executedNodes)
-      void recordUsageEvent({
-        source: 'workflow_run',
-        runId: req.runId,
-        flowId: req.flowId,
-        usage: usageRollup as unknown as object,
-        model: rollupPrimaryModel(result.executedNodes),
-      }).catch(() => {})
+      // 站外事件（案例盈利轮 R3）：落库之后发
+      emitRunEvent(req.runId, 'run.finished')
     } catch (err) {
       log.error('resume execution crashed', { runId: req.runId, error: String(err) })
       const stopReason = classifyFailureReason(err)
@@ -611,108 +631,5 @@ export async function buildResumeSeed(
     seedOutputs,
     seedRuntime: snap.runtime ?? {},
     iterationProgress: snap.iterationProgress,
-  }
-}
-
-// ── 聊天应答回流（P2 §6.5）：消息到达时查该 chat 的 awaiting run ───────────
-
-/**
- * chat 的新消息若命中本 chat 挂起中的 run（checkpoint awaiting_input 且
- * 未过期），把消息当作该 HumanInput 的应答原地续跑（同 runId）。
- * 返回续跑的 runId；无挂起/已过期返回 null（消息走正常路由）。
- */
-export async function answerAwaitingRunForChat(
-  chatId: string,
-  answer: string,
-): Promise<string | null> {
-  try {
-    const { records } = await runQuery<{ run_id: string }>(
-      `SELECT c.run_id
-         FROM run_checkpoints c
-         JOIN runs r ON r.id = c.run_id
-        WHERE r.chat_id = $1::text
-          AND c.status = 'awaiting_input'
-          AND (c.awaiting->>'deadlineAt')::timestamptz > NOW()
-        ORDER BY c.updated_at DESC
-        LIMIT 1`,
-      [chatId],
-    )
-    const runId = records[0]?.run_id
-    if (!runId) return null
-
-    const ckpt = await getCheckpoint(runId)
-    if (!ckpt?.awaiting) return null
-    const flow = await loadFlowForResume(ckpt.flow_id)
-    if (!flow || computeTopoHash(flow.flowData) !== ckpt.topo_hash) return null
-
-    const seed = await buildResumeSeed(runId, flow.flowData)
-    if (!seed) return null
-    const seedRuntime = { ...(seed.seedRuntime ?? {}) }
-    const humanInputs = (seedRuntime.humanInputs as Record<string, string> | undefined) ?? {}
-    humanInputs[ckpt.awaiting.prompt] = answer
-    seedRuntime.humanInputs = humanInputs
-
-    // 原 run 的目录语境延续
-    const { records: dirRows } = await runQuery<{ input: unknown }>(
-      `SELECT input FROM runs WHERE id = $1::uuid`,
-      [runId],
-    ).catch(() => ({ records: [] as Array<{ input: unknown }> }))
-    const dirId = (dirRows[0]?.input as { directoryId?: string } | undefined)?.directoryId
-    const cwd = dirId ? await resolveDirectoryPath(dirId) : undefined
-
-    // 认领互斥（架构审计 G6）：并发消息只允许一发原地续跑；认领失败说明
-    // 已有 resume/answer 在途 —— 消息回落正常聊天路由。
-    if (!claimCheckpointRun(runId)) {
-      log.info('awaiting run already resuming — message routed normally', { chatId, runId })
-      return null
-    }
-    startWorkflowExecution({
-      flowId: ckpt.flow_id,
-      flowData: flow.flowData,
-      runId,
-      chatId,
-      input: '',
-      humanInputs,
-      resume: {
-        seedOutputs: seed.seedOutputs,
-        seedRuntime,
-        ...(seed.iterationProgress ? { iterationProgress: seed.iterationProgress } : {}),
-        ...(seed.seedHashes ? { seedHashes: seed.seedHashes } : {}),
-        ...(seed.seedSource ? { seedSource: seed.seedSource } : {}),
-        ...(seed.seedTokens ? { seedTokens: seed.seedTokens } : {}),
-      },
-      checkpointRunId: runId,
-      cwd,
-      source: 'answer',
-    })
-    log.info('chat answer resumed awaiting run', { chatId, runId })
-    return runId
-  } catch (err) {
-    log.warn('answerAwaitingRunForChat failed', { chatId, error: String(err) })
-    return null
-  }
-}
-
-async function loadFlowForResume(flowId: string): Promise<{
-  flowData: { nodes: unknown[]; edges: unknown[] }
-} | null> {
-  const { records } = await runQuery<{ flow_data: unknown }>(
-    `SELECT flow_data FROM flows WHERE id = $1::uuid`,
-    [flowId],
-  )
-  const raw = records[0]?.flow_data as { nodes?: unknown[]; edges?: unknown[] } | undefined
-  if (!raw || !Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) return null
-  return { flowData: { nodes: raw.nodes, edges: raw.edges } }
-}
-
-async function resolveDirectoryPath(directoryId: string): Promise<string | undefined> {
-  try {
-    const { records } = await runQuery<{ path: string }>(
-      `SELECT path FROM directories WHERE id = $1::uuid`,
-      [directoryId],
-    )
-    return records[0]?.path ?? undefined
-  } catch {
-    return undefined
   }
 }

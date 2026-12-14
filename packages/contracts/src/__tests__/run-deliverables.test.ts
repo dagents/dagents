@@ -54,6 +54,14 @@ describe('extractDeliverableText（上移搬家回归钉子）', () => {
   it('whitespace 后 { 才触发二次解包（trimStart 语义）', () => {
     expect(extractDeliverableText({ text: '  \n {"text":"indented"}' })).toBe('indented')
   })
+
+  it('customFunction 的 { value } 包装形状直出（案例模板三个整形节点的产出形状）', () => {
+    expect(extractDeliverableText({ value: '# 核查报告\n\n正文' })).toBe('# 核查报告\n\n正文')
+    // 多字段对象结果不截断（仍走 JSON 兜底）；非字符串 / 空 value 也不是正文
+    expect(extractDeliverableText({ value: 'x', extra: 1 })).toBeNull()
+    expect(extractDeliverableText({ value: 42 })).toBeNull()
+    expect(extractDeliverableText({ value: '' })).toBeNull()
+  })
 })
 
 describe('DELIVERABLE_STATUSES 词表', () => {

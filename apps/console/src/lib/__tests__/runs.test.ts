@@ -1,0 +1,784 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { en } from '@/i18n/en'
+import { ApiError } from '@/lib/api'
+import {
+  RUNS_MAX_WINDOW,
+  RUN_STATUS_GROUPS,
+  RUN_SOURCE_FILTERS,
+  RUN_SOURCE_LABEL,
+  buildRunsFilter,
+  buildRunsQueryString,
+  canCancelRun,
+  cancelRun,
+  fetchRunCheckpoint,
+  fetchRunStats,
+  fetchRunsPage,
+  fetchRunsTop,
+  isAwaitingRun,
+  isLiveRun,
+  isResumeCandidate,
+  isSettledRun,
+  mergeRunsNewestFirst,
+  normalizeRunCheckpoint,
+  normalizeRunItem,
+  runCostLabel,
+  rerunRunWarm,
+  resumeRun,
+  runCanvasHref,
+  runSourceLabel,
+  runStatusGroup,
+  runStatusLabel,
+  runStatusTone,
+  sourceQueryValues,
+  statusesForGroup,
+  type RunItem,
+} from '@/lib/runs'
+
+/**
+ * lib/runs 单测（2026-11 全局运行页）：状态分组 / 来源词表 / 查询串 / 显示派生
+ * 是纯函数，逐条钉住；客户端函数用 fetch 桩钉住 URL 契约与信封解包 ——
+ * 网关信封的 `data` 是数组、分页信标在兄弟字段上，这是本模块最容易漂的地方。
+ */
+
+function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+}
+
+function row(partial: Partial<RunItem> & { runId: string }): RunItem {
+  return {
+    flowId: 'flow-1',
+    flowName: 'Flow 1',
+    status: 'completed',
+    source: 'canvas',
+    startedAt: null,
+    finishedAt: null,
+    durationMs: 10,
+    inputPreview: null,
+    input: null,
+    error: null,
+    directoryId: null,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    resumedFromRunId: null,
+    stopReason: null,
+    cost: null,
+    priced: null,
+    tokens: null,
+    ...partial,
+  }
+}
+
+/** 装一个 fetch 桩并回放「URL → 响应」表；返回被调用的 URL 列表。 */
+function stubFetch(routes: Record<string, () => Response>): string[] {
+  const calls: string[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      calls.push(url)
+      const key = Object.keys(routes).find((k) => url.includes(k))
+      if (!key) throw new Error(`unexpected fetch: ${url} (${init?.method ?? 'GET'})`)
+      return routes[key]!()
+    }),
+  )
+  return calls
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('RUN_STATUS_GROUPS（状态分组 → 查询）', () => {
+  it('五组：全部不过滤；进行中 = pending+running；待输入；已完成；失败组收四个未达成终态', () => {
+    expect(RUN_STATUS_GROUPS.map((g) => g.key)).toEqual([
+      'all',
+      'active',
+      'awaiting',
+      'completed',
+      'failed',
+    ])
+    expect(statusesForGroup('all')).toEqual([])
+    expect(statusesForGroup('active')).toEqual(['pending', 'running'])
+    expect(statusesForGroup('awaiting')).toEqual(['awaiting_input'])
+    expect(statusesForGroup('completed')).toEqual(['completed'])
+    expect(statusesForGroup('failed')).toEqual([
+      'failed',
+      'partial_success',
+      'budget_exceeded',
+      'stopped',
+      'cancelled',
+    ])
+  })
+
+  it('九态每组至多归入一组，且全部被覆盖（分组是状态空间的划分）', () => {
+    const seen = new Map<string, string>()
+    for (const g of RUN_STATUS_GROUPS) {
+      for (const s of g.statuses) {
+        expect(seen.has(s), `${s} 同时落在 ${seen.get(s)} 与 ${g.key}`).toBe(false)
+        seen.set(s, g.key)
+      }
+    }
+    expect([...seen.keys()].sort()).toEqual(
+      [
+        'pending',
+        'running',
+        'awaiting_input',
+        'completed',
+        'failed',
+        'partial_success',
+        'budget_exceeded',
+        'stopped',
+        'cancelled',
+      ].sort(),
+    )
+  })
+
+  it('未知分组回落「全部」', () => {
+    expect(runStatusGroup('bogus').key).toBe('all')
+    expect(statusesForGroup('bogus')).toEqual([])
+  })
+
+  it('分组标签都是 en 词典里的自然键', () => {
+    for (const g of RUN_STATUS_GROUPS) expect(en[g.label], g.label).toBeTruthy()
+  })
+
+  it('buildRunsFilter：分组 key + 来源 + 流程 → 过滤条件（flowId 去空白，空串归 null）', () => {
+    expect(buildRunsFilter()).toEqual({ statuses: [], source: 'all', flowId: null })
+    expect(buildRunsFilter({ group: 'active', source: 'schedule', flowId: ' f1 ' })).toEqual({
+      statuses: ['pending', 'running'],
+      source: 'schedule',
+      flowId: 'f1',
+    })
+    expect(buildRunsFilter({ flowId: '   ' }).flowId).toBeNull()
+  })
+})
+
+describe('来源词表', () => {
+  it('筛选项：全部来源 + 六类来源（续跑是 resume ∪ answer 的归并组）', () => {
+    expect(RUN_SOURCE_FILTERS.map((f) => f.value)).toEqual([
+      'all',
+      'canvas',
+      'schedule',
+      'webhook',
+      'trial',
+      'resumed',
+      'chat',
+    ])
+    for (const f of RUN_SOURCE_FILTERS) expect(en[f.label], f.label).toBeTruthy()
+  })
+
+  it('sourceQueryValues：all = 不带 source 参数（网关缺省口径，排除试运行）；resumed 展开成两个来源', () => {
+    expect(sourceQueryValues('all')).toEqual([''])
+    // 空串在 query 里即「不带参数」
+    expect(
+      Object.fromEntries(
+        new URLSearchParams(buildRunsQueryString({ limit: 50, offset: 0, source: '' })),
+      ),
+    ).toEqual({ limit: '50', offset: '0' })
+    expect(sourceQueryValues('resumed')).toEqual(['resume', 'answer'])
+    expect(sourceQueryValues('canvas')).toEqual(['canvas'])
+  })
+
+  it('标签：手动 / 定时 / Webhook / 试运行 / 续跑 / 历史；resume 与 answer 同显续跑', () => {
+    expect(RUN_SOURCE_LABEL).toEqual({
+      canvas: '手动',
+      schedule: '定时',
+      webhook: 'Webhook',
+      trial: '试运行',
+      resume: '续跑',
+      answer: '续跑',
+      chat: '历史',
+    })
+    for (const label of Object.values(RUN_SOURCE_LABEL)) expect(en[label], label).toBeTruthy()
+  })
+
+  it('runSourceLabel：词表外原样显示，空值给破折号', () => {
+    expect(runSourceLabel('canvas')).toBe('手动')
+    expect(runSourceLabel('answer')).toBe('续跑')
+    expect(runSourceLabel('mars')).toBe('mars')
+    expect(runSourceLabel(null)).toBe('—')
+    expect(runSourceLabel(undefined)).toBe('—')
+  })
+})
+
+describe('buildRunsQueryString（查询串构造）', () => {
+  const parse = (qs: string) => Object.fromEntries(new URLSearchParams(qs))
+
+  it('基线：limit/offset 必带；无状态/流程时不产出空参数', () => {
+    const qs = buildRunsQueryString({ limit: 50, offset: 0, source: 'all' })
+    expect(parse(qs)).toEqual({ source: 'all', limit: '50', offset: '0' })
+  })
+
+  it('多状态逗号分隔（网关按 `,` 拆分）', () => {
+    const qs = buildRunsQueryString({
+      statuses: ['pending', 'running'],
+      source: 'all',
+      limit: 50,
+      offset: 0,
+    })
+    expect(new URLSearchParams(qs).get('status')).toBe('pending,running')
+  })
+
+  it('词表外的状态静默丢弃、重复去重；全部丢弃后不产出 status 参数', () => {
+    const qs = buildRunsQueryString({
+      statuses: ['running', 'running', 'bogus'],
+      limit: 50,
+      offset: 0,
+    })
+    expect(new URLSearchParams(qs).get('status')).toBe('running')
+    expect(
+      'status' in parse(buildRunsQueryString({ statuses: ['nope'], limit: 50, offset: 0 })),
+    ).toBe(false)
+  })
+
+  it('flowId 去空白；空串 / null 不产出参数', () => {
+    expect(parse(buildRunsQueryString({ flowId: ' abc ', limit: 50, offset: 0 }))).toEqual({
+      flowId: 'abc',
+      limit: '50',
+      offset: '0',
+    })
+    expect('flowId' in parse(buildRunsQueryString({ flowId: '  ', limit: 50, offset: 0 }))).toBe(
+      false,
+    )
+    expect('flowId' in parse(buildRunsQueryString({ flowId: null, limit: 50, offset: 0 }))).toBe(
+      false,
+    )
+  })
+
+  it('limit 钳到 [1, 200]，offset 钳到非负整数', () => {
+    const limitOf = (limit: number) => parse(buildRunsQueryString({ limit, offset: 0 })).limit
+    expect(limitOf(500)).toBe(String(RUNS_MAX_WINDOW))
+    expect(limitOf(0)).toBe('1')
+    expect(limitOf(-3)).toBe('1')
+    expect(limitOf(Number.NaN)).toBe('1')
+    const offsetOf = (offset: number) => parse(buildRunsQueryString({ limit: 50, offset })).offset
+    expect(offsetOf(-10)).toBe('0')
+    expect(offsetOf(12.9)).toBe('12')
+    expect(offsetOf(Number.NaN)).toBe('0')
+  })
+
+  it('参数顺序确定（status → source → flowId → limit → offset），URL 可稳定比对', () => {
+    const qs = buildRunsQueryString({
+      statuses: ['failed'],
+      source: 'webhook',
+      flowId: 'f1',
+      limit: 20,
+      offset: 40,
+    })
+    expect(qs).toBe('status=failed&source=webhook&flowId=f1&limit=20&offset=40')
+  })
+})
+
+describe('显示派生', () => {
+  it('runStatusTone：在途 live / 挂起 waiting / 完成 ok / 部分成功与预算 warn / 失败 fail / 停止类中性', () => {
+    expect(runStatusTone('pending')).toBe('live')
+    expect(runStatusTone('running')).toBe('live')
+    expect(runStatusTone('awaiting_input')).toBe('waiting')
+    expect(runStatusTone('completed')).toBe('ok')
+    expect(runStatusTone('partial_success')).toBe('warn')
+    expect(runStatusTone('budget_exceeded')).toBe('warn')
+    expect(runStatusTone('failed')).toBe('fail')
+    expect(runStatusTone('stopped')).toBe('neutral')
+    expect(runStatusTone('cancelled')).toBe('neutral')
+    expect(runStatusTone('whatever')).toBe('neutral')
+  })
+
+  it('runStatusLabel：九态基词来自 STATUS_LABEL 单源', () => {
+    expect(runStatusLabel('completed')).toBe('已完成')
+    expect(runStatusLabel('running')).toBe('运行中')
+    expect(runStatusLabel('awaiting_input')).toBe('等待输入')
+    expect(runStatusLabel('budget_exceeded')).toBe('预算停机')
+    expect(runStatusLabel('bogus')).toBe('bogus')
+  })
+
+  it('stopped / cancelled 行的中止来源有独立词时优先（已中断 / 已被新执行取代）', () => {
+    expect(runStatusLabel('stopped', 'user')).toBe('已停止')
+    expect(runStatusLabel('stopped', 'interrupted')).toBe('已中断')
+    expect(runStatusLabel('stopped', 'superseded')).toBe('已被新执行取代')
+    expect(runStatusLabel('cancelled', null)).toBe('已取消')
+    expect(runStatusLabel('cancelled', 'interrupted')).toBe('已中断')
+  })
+
+  it('中止来源只对 stopped / cancelled 生效（failed 行不因 provider 来源改词）', () => {
+    expect(runStatusLabel('failed', 'provider')).toBe('失败')
+  })
+
+  it('入口判据：在途 / 挂起 / 可取消 / 续跑候选 / 已收尾', () => {
+    expect(isLiveRun({ status: 'pending' })).toBe(true)
+    expect(isLiveRun({ status: 'running' })).toBe(true)
+    expect(isLiveRun({ status: 'completed' })).toBe(false)
+    expect(isAwaitingRun({ status: 'awaiting_input' })).toBe(true)
+    for (const s of ['pending', 'running', 'awaiting_input']) {
+      expect(canCancelRun({ status: s }), s).toBe(true)
+      expect(isSettledRun({ status: s }), s).toBe(false)
+    }
+    for (const s of ['completed', 'failed', 'stopped']) {
+      expect(canCancelRun({ status: s }), s).toBe(false)
+      expect(isSettledRun({ status: s }), s).toBe(true)
+    }
+    for (const s of ['failed', 'partial_success', 'budget_exceeded', 'stopped', 'cancelled']) {
+      expect(isResumeCandidate({ status: s }), s).toBe(true)
+    }
+    expect(isResumeCandidate({ status: 'completed' })).toBe(false)
+    expect(isResumeCandidate({ status: 'awaiting_input' })).toBe(false)
+  })
+})
+
+describe('runCanvasHref（画布旁观链接）', () => {
+  it('与 flows-view / flow-runs-panel / use-task-notification 同形：/workflows/:flowId/canvas?run=:runId', () => {
+    expect(runCanvasHref('f1', 'r1')).toBe('/workflows/f1/canvas?run=r1')
+    expect(runCanvasHref('a b', 'x/y')).toBe('/workflows/a%20b/canvas?run=x%2Fy')
+  })
+})
+
+describe('mergeRunsNewestFirst（归并）', () => {
+  it('按创建时间倒序；同刻按 runId 倒序；不改入参', () => {
+    const input = [
+      row({ runId: 'b', createdAt: '2026-11-01T00:00:02.000Z' }),
+      row({ runId: 'z', createdAt: '2026-11-01T00:00:01.000Z' }),
+      row({ runId: 'a', createdAt: '2026-11-01T00:00:03.000Z' }),
+      row({ runId: 'c', createdAt: '2026-11-01T00:00:01.000Z' }),
+    ]
+    const snapshot = input.map((r) => r.runId)
+    expect(mergeRunsNewestFirst(input).map((r) => r.runId)).toEqual(['a', 'b', 'z', 'c'])
+    expect(input.map((r) => r.runId)).toEqual(snapshot)
+  })
+})
+
+describe('normalizeRunItem / normalizeRunCheckpoint（边界归一）', () => {
+  it('整行逐字段归一', () => {
+    expect(
+      normalizeRunItem({
+        runId: 'r1',
+        flowId: 'f1',
+        flowName: 'F',
+        status: 'failed',
+        source: 'webhook',
+        startedAt: '2026-11-01T00:00:00.000Z',
+        finishedAt: null,
+        durationMs: 42,
+        inputPreview: 'hello',
+        input: 'hello world',
+        error: 'boom',
+        directoryId: null,
+        createdAt: '2026-11-01T00:00:00.000Z',
+        resumedFromRunId: 'r0',
+        stopReason: 'model',
+      }),
+    ).toEqual(
+      row({
+        runId: 'r1',
+        flowId: 'f1',
+        flowName: 'F',
+        status: 'failed',
+        source: 'webhook',
+        startedAt: '2026-11-01T00:00:00.000Z',
+        durationMs: 42,
+        inputPreview: 'hello',
+        input: 'hello world',
+        error: 'boom',
+        resumedFromRunId: 'r0',
+        stopReason: 'model',
+      }),
+    )
+  })
+
+  it('缺 runId / status / createdAt 的坏行丢弃；非对象丢弃', () => {
+    expect(normalizeRunItem({ status: 'running' })).toBeNull()
+    expect(normalizeRunItem({ runId: 'r1' })).toBeNull()
+    expect(normalizeRunItem({ runId: 'r1', status: 'running' })).toBeNull()
+    expect(normalizeRunItem(null)).toBeNull()
+    expect(normalizeRunItem('x')).toBeNull()
+  })
+
+  it('可选字段缺席取空值；source 缺席回落 canvas（与网关派生兜底同义）', () => {
+    const r = normalizeRunItem({ runId: 'r1', status: 'completed', createdAt: 't' })
+    expect(r).toMatchObject({ flowId: '', flowName: null, source: 'canvas', durationMs: null })
+  })
+
+  it('checkpoint 信封归一：awaiting 对象保留，缺席为 null', () => {
+    expect(
+      normalizeRunCheckpoint('r1', {
+        status: 'awaiting_input',
+        completedNodeCount: 2,
+        awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm' },
+      }),
+    ).toEqual({
+      runId: 'r1',
+      status: 'awaiting_input',
+      completedNodeCount: 2,
+      awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm' },
+    })
+    expect(normalizeRunCheckpoint('r1', { status: 'resumable' })).toEqual({
+      runId: 'r1',
+      status: 'resumable',
+      completedNodeCount: 0,
+      awaiting: null,
+    })
+  })
+})
+
+describe('fetchRunsPage（单来源：一个窗口一次请求）', () => {
+  it('URL 带全部过滤与分页参数；data 是数组、hasMore 取自信封兄弟字段', async () => {
+    const calls = stubFetch({
+      '/api/runs?': () =>
+        jsonResponse({
+          success: true,
+          data: [
+            {
+              runId: 'r1',
+              status: 'running',
+              source: 'schedule',
+              createdAt: '2026-11-01T00:00:00.000Z',
+            },
+          ],
+          offset: 40,
+          hasMore: true,
+        }),
+    })
+    const page = await fetchRunsPage(
+      { statuses: ['pending', 'running'], source: 'schedule', flowId: 'f1' },
+      50,
+      40,
+    )
+    expect(calls).toHaveLength(1)
+    const url = new URL(calls[0]!, 'http://x')
+    expect(url.pathname).toBe('/api/runs')
+    expect(url.search).toBe(
+      '?status=pending%2Crunning&source=schedule&flowId=f1&limit=50&offset=40',
+    )
+    expect(page).toEqual({
+      rows: [
+        row({
+          runId: 'r1',
+          status: 'running',
+          source: 'schedule',
+          flowId: '',
+          flowName: null,
+          durationMs: null,
+        }),
+      ],
+      offset: 40,
+      hasMore: true,
+    })
+  })
+
+  it('信封缺 hasMore 时按「返回行数 === limit」推断', async () => {
+    stubFetch({
+      '/api/runs?': () =>
+        jsonResponse({
+          success: true,
+          data: [{ runId: 'a' }, { runId: 'b' }].map((r) => ({
+            ...r,
+            status: 'completed',
+            createdAt: '2026-11-01T00:00:00.000Z',
+          })),
+        }),
+    })
+    const full = await fetchRunsPage({ statuses: [], source: 'all', flowId: null }, 2, 0)
+    expect(full.hasMore).toBe(true)
+    stubFetch({
+      '/api/runs?': () =>
+        jsonResponse({
+          success: true,
+          data: [{ runId: 'a', status: 'completed', createdAt: '2026-11-01T00:00:00.000Z' }],
+        }),
+    })
+    const partial = await fetchRunsPage({ statuses: [], source: 'all', flowId: null }, 2, 0)
+    expect(partial.hasMore).toBe(false)
+  })
+
+  it('非 2xx / success:false / data 非数组 → ApiError（带状态码与网关 error）', async () => {
+    stubFetch({
+      '/api/runs?': () => jsonResponse({ success: false, error: 'gateway unavailable' }, 502),
+    })
+    await expect(
+      fetchRunsPage({ statuses: [], source: 'all', flowId: null }, 50, 0),
+    ).rejects.toMatchObject({
+      status: 502,
+      message: 'runs list failed (502): gateway unavailable',
+    })
+    stubFetch({ '/api/runs?': () => jsonResponse({ success: true, data: { rows: [] } }) })
+    await expect(
+      fetchRunsPage({ statuses: [], source: 'all', flowId: null }, 50, 0),
+    ).rejects.toBeInstanceOf(ApiError)
+  })
+})
+
+describe('fetchRunsPage（续跑 = resume ∪ answer 客户端归并）', () => {
+  /** 两来源各若干行：时间交错，归并后应严格倒序。 */
+  const resumeRows = [
+    row({ runId: 'r-5', source: 'resume', createdAt: '2026-11-01T00:00:05.000Z' }),
+    row({ runId: 'r-3', source: 'resume', createdAt: '2026-11-01T00:00:03.000Z' }),
+    row({ runId: 'r-1', source: 'resume', createdAt: '2026-11-01T00:00:01.000Z' }),
+  ]
+  const answerRows = [
+    row({ runId: 'a-6', source: 'answer', createdAt: '2026-11-01T00:00:06.000Z' }),
+    row({ runId: 'a-4', source: 'answer', createdAt: '2026-11-01T00:00:04.000Z' }),
+    row({ runId: 'a-2', source: 'answer', createdAt: '2026-11-01T00:00:02.000Z' }),
+  ]
+  const filter = { statuses: [], source: 'resumed' as const, flowId: null }
+
+  function stubUnion() {
+    return stubFetch({
+      'source=resume': () =>
+        jsonResponse({ success: true, data: resumeRows, hasMore: resumeRows.length === 2 }),
+      'source=answer': () =>
+        jsonResponse({ success: true, data: answerRows, hasMore: answerRows.length === 2 }),
+    })
+  }
+
+  it('首页：各取前 limit 条、归并倒序后切窗口', async () => {
+    const calls = stubUnion()
+    const page = await fetchRunsPage(filter, 2, 0)
+    expect(calls).toHaveLength(2)
+    for (const url of calls) {
+      const u = new URL(url, 'http://x')
+      expect(u.searchParams.get('limit')).toBe('2')
+      expect(u.searchParams.get('offset')).toBe('0')
+    }
+    expect([...calls].map((u) => new URL(u, 'http://x').searchParams.get('source')).sort()).toEqual(
+      ['answer', 'resume'],
+    )
+    expect(page.rows.map((r) => r.runId)).toEqual(['a-6', 'r-5'])
+    expect(page.offset).toBe(0)
+    expect(page.hasMore).toBe(true)
+  })
+
+  it('第二页：窗口精确落在归并序列的 [offset, offset+limit)（各取前 offset+limit）', async () => {
+    const calls = stubUnion()
+    const page = await fetchRunsPage(filter, 2, 2)
+    for (const url of calls) {
+      const u = new URL(url, 'http://x')
+      expect(u.searchParams.get('limit')).toBe('4')
+      expect(u.searchParams.get('offset')).toBe('0')
+    }
+    expect(page.rows.map((r) => r.runId)).toEqual(['a-4', 'r-3'])
+    expect(page.hasMore).toBe(true)
+  })
+
+  it('末页之后：切出的窗口为空则 hasMore=false', async () => {
+    stubFetch({
+      'source=resume': () => jsonResponse({ success: true, data: resumeRows, hasMore: false }),
+      'source=answer': () => jsonResponse({ success: true, data: answerRows, hasMore: false }),
+    })
+    const page = await fetchRunsPage(filter, 6, 6)
+    expect(page.rows).toEqual([])
+    expect(page.hasMore).toBe(false)
+  })
+})
+
+describe('fetchRunsTop（重拉已加载范围）', () => {
+  const filter = { statuses: [], source: 'all' as const, flowId: null }
+
+  it('单来源：count ≤ 200 一次请求；短页即止', async () => {
+    const calls = stubFetch({
+      '/api/runs?': () =>
+        jsonResponse({
+          success: true,
+          data: [row({ runId: 'only' })],
+          hasMore: false,
+        }),
+    })
+    const top = await fetchRunsTop(filter, 120)
+    expect(calls).toHaveLength(1)
+    expect(new URL(calls[0]!, 'http://x').searchParams.get('limit')).toBe('120')
+    expect(top).toEqual({ rows: [row({ runId: 'only' })], offset: 0, hasMore: false })
+  })
+
+  it('count 超过单窗上限：按 200 分窗顺序拉齐（200 + 200 + 50）', async () => {
+    let served = 0
+    const calls = stubFetch({
+      '/api/runs?': () => {
+        const u = new URL(calls[calls.length - 1]!, 'http://x')
+        const limit = Number(u.searchParams.get('limit'))
+        const offset = Number(u.searchParams.get('offset'))
+        const total = 430
+        const n = Math.max(0, Math.min(limit, total - offset))
+        served += n
+        return jsonResponse({
+          success: true,
+          data: Array.from({ length: n }, (_, i) =>
+            row({ runId: `r${String(offset + i).padStart(4, '0')}` }),
+          ),
+          hasMore: n === limit,
+        })
+      },
+    })
+    const top = await fetchRunsTop(filter, 450)
+    const windows = calls.map((u) => {
+      const p = new URL(u, 'http://x').searchParams
+      return `${p.get('offset')}+${p.get('limit')}`
+    })
+    expect(windows).toEqual(['0+200', '200+200', '400+50'])
+    expect(top.rows).toHaveLength(430)
+    expect(served).toBe(430)
+    expect(top.hasMore).toBe(false)
+  })
+
+  it('count 为 0 不发请求', async () => {
+    const calls = stubFetch({ '/api/runs?': () => jsonResponse({ success: true, data: [] }) })
+    expect(await fetchRunsTop(filter, 0)).toEqual({ rows: [], offset: 0, hasMore: false })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('续跑来源：两路归并后截到 count；归并被截掉的行也算 hasMore', async () => {
+    stubFetch({
+      'source=resume': () =>
+        jsonResponse({
+          success: true,
+          data: [
+            row({ runId: 'r2', source: 'resume', createdAt: '2026-11-01T00:00:02.000Z' }),
+            row({ runId: 'r1', source: 'resume', createdAt: '2026-11-01T00:00:01.000Z' }),
+          ],
+          hasMore: false,
+        }),
+      'source=answer': () =>
+        jsonResponse({
+          success: true,
+          data: [
+            row({ runId: 'a2', source: 'answer', createdAt: '2026-11-01T00:00:02.500Z' }),
+            row({ runId: 'a1', source: 'answer', createdAt: '2026-11-01T00:00:01.500Z' }),
+          ],
+          hasMore: false,
+        }),
+    })
+    const top = await fetchRunsTop({ statuses: [], source: 'resumed', flowId: null }, 3)
+    expect(top.rows.map((r) => r.runId)).toEqual(['a2', 'r2', 'a1'])
+    expect(top.hasMore).toBe(true)
+  })
+})
+
+describe('stats / 单 run 动作', () => {
+  it('fetchRunStats：解包并钳成非负整数', async () => {
+    stubFetch({
+      '/api/runs/stats': () => jsonResponse({ success: true, data: { active: 3, awaiting: 0 } }),
+    })
+    expect(await fetchRunStats()).toEqual({ active: 3, awaiting: 0 })
+    stubFetch({
+      '/api/runs/stats': () =>
+        jsonResponse({ success: true, data: { active: -1.9, awaiting: null } }),
+    })
+    expect(await fetchRunStats()).toEqual({ active: 0, awaiting: 0 })
+  })
+
+  it('fetchRunCheckpoint：404 → null（不可续跑，不是错误）；成功归一；其它非 2xx 抛错', async () => {
+    stubFetch({
+      '/checkpoint': () => jsonResponse({ success: false, error: 'no checkpoint for run' }, 404),
+    })
+    expect(await fetchRunCheckpoint('r1')).toBeNull()
+    stubFetch({
+      '/checkpoint': () =>
+        jsonResponse({
+          success: true,
+          data: { runId: 'r1', status: 'resumable', completedNodeCount: 3, awaiting: null },
+        }),
+    })
+    expect(await fetchRunCheckpoint('r1')).toEqual({
+      runId: 'r1',
+      status: 'resumable',
+      completedNodeCount: 3,
+      awaiting: null,
+    })
+    stubFetch({ '/checkpoint': () => jsonResponse({ success: false, error: 'db down' }, 502) })
+    await expect(fetchRunCheckpoint('r1')).rejects.toMatchObject({ status: 502 })
+  })
+
+  it('cancelRun：POST 到既有 cancel 路由；网关 409（无活执行）原样抛 ApiError', async () => {
+    const calls = stubFetch({
+      '/cancel': () => jsonResponse({ success: true, data: { status: 'cancelled' } }),
+    })
+    await cancelRun('r1')
+    expect(calls[0]).toBe('/api/workflows/runs/r1/cancel')
+    stubFetch({
+      '/cancel': () =>
+        jsonResponse({ success: false, error: 'no active execution for this run' }, 409),
+    })
+    await expect(cancelRun('r1')).rejects.toMatchObject({
+      status: 409,
+      message: 'run cancel failed (409): no active execution for this run',
+    })
+  })
+
+  it('resumeRun：POST 空体（输入 / 目录沿用前驱），返回新 runId；回包缺 runId 抛错', async () => {
+    stubFetch({
+      '/resume': () => jsonResponse({ success: true, data: { runId: 'r2', resumedFrom: 'r1' } }),
+    })
+    expect(await resumeRun('r1')).toBe('r2')
+    stubFetch({ '/resume': () => jsonResponse({ success: true, data: { resumedFrom: 'r1' } }) })
+    await expect(resumeRun('r1')).rejects.toBeInstanceOf(ApiError)
+  })
+
+  it('rerunRunWarm：?async=1 + warmFromRunId + 预生成 x-run-id；空输入 / 空目录不带字段', async () => {
+    const calls = stubFetch({
+      '/run?async=1': () =>
+        jsonResponse({ success: true, data: { runId: 'new-1', async: true } }, 200),
+    })
+    const runId = await rerunRunWarm(
+      'f1',
+      { input: '  hello  ', directoryId: 'd1', warmFromRunId: 'old-1' },
+      () => 'client-id',
+    )
+    expect(runId).toBe('new-1')
+    expect(calls[0]).toBe('/api/workflows/f1/run?async=1')
+    const init = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>)['x-run-id']).toBe('client-id')
+    expect(JSON.parse(init.body as string)).toEqual({
+      input: 'hello',
+      directoryId: 'd1',
+      warmFromRunId: 'old-1',
+    })
+  })
+
+  it('rerunRunWarm：回包缺 runId 时回落客户端预生成 id；网关拒绝时抛 ApiError', async () => {
+    stubFetch({ '/run?async=1': () => jsonResponse({ success: true, data: {} }) })
+    expect(await rerunRunWarm('f1', { warmFromRunId: 'old-1' }, () => 'fallback-id')).toBe(
+      'fallback-id',
+    )
+    stubFetch({
+      '/run?async=1': () => jsonResponse({ success: false, error: 'invalid workflow id' }, 400),
+    })
+    await expect(rerunRunWarm('f1', { warmFromRunId: 'old-1' })).rejects.toMatchObject({
+      status: 400,
+      message: 'run rerun failed (400): invalid workflow id',
+    })
+  })
+})
+
+describe('runCostLabel（案例盈利轮）', () => {
+  it('已计价 → 四位小数金额；未计价 → 「未计价」标记（i18n key）；没有记账行 → null', () => {
+    expect(runCostLabel({ cost: 0.06314, priced: true })).toEqual({
+      text: '$0.0631',
+      unpriced: false,
+    })
+    expect(runCostLabel({ cost: 0.0004, priced: true })).toEqual({
+      text: '$0.0004',
+      unpriced: false,
+    })
+    expect(runCostLabel({ cost: 0, priced: true })).toEqual({ text: '$0.0000', unpriced: false })
+    expect(runCostLabel({ cost: 0, priced: false })).toEqual({ text: '未计价', unpriced: true })
+    expect(runCostLabel({ cost: null, priced: null })).toBeNull()
+    expect(runCostLabel({ cost: 1.5, priced: null })).toBeNull()
+  })
+
+  it('normalizeRunItem 透传网关的账单字段（缺席取 null）', () => {
+    const item = normalizeRunItem({
+      runId: 'r1',
+      status: 'completed',
+      createdAt: '2026-11-01T00:00:00.000Z',
+      cost: 0.02,
+      priced: true,
+      tokens: 240,
+    })!
+    expect(item).toMatchObject({ cost: 0.02, priced: true, tokens: 240 })
+    const bare = normalizeRunItem({
+      runId: 'r2',
+      status: 'completed',
+      createdAt: '2026-11-01T00:00:00.000Z',
+    })!
+    expect(bare).toMatchObject({ cost: null, priced: null, tokens: null })
+  })
+})

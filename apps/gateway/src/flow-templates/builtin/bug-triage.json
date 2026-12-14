@@ -26,6 +26,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "根因分析",
           "model": "",
           "systemPrompt": "你是调试专家。根据上游输入的 bug 现象/报错/复现步骤，列出按可能性排序的根因假设，每个假设附上「如何判别真伪」的最小实验。"
@@ -40,6 +41,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "修复与验证",
           "model": "",
           "systemPrompt": "针对上游最可能的根因，给出推荐修复方案（改动点、边界情况）与修复后的验证步骤；对次可能根因给出简略预案。"

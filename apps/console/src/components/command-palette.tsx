@@ -4,29 +4,28 @@
  * CommandPalette — global Cmd+K quick-navigation & actions.
  *
  * Design intent: a Linear/Raycast-style command menu that lets the user
- * jump to any page, create new resources, or search recent chats without
- * touching the mouse. Mounted once at the ChatLayout root; opens via
- * Cmd/Ctrl+K or by clicking the navbar search affordance.
+ * jump to any page or create new resources without touching the mouse.
+ * Mounted once at the AppShell root; opens via Cmd/Ctrl+K or by clicking
+ * the sidebar's search affordance.
  *
- * Commands are sourced from NAV (pages) + a small static action set
- * (新建…) + live chat search via /api/chats. Filtering is fuzzy
- * case-insensitive substring match on label + keywords; arrow keys move
- * the selection, Enter runs the highlighted item, Esc closes.
+ * Commands are sourced from NAV_ITEMS (pages — the same list the sidebar
+ * renders) + a small static action set (新建…). Filtering is fuzzy
+ * case-insensitive substring match on label + keywords; arrow keys move the
+ * selection, Enter runs the highlighted item, Esc closes.
+ *
+ * No live entity search: the chat session search retired together with the
+ * chat surface (2026-11). Flow / run lookup lives on the flows workbench and
+ * the per-card run history, not here.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
-import { NAV } from '@/components/nav'
+import { NAV_ITEMS } from '@/components/nav'
 import { useI18n } from '@/i18n'
 import '@/styles/command-palette.css'
 // .kbd（统一 kbd 键帽，shortcuts.css 单一定义、GL03/GL06 全站共用）
 import '@/styles/shortcuts.css'
-
-interface ChatItem {
-  id: string
-  title: string
-}
 
 interface Command {
   id: string
@@ -48,7 +47,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
-  const [chats, setChats] = useState<ChatItem[]>([])
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -60,30 +58,22 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     [router, onClose],
   )
 
-  // Build the static command set (navigation + actions) from NAV.
+  // Build the static command set (navigation + actions) from NAV_ITEMS —
+  // the same list the sidebar renders, so the two surfaces cannot drift.
   const navCommands = useMemo<Command[]>(() => {
     const cmds: Command[] = []
-    for (const section of NAV) {
-      for (const item of section.items) {
-        cmds.push({
-          id: `nav-${item.id}`,
-          label: item.label,
-          hint: '跳转',
-          group: '页面',
-          icon: item.icon,
-          run: () => navigate(item.href),
-        })
-      }
+    for (const item of NAV_ITEMS) {
+      cmds.push({
+        id: `nav-${item.href}`,
+        label: item.label,
+        hint: '跳转',
+        group: '页面',
+        icon: item.icon,
+        keywords: item.keywords,
+        run: () => navigate(item.href),
+      })
     }
-    // Extra pages not in the primary NAV.
-    cmds.push({
-      id: 'nav-home',
-      label: '首页',
-      hint: '跳转',
-      group: '页面',
-      icon: 'chat',
-      run: () => navigate('/'),
-    })
+    // Pages outside the primary nav.
     cmds.push({
       id: 'nav-settings',
       label: '设置',
@@ -93,15 +83,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       run: () => navigate('/settings'),
     })
     // Quick actions.
-    cmds.push({
-      id: 'act-new-chat',
-      label: '新建对话',
-      hint: '操作',
-      group: '操作',
-      icon: 'plus',
-      keywords: 'new chat 对话',
-      run: () => navigate('/'),
-    })
     cmds.push({
       id: 'act-new-agent',
       label: '新建 Agent',
@@ -118,58 +99,20 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       group: '操作',
       icon: 'plus',
       keywords: 'new flow 工作流',
-      run: () => navigate('/flows'),
+      run: () => navigate('/'),
     })
     return cmds
   }, [navigate])
 
-  // Live chat search when the query looks like free text (≥1 char).
+  // Reset the query + selection whenever the palette closes.
   useEffect(() => {
     if (!open) {
       setQuery('')
       setActive(0)
-      setChats([])
-      return
     }
   }, [open])
 
-  useEffect(() => {
-    if (!open) return
-    const q = query.trim()
-    if (!q) {
-      setChats([])
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      try {
-        const r = await fetch(`/api/chats?q=${encodeURIComponent(q)}&limit=8`)
-        if (!r.ok) return
-        const j = await r.json()
-        const items: ChatItem[] = j?.data?.chats ?? j?.data?.items ?? []
-        if (!cancelled) setChats(items.slice(0, 6))
-      } catch {
-        if (!cancelled) setChats([])
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [query, open])
-
-  const chatCommands = useMemo<Command[]>(() => {
-    return chats.map((c) => ({
-      id: `chat-${c.id}`,
-      label: c.title || '无标题对话',
-      hint: '对话',
-      group: '对话',
-      icon: 'chat' as const,
-      keywords: c.title,
-      run: () => navigate(`/chats/${c.id}`),
-    }))
-  }, [chats, navigate])
-
-  const filteredNav = useMemo(() => {
+  const commands = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return navCommands
     return navCommands.filter((cmd) => {
@@ -177,11 +120,6 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       return hay.includes(q)
     })
   }, [navCommands, query])
-
-  const commands = useMemo(
-    () => [...chatCommands, ...filteredNav],
-    [chatCommands, filteredNav],
-  )
 
   // Clamp active index when the filtered set changes.
   useEffect(() => {
@@ -261,7 +199,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             ref={inputRef}
             type="text"
             className="cmdk-input"
-            placeholder={t('搜索页面、对话或操作…')}
+            placeholder={t('搜索页面或操作…')}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t('搜索命令')}

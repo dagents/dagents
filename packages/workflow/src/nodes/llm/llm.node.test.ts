@@ -214,8 +214,8 @@ describe('LLMNode', () => {
       'systemPrompt',
       'prompt',
       'temperature',
+      'thinkingLevel',
       'outputSchema',
-      'includeChatHistory',
       'contextCap',
     ])
   })
@@ -235,28 +235,19 @@ describe('LLMNode (streaming)', () => {
   }
 
   function makeStreamingContext(client: ReturnType<typeof makeStreamingClient>) {
-    const streamer = {
-      streamTokenEvent: vi.fn(),
-      streamEndEvent: vi.fn(),
-      streamErrorEvent: vi.fn(),
-    }
     return {
-      context: {
-        chatId: 'c1',
-        runId: 'r1',
-        state: {},
-        isLastNode: true,
-        sseStreamer: streamer,
-        llmClient: client,
-      } as unknown as IExecutionContext,
-      streamer,
-    }
+      chatId: 'c1',
+      runId: 'r1',
+      state: {},
+      isLastNode: true,
+      llmClient: client,
+    } as unknown as IExecutionContext
   }
 
-  it('streams tokens via sseStreamer when last node + chatStream available', async () => {
+  it('streams tokens via chatStream when available', async () => {
     const node = new LLMNode()
     const client = makeStreamingClient(['Hello', ' ', 'world'])
-    const { context, streamer } = makeStreamingContext(client)
+    const context = makeStreamingContext(client)
     const deltas: Array<{ type: 'text'; text: string }> = []
     context.onNodeDelta = (c) => {
       if (c.type === 'text') deltas.push(c)
@@ -266,10 +257,7 @@ describe('LLMNode (streaming)', () => {
 
     expect(client.chat).not.toHaveBeenCalled()
     expect(client.chatStream).toHaveBeenCalledTimes(1)
-    expect(streamer.streamTokenEvent).toHaveBeenCalledTimes(3)
-    expect(streamer.streamTokenEvent).toHaveBeenNthCalledWith(1, 'c1', 'Hello')
-    expect(streamer.streamTokenEvent).toHaveBeenNthCalledWith(3, 'c1', 'world')
-    // 流式展示（2026-08-30）：每个 delta 同时回调 onNodeDelta（宿主节流落库）
+    // 流式展示（2026-08-30）：每个 delta 回调 onNodeDelta（宿主节流落库）
     expect(deltas).toEqual([
       { type: 'text', text: 'Hello' },
       { type: 'text', text: ' ' },
@@ -282,7 +270,7 @@ describe('LLMNode (streaming)', () => {
   it('streams via chatStream even when NOT the last node (2026-08-30 放宽：旁观端 live tail)', async () => {
     const node = new LLMNode()
     const client = makeStreamingClient(['partial', '-', 'tail'])
-    const { context, streamer } = makeStreamingContext(client)
+    const context = makeStreamingContext(client)
     context.isLastNode = false
     const deltas: Array<{ type: 'text'; text: string }> = []
     context.onNodeDelta = (c) => {
@@ -300,14 +288,12 @@ describe('LLMNode (streaming)', () => {
       { type: 'text', text: '-' },
       { type: 'text', text: 'tail' },
     ])
-    // 非末节点不推 SSE token（聊天界面只消费末节点流）
-    expect(streamer.streamTokenEvent).not.toHaveBeenCalled()
   })
 
   it('falls back to chat when the client has no chatStream', async () => {
     const node = new LLMNode()
     const client = { chat: vi.fn().mockResolvedValue({ text: 'plain' }) }
-    const { context } = makeStreamingContext(client as never)
+    const context = makeStreamingContext(client as never)
 
     const result = await node.run(makeNodeData({ prompt: 'Hi' }), '', context)
     expect(result.output.text).toBe('plain')
@@ -316,10 +302,61 @@ describe('LLMNode (streaming)', () => {
   it('throws on an empty streamed response instead of returning an empty success', async () => {
     const node = new LLMNode()
     const client = makeStreamingClient([])
-    const { context } = makeStreamingContext(client)
+    const context = makeStreamingContext(client)
 
     await expect(node.run(makeNodeData({ prompt: 'Hi' }), '', context)).rejects.toThrow(
       /返回空内容/,
     )
+  })
+})
+
+/** 思考档位（案例盈利轮 R9）：LLM 节点与 Agent 节点同一条通路（→ CLI --effort）。 */
+describe('LLMNode — 思考档位', () => {
+  it('非流式：节点输入 thinkingLevel 透传到 chat；缺省 / default 不带该键', async () => {
+    const node = new LLMNode()
+    const withLevel = makeMockLlmClient('ok')
+    const base = makeNodeData()
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'low' } },
+      '',
+      makeContext({ llmClient: withLevel }),
+    )
+    expect(withLevel.chat.mock.calls[0][0].thinkingLevel).toBe('low')
+    const plain = makeMockLlmClient('ok')
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'default' } },
+      '',
+      makeContext({ llmClient: plain }),
+    )
+    expect('thinkingLevel' in plain.chat.mock.calls[0][0]).toBe(false)
+  })
+
+  it('流式：chatStream 同样收到 thinkingLevel', async () => {
+    const node = new LLMNode()
+    const client = {
+      chat: vi.fn(),
+      chatStream: vi.fn().mockImplementation(async function* () {
+        yield { delta: 'ok' }
+      }),
+    }
+    const base = makeNodeData()
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'medium' } },
+      '',
+      makeContext({ llmClient: client }),
+    )
+    expect(client.chatStream.mock.calls[0][0].thinkingLevel).toBe('medium')
+  })
+
+  it('写错的档位在节点处失败', async () => {
+    const node = new LLMNode()
+    const base = makeNodeData()
+    await expect(
+      node.run(
+        { ...base, inputs: { ...base.inputs, thinkingLevel: 'turbo' } },
+        '',
+        makeContext({ llmClient: makeMockLlmClient('ok') }),
+      ),
+    ).rejects.toThrow(/n1.*思考档位配置无效/)
   })
 })

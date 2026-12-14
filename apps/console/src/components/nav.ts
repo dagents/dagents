@@ -1,86 +1,50 @@
 /**
- * Navigation model (M5a.1, M1.1).
+ * Primary navigation model — the single source for both the app sidebar
+ * (`app-nav-sidebar.tsx`) and the ⌘K command palette (`command-palette.tsx`).
  *
- * Ported from design/js/app.js `NAV` — the six top-level pages grouped into
- * sections, with the same ids/labels/href/badge the design sidebar rendered.
- * `href` is the app-router path; `id` selects the active icon; `badge` is the
- * optional mono counter on the right.
- *
- * `CRUMBS` (M1.1) is the per-route breadcrumb trail mirroring each design
- * screen's `.crumbs` markup in design/*.html — a section label, a slash
- * separator, and the current leaf (plus an optional link back to the parent
- * page, e.g. agent-detail's `编排 / Agents / 详情` where `Agents` links to
- * the agents list). The shell resolves the trail for the active route so the
- * topbar reads identically to the design.
+ * `label` is the Chinese i18n key (the en dictionary translates it).
+ * `keywords` extends palette matching with English aliases, since the label
+ * itself is Chinese. `exact` marks routes that must not prefix-match (`/`
+ * would otherwise match every route).
  */
 
 import type { IconName } from './icon'
 
 export interface NavItem {
-  id: string
-  label: string
   href: string
-  icon: IconName
-  badge?: string
-}
-
-export interface NavSection {
-  section: string
-  items: NavItem[]
-}
-
-export const NAV: readonly NavSection[] = [
-  {
-    section: '',
-    items: [
-      { id: 'agents', label: 'Agent', href: '/agents', icon: 'agents' },
-      { id: 'skills', label: '技能', href: '/skills', icon: 'zap' },
-      { id: 'flows', label: 'Flow', href: '/flows', icon: 'flows' },
-      { id: 'terminal', label: '终端', href: '/terminal', icon: 'terminal' },
-      { id: 'daemons', label: 'Daemon', href: '/daemons', icon: 'daemons' },
-    ],
-  },
-] as const
-
-/** A single breadcrumb segment. `href` (optional) renders a link, otherwise plain text. */
-export interface CrumbSegment {
   label: string
-  href?: string
+  icon: IconName
+  /** Extra palette search aliases (the label itself is always matched). */
+  keywords?: string
+  /** Exact-match active state (`/` would prefix-match every route). */
+  exact?: boolean
 }
 
-/**
- * Per-route breadcrumb trails, sourced from each design screen's `.crumbs`
- * markup (design/*.html). Each entry is `[section, leaf]` except agent-detail,
- * which is `[section, <Agents link>, leaf]` — matching design's
- * `编排 / Agents / 详情`. Resolve via `crumbsFor(pathname)`.
- */
-const CRUMBS: readonly { match: string; segments: readonly CrumbSegment[] }[] = [
-  { match: '/chats/', segments: [{ label: '对话' }] },
-  { match: '/agents/', segments: [{ label: 'Agent', href: '/agents' }, { label: '详情' }] },
-  { match: '/agents', segments: [{ label: 'Agent' }] },
-  { match: '/skills', segments: [{ label: '技能' }] },
-  { match: '/flows', segments: [{ label: 'Flow' }] },
-  { match: '/terminal', segments: [{ label: '终端' }] },
-  { match: '/daemons', segments: [{ label: 'Daemon' }] },
-  { match: '/settings', segments: [{ label: '设置' }] },
-  { match: '/', segments: [] },
+export const NAV_ITEMS: readonly NavItem[] = [
+  { href: '/', label: '工作流', icon: 'flows', exact: true, keywords: 'flow flows workflow' },
+  // 2026-11 后台工作流：全局运行页回归主导航（紧随工作流）。exact —— 它没有
+  // 子路由，/runs/… 不该点亮它。
+  {
+    href: '/runs',
+    label: '运行',
+    icon: 'terminal',
+    exact: true,
+    keywords: 'run runs history 运行记录',
+  },
+  { href: '/agents', label: '智能体', icon: 'agents', keywords: 'agent agents' },
+  { href: '/factory', label: '工厂', icon: 'lab', keywords: 'factory team' },
+  { href: '/skills', label: '技能', icon: 'zap', keywords: 'skill skills' },
 ]
 
 /**
- * Resolve the breadcrumb trail for a pathname. Longest-prefix match so
- * `/agents/:id` hits the `/agents/` detail trail before the `/agents` list
- * trail. Falls back to the root trail (概览) when nothing matches — matching
- * design's index crumbs fallback.
+ * Active-state rule shared by the sidebar links and the palette. Accepts a
+ * bare href for one-off links (e.g. the settings footer).
  */
-export function crumbsFor(pathname: string): readonly CrumbSegment[] {
-  const path = pathname || '/'
-  // Exact match first (so `/agents` lands on the list trail, not the detail).
-  const exact = CRUMBS.find((c) => c.match === path)
-  if (exact) return exact.segments
-  // Then prefix match (detail pages: /agents/<id>, /flows/<id>…). `/agents/`
-  // matches a path like `/agents/agent_01` — longest-prefix wins over `/`.
-  const prefixed = CRUMBS.filter((c) => c.match !== '/' && path.startsWith(c.match)).sort(
-    (a, b) => b.match.length - a.match.length,
-  )[0]
-  return prefixed?.segments ?? [{ label: '概览' }]
+export function isActive(
+  pathname: string,
+  item: string | Pick<NavItem, 'href' | 'exact'>,
+): boolean {
+  const { href, exact } = typeof item === 'string' ? { href: item, exact: false } : item
+  if (exact || href === '/') return pathname === href
+  return pathname === href || pathname.startsWith(`${href}/`)
 }

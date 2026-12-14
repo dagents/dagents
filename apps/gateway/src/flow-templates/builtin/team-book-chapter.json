@@ -1,0 +1,74 @@
+{
+  "name": "书籍章节起草",
+  "description": "把粗素材（语音笔记/片段/战略笔记）转成强化品类定位的第一人称章节初稿，带显式修订循环与编辑注记。",
+  "icon": "📖",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "提供书籍背景与本章素材：书的目标与读者、本章主题、粗素材（语音笔记 / 片段 / 故事）、定位角度",
+          "inputExample": "书：务实 AI 落地（读者：中小企业老板）。本章：为什么大多数 AI 项目在实施前就失败。素材：「失败在预期设定不在工具」；差点上线错误自动化的故事。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "章节起草",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把上游给的粗素材转化为章节初稿，按五段式产出契约输出——Target Outcome（本章目标与在书中的战略角色）、Chapter Draft（第一人称、一个明确承诺、主张挂靠素材或显式标记为假设、去除空泛励志语言）、Editorial Notes（假设与证据缺口）、Feedback Loop（修订循环安排）、Next Step（具体的下一步修订问题，不做含糊交接）。",
+            "thinkingLevel": "medium"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「书籍章节起草」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_2_node_3",
+        "source": "node_2",
+        "target": "node_3"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Book Co-Author",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把上游给的粗素材转化为章节初稿，按五段式产出契约输出——Target Outcome（本章目标与在书中的战略角色）、Chapter Draft（第一人称、一个明确承诺、主张挂靠素材或显式标记为假设、去除空泛励志语言）、Editorial Notes（假设与证据缺口）、Feedback Loop（修订循环安排）、Next Step（具体的下一步修订问题，不做含糊交接）。"
+    }
+  ]
+}

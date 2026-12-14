@@ -44,9 +44,9 @@ import {
 import { type TerminalSendResult } from '@/components/run-terminal'
 import { CanvasResultsPanel, type CanvasRunState } from '@/components/canvas/canvas-results-panel'
 import { TrialRunPanel } from '@/components/canvas/trial-run-panel'
+import { CanvasTriggerButtons } from '@/components/canvas/canvas-trigger-buttons'
 import { useTrialRun } from '@/lib/use-trial-run'
-import { useWsRun } from '@/lib/use-ws-run'
-import { useTaskNotification } from '@/lib/use-task-notification'
+import { useNotificationPermissionRequest } from '@/lib/use-task-notification'
 import { useRunLive } from '@/lib/use-run-live'
 // .kbd（统一 kbd 键帽，shortcuts.css 单一定义、GL03/GL06 全站共用）
 import '@/styles/shortcuts.css'
@@ -72,7 +72,7 @@ export interface CanvasKitPageProps {
   }
   onSave?: (data: FlowData) => Promise<void>
   readOnly?: boolean
-  /** 旁观一个已有运行（如 chat @flow 触发）：挂载后自动轮询并点亮节点/连线。 */
+  /** 旁观一个已有运行（如列表「运行」/ 历史行「重跑」触发）：挂载后自动轮询并点亮节点/连线。 */
   watchRunId?: string | null
   /** flow 级上下文（P2a，2026-10-04）：服务端取的 flows.context_md。 */
   initialContextMd?: string | null
@@ -171,11 +171,11 @@ export function CanvasKitPage({
   // 既有 watchLoop/结果面板三视图（零新执行编排）。标记条数据源 =
   // node-spans 响应的 runSource（fetchSpans 内置位）。
   const [trialActive, setTrialActive] = useState(false)
-  // run 完成通知（R9b 最小阶段）：旁观中的 run 订阅 run-updated 帧——
-  // 终态触发桌面/声音/toast（superseded 过滤 + 跨标签页 claim 在
-  // notifyOnRunUpdated 内部）。chatId=null 时 chat 域通知链惰性（不影响）。
-  const { notifyOnRunUpdated } = useTaskNotification({ chatId: null, chatTitle: null })
-  useWsRun(runState === 'running' ? (watch?.runId ?? null) : null, notifyOnRunUpdated)
+  // 通知权限的自动请求留在画布（首次点击 = 用户正要跑流程的语境）。run 的
+  // 完成 / 失败 / 等待输入通知 2026-12 起挂在应用壳上经通配订阅收任何 run
+  // 的帧（lib/use-run-event-notifications.ts）——此前只订阅正在旁观的那一个
+  // run，定时 / Webhook 触发的运行没人打开画布就永不通知。
+  useNotificationPermissionRequest()
   const trial = useTrialRun({
     flowId,
     getFlowData: () => editorRef.current?.getDocument() ?? null,
@@ -256,9 +256,6 @@ export function CanvasKitPage({
   // 插话能力位（node-spans inputSupported）：该 run 当前有活 CLI 会话汇点。
   // undefined（旧网关）按支持处理，发送失败时由回执兜底。
   const [inputSupported, setInputSupported] = useState(true)
-  // 旁观/刷新恢复的 run 目录锚（P0 数据链，node-spans 回传）：失败入口
-  // 「在项目目录打开终端」在非本会话发起的 run 上也能锚定目录。
-  const [spectatedRunDirId, setSpectatedRunDirId] = useState<string | null>(null)
   const [latestSpans, setLatestSpans] = useState<RunNodeSpan[]>([])
   // 产出清单（R6 渐进产物，2026-10-07）：node-spans 信封里的服务端投影
   //（journal 主路 + 继承标注）——null = 字段缺席（旧网关/读失败），聚合区
@@ -437,7 +434,6 @@ export function CanvasKitPage({
       setDeliverables(r.deliverables)
       setRunError(r.runError ?? null)
       if (r.inputSupported != null) setInputSupported(r.inputSupported)
-      if (r.runDirectoryId != null) setSpectatedRunDirId(r.runDirectoryId)
       // R10 试运行标记条数据源（design-sharp §4.4）：runSource='trial' 常驻。
       setTrialActive(r.runSource === 'trial')
       setRunStopReason(r.runStopReason ?? null)
@@ -743,7 +739,7 @@ export function CanvasKitPage({
   /** 失败/stopped 终态 → 拉一次 checkpoint（resumable 才亮「从此处继续」）。
    *  2026-10-07 R3/AC-R1-6：入口条件从 failed 扩到 stopped——stopped
    *  (interrupted) 有 checkpoint resumable → 「已中断（可恢复）」+ 入口；
-   *  无 checkpoint（chat 路径）→ 只显示「已中断」，resumeInfo 恒 null
+   *  无 checkpoint（如画布试运行）→ 只显示「已中断」，resumeInfo 恒 null
    *  不渲染入口（refreshCheckpointState 404 分支保持 null）。 */
   useEffect(() => {
     if ((runState === 'failed' || runState === 'stopped') && activeRunId) {
@@ -823,7 +819,7 @@ export function CanvasKitPage({
   )
 
   // ── 旁观模式（canvas?run=<runId>）：自动轮询并点亮节点/连线 ──
-  // 典型来源：chat @flow / 运行对话框触发的运行（「画布旁观」链接）。
+  // 典型来源：列表「运行」/ 历史行「重跑」触发的运行（「画布旁观」链接）。
   // 2026-09-20 收敛到 usePolling（消除最后一只手写轮询循环，2026-09-17
   // 的 TODO 兑现）：获得可见性暂停 + 终态即停的统一语义。终止条件不变
   // —— runs 行终态；无 runs 行时退化为启发式（连续 8 轮无 running span
@@ -1124,6 +1120,9 @@ export function CanvasKitPage({
             >
               ⚡ {trial.selectedNodeId ? t('试运行此节点') : t('试运行')}
             </button>
+            {/* 后台触发入口（2026-11 后台工作流）：定时 / Webhook —— 无需开着
+                页面的两种起跑方式；按钮上的小点 = 该流程有启用中的配置 */}
+            <CanvasTriggerButtons flowId={flowId} flowName={flowName} />
             <button
               className="canvas-run-btn"
               onClick={() => {
@@ -1361,7 +1360,6 @@ export function CanvasKitPage({
               deliverables={deliverables}
               runLive={runLive}
               inputSupported={inputSupported}
-              terminalDirId={runDirectoryId || spectatedRunDirId || null}
               resumeInfo={resumeInfo}
               awaitingInfo={awaitingInfo}
               lineageTokens={lineageTokens}
@@ -1379,6 +1377,7 @@ export function CanvasKitPage({
       )
     },
     [
+      flowId,
       flowName,
       saveState,
       readOnly,
@@ -1414,7 +1413,6 @@ export function CanvasKitPage({
       runLive,
       inputSupported,
       runDirectoryId,
-      spectatedRunDirId,
     ],
   )
 

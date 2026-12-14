@@ -5,12 +5,8 @@ import {
   seedMockLlmProvider,
   seedFlow,
   seedPlatformAgent,
-  seedDirectory,
-  seedChat,
-  seedChatBoundToFlow,
   resetMockLlm,
   setMockLlmScript,
-  DISPATCH_BASE,
   type SeedContext,
 } from './helpers/seed'
 import { linearFlow, parallelFlow, llmNode, platformAgentNode } from './helpers/flow-builder'
@@ -24,6 +20,11 @@ import { linearFlow, parallelFlow, llmNode, platformAgentNode } from './helpers/
  *  - UI-06 嵌套字段归一化：契约层已由 WF-08 覆盖，浏览器侧不重复；
  *  - UI-07 Agent 快速创建：依赖本机安装 CLI（环境相关），由 04-agents
  *    的非执行态用例覆盖，此处不冒 CLI spawn 风险。
+ *  - UI-04（Chat 页 FlowSelector 绑定 flow → 发送走流）：2026-11 随 Chat
+ *    会话面退役删除 —— flow 不再「绑定到会话」，运行入口是列表「运行」/
+ *    画布。UI-05 同批改走画布旁观（见该用例注释）。
+ *  - UI-08（Daemons 注册/心跳/删除）：2026-11 随 daemon 舰队退役删除 ——
+ *    dispatch API 已不存在。
  */
 
 test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
@@ -42,7 +43,8 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     // 最长 UI 旅程（新建→画布→返回→运行→旁观跳转），dev 负载下全程可超
     // 默认 30s 整测预算（UC-FLW-02 同款放宽先例）
     test.setTimeout(90_000)
-    await page.goto('/flows')
+    // 2026-11：`/flows` 已是 `/`（Flows 工作台）的别名重定向 —— 直接走 `/`。
+    await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
 
     // 新建 Flow 对话框 → 命名创建
@@ -60,7 +62,7 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     // 回 flows 列表 → 卡片出现 → 运行（先开输入对话框，2026-08-29 起
     // 输入/目录在这里收集）→ 开始运行 → 异步立即跳画布旁观（2026-08-30
     // 三方协商：详情页退役，run 的家 = 画布旁观）
-    await page.goto('/flows')
+    await page.goto('/')
     const card = page.locator('.flow-card').filter({ hasText: 'e2e-ui01-journey' }).first()
     await expect(card).toBeVisible({ timeout: 15_000 })
     await card.getByTitle('运行此 flow').click()
@@ -105,40 +107,7 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     expect(edgeSvgBox).toBeGreaterThan(100)
   })
 
-  test('UI-04: chat 页 FlowSelector 绑定 flow → 发送走流', async ({ page, request }) => {
-    await setMockLlmScript({ fallback: { text: 'UI04-BOUND-REPLY' } })
-    const directoryId = await seedDirectory(ctx)
-    const flowId = await seedFlow(ctx, request, {
-      name: 'e2e-ui04-bind',
-      flowData: linearFlow([llmNode('solo', { systemPrompt: 'You are UI-04.', prompt: 'r' })]),
-    })
-    const chatId = await seedChat(ctx, { directoryId })
-
-    await page.goto(`/chats/${chatId}`)
-    // FlowSelector trigger（composer 里 AgentSelector 也是 listbox，用 title 区分）
-    await page.locator('button[title="选择 Flow"]').click()
-    const option = page.getByRole('option', { name: 'e2e-ui04-bind' }).first()
-    await expect(option).toBeVisible({ timeout: 10_000 })
-    await option.click()
-
-    // 绑定持久化到 chat.flow_id（PATCH 已发生）
-    await expect
-      .poll(async () => {
-        const chat = await request.get(`/api/chats/${chatId}`)
-        return ((await chat.json()).data?.chat?.flowId ?? '') as string
-      }, { timeout: 10_000 })
-      .toBe(flowId)
-
-    // 发送 → 流式回复可见
-    await page.getByLabel('消息输入框').fill('绑定后发送')
-    await page.getByLabel('发送消息').click()
-    await expect(page.locator('.chat-msg-assistant').last().locator('.assistant-content')).toContainText(
-      'UI04-BOUND-REPLY',
-      { timeout: 15_000 },
-    )
-  })
-
-  test('UI-05: 浏览器跑多 Agent flow —— 最终回复含汇总体', async ({ page, request }) => {
+  test('UI-05: 浏览器旁观多 Agent flow —— 汇总节点产出进入结果面板', async ({ page, request }) => {
     await setMockLlmScript({
       rules: [
         { match: { systemContains: 'ROLE:UI-P1' }, respond: { text: 'UI05-P1' } },
@@ -148,7 +117,6 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
       fallback: { text: 'mock: unexpected' },
     })
     const agentId = await seedPlatformAgent(ctx, { name: 'ui05-crew', instructions: 'AGENT-BASE-UI05' })
-    const directoryId = await seedDirectory(ctx)
     const flowId = await seedFlow(ctx, request, {
       name: 'e2e-ui05-multi',
       flowData: parallelFlow(
@@ -159,44 +127,20 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
         llmNode('sum', { systemPrompt: 'You are UI-SUM.', prompt: '汇总' }),
       ),
     })
-    const chatId = await seedChatBoundToFlow(ctx, { directoryId, flowId })
+    // 2026-11：本用例原经 Chat 会话触发（seedChatBoundToFlow + /chats/:id 里发送），
+    // 断言助手回复含汇总体。会话面退役后 run 的唯一家是画布旁观 —— 改为先经
+    // API 同步跑完（UI-02 同款），再打开 ?run= 断言汇总节点产出（mock 的
+    // UI05-FINAL-汇总）落在结果面板的产出清单里；协作证据（P1/P2/sum 三路
+    // 各收到什么 prompt）由 12-multi-agent 的 mockLlmCalls 钉，这里不重复。
+    const run = await request.post(`/api/workflows/${flowId}/run`, { data: { input: '多 Agent 开工' } })
+    const runId = run.headers()['x-run-id'] as string
+    ctx.runIds.push(runId)
+    expect(run.status()).toBe(200)
 
-    await page.goto(`/chats/${chatId}`)
-    await page.getByLabel('消息输入框').fill('多 Agent 开工')
-    await page.getByLabel('发送消息').click()
-
-    await expect(page.locator('.chat-msg-assistant').last().locator('.assistant-content')).toContainText(
-      'UI05-FINAL-汇总',
-      { timeout: 20_000 },
-    )
-  })
-
-  test('UI-08: Daemons 注册/心跳/删除（激活 06-daemons 可测部分）', async ({ request }) => {
-    // 注册（真实 dispatch API 路径）
-    const reg = await request.post(`${DISPATCH_BASE}/daemons/register`, {
-      data: {
-        daemonLabel: `e2e-ui08-${Date.now()}`,
-        capabilities: [{ agentType: 'claude', tags: ['e2e'] }],
-      },
-    })
-    expect(reg.status()).toBe(200)
-    const regBody = await reg.json()
-    const daemonId = regBody.data?.daemonId as string
-    ctx.daemonIds.push(daemonId)
-    expect(daemonId).toBeTruthy()
-
-    // 列表可见
-    const list = await request.get(`${DISPATCH_BASE}/daemons`)
-    expect(list.status()).toBe(200)
-    const ids = ((await list.json()).data?.daemons ?? []).map((d: { id: string }) => d.id)
-    expect(ids).toContain(daemonId)
-
-    // 删除生效
-    const del = await request.delete(`${DISPATCH_BASE}/daemons/${daemonId}`)
-    expect([200, 204]).toContain(del.status())
-    const list2 = await request.get(`${DISPATCH_BASE}/daemons`)
-    const ids2 = ((await list2.json()).data?.daemons ?? []).map((d: { id: string }) => d.id)
-    expect(ids2).not.toContain(daemonId)
-    ctx.daemonIds = ctx.daemonIds.filter((id) => id !== daemonId)
+    await page.goto(`/workflows/${flowId}/canvas?run=${runId}`)
+    await page.waitForSelector('.canvas-deliverables-card', { timeout: 30_000 })
+    // 节点名 span 带 title={nodeId}（26-run-deliverables 同款定位）
+    await expect(page.locator('.canvas-delv-name[title="sum"]')).toBeVisible()
+    await expect(page.locator('.canvas-deliverables-card')).toContainText('UI05-FINAL-汇总')
   })
 })

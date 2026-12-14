@@ -1,15 +1,14 @@
 /**
  * runs.repo.ts — `runs` + `run_node_spans` 两张表的数据访问层。
  *
- * runs：执行轨迹主档（一次工作流 / chat 流式 / @daemon 直发各一行；
- * pipeline_id 指向 flow，chat_id 关联会话，agent_daemon_calls 记 dispatch
- * 归属）。run_node_spans：逐节点执行 span（画布旁观 / 结果面板 / 终端视图
- * 的数据源；span-writer.ts 是它的增量写侧服务，本层提供批量补写与读路径）。
- *
- * 另含两个取消级联用的只读查找（runs.chat_id 名下活跃 run、run 名下未终态
- * dispatch 任务）—— dispatch 族保持自治，这里只服务 chat/run 取消链路。
+ * runs：执行轨迹主档（一次工作流运行一行；pipeline_id 指向 flow）。
+ * chat_id / agent_daemon_calls / path 是历史列（聊天面与 daemon 派遣模型
+ * 已移除，存量行不迁移，读侧容忍）。run_node_spans：逐节点执行 span
+ * （画布旁观 / 结果面板 / 终端视图的数据源；span-writer.ts 是它的增量写侧
+ * 服务，本层提供批量补写与读路径）。
  */
 import { runQuery, type NodeSpanStatus } from '@dagents/db'
+import { RUN_BILL_LATERAL_SQL } from './usage-events.repo.js'
 
 export interface NodeSpanRow {
   node_id: string
@@ -128,39 +127,6 @@ export async function getRunError(runId: string): Promise<string | null> {
   return records[0]?.error ?? null
 }
 
-/** 会话执行记录（chat 详情右栏；runs.chat_id 是 TEXT，入参转 text 比较）。 */
-export async function listRunsForChat(chatId: string): Promise<
-  Array<{
-    id: string
-    status: string
-    created_at: Date
-    finished_at: Date | null
-    duration_ms: number | null
-    pipeline_id: string | null
-    flow_name: string | null
-  }>
-> {
-  const { records } = await runQuery<{
-    id: string
-    status: string
-    created_at: Date
-    finished_at: Date | null
-    duration_ms: number | null
-    pipeline_id: string | null
-    flow_name: string | null
-  }>(
-    `SELECT r.id, r.status, r.created_at, r.finished_at, r.duration_ms,
-            r.pipeline_id, f.name AS flow_name
-       FROM runs r
-       LEFT JOIN flows f ON f.id::text = r.pipeline_id::text
-      WHERE r.chat_id = $1::text
-      ORDER BY r.created_at DESC
-      LIMIT 50`,
-    [chatId],
-  )
-  return records
-}
-
 export interface RunHistoryRow {
   id: string
   flow_id: string | null
@@ -181,6 +147,12 @@ export interface RunHistoryRow {
   source: string | null
   /** 2026-10-07 R3（design-recover §3.3）：中止/失败来源（stopped/failed 行）。 */
   stop_reason: string | null
+  /** 本 run 的账单汇总（usage_events 按 run_id 聚合，各执行段相加）。 */
+  cost: number | null
+  /** 全部记账行都已计价；无记账行 = null。 */
+  priced: boolean | null
+  /** 输入 + 输出 token 合计（不含缓存）；无记账行 = null。 */
+  tokens: number | null
 }
 
 /**
@@ -193,8 +165,12 @@ export interface RunHistoryRow {
  */
 export async function listRunsHistory(opts: {
   status?: string
+  /** 多状态过滤（任一命中）；与 status 并存时取并集。2026-11 运行页的状态分组。 */
+  statuses?: string[]
   flowId?: string
   limit: number
+  /** 跳过前 offset 行（「加载更多」）。缺省 0。 */
+  offset?: number
   /** 显式正向过滤某个来源（'trial' 试运行历史显式查询用）。 */
   source?: string
   /** 缺省 false = 排除试运行行；true = 不过滤（管理/调试视图）。 */
@@ -202,9 +178,13 @@ export async function listRunsHistory(opts: {
 }): Promise<RunHistoryRow[]> {
   const where: string[] = []
   const params: unknown[] = []
-  if (opts.status) {
-    params.push(opts.status)
+  const statuses = [...new Set([...(opts.status ? [opts.status] : []), ...(opts.statuses ?? [])])]
+  if (statuses.length === 1) {
+    params.push(statuses[0]!)
     where.push(`r.status = $${params.length}`)
+  } else if (statuses.length > 1) {
+    params.push(statuses)
+    where.push(`r.status = ANY($${params.length}::text[])`)
   }
   if (opts.flowId) {
     params.push(opts.flowId)
@@ -220,6 +200,7 @@ export async function listRunsHistory(opts: {
 
   params.push(opts.limit)
   const limitIdx = params.length
+  params.push(Math.max(0, Math.trunc(opts.offset ?? 0)))
   const { records } = await runQuery<RunHistoryRow>(
     `SELECT r.id, r.pipeline_id AS flow_id, f.name AS flow_name,
             r.status, r.started_at, r.finished_at, r.duration_ms,
@@ -227,15 +208,35 @@ export async function listRunsHistory(opts: {
             r.resumed_from_run_id, r.source, r.stop_reason,
             (SELECT left(s.error, 160) FROM run_node_spans s
               WHERE s.run_id = r.id AND s.status = 'failed' AND s.error IS NOT NULL
-              ORDER BY s.started_at ASC LIMIT 1) AS first_error
+              ORDER BY s.started_at ASC LIMIT 1) AS first_error,
+            bill.cost, bill.priced, bill.tokens
        FROM runs r
        LEFT JOIN flows f ON f.id::text = r.pipeline_id
+       ${RUN_BILL_LATERAL_SQL}
        ${whereSql}
       ORDER BY r.created_at DESC
-      LIMIT $${limitIdx}`,
+      LIMIT $${limitIdx} OFFSET $${params.length}`,
     params,
   )
   return records
+}
+
+/**
+ * 运行页角标的水位（2026-11 全局运行页）：进行中（pending/running）与待输入的
+ * 数量。口径同正式历史——排除试运行。
+ */
+export async function countRunActivity(): Promise<{ active: number; awaiting: number }> {
+  const { records } = await runQuery<{ active: string; awaiting: string }>(
+    `SELECT
+       COUNT(*) FILTER (WHERE r.status IN ('pending', 'running'))::text AS active,
+       COUNT(*) FILTER (WHERE r.status = 'awaiting_input')::text AS awaiting
+     FROM runs r
+     WHERE r.source IS DISTINCT FROM 'trial' OR r.source IS NULL`,
+  )
+  return {
+    active: Number(records[0]?.active ?? 0),
+    awaiting: Number(records[0]?.awaiting ?? 0),
+  }
 }
 
 export interface RunFlowSummaryRow {
@@ -278,6 +279,8 @@ export async function persistWorkflowRunRow(input: {
   startedAt: Date
   finishedAt: Date
   durationMs: number
+  /** 本次执行落库的成本（USD）——按段**累加**到 runs.cost：挂起→应答→续跑
+   *  的同一个 run 各段相加，而不是后一段把前一段冲成 0。 */
   cost: number
   /** 2026-09-18：chat 触发的画布运行也落关联（应答回流 join 依赖）。 */
   chatId?: string | null
@@ -304,7 +307,7 @@ export async function persistWorkflowRunRow(input: {
        output = EXCLUDED.output,
        finished_at = EXCLUDED.finished_at,
        duration_ms = EXCLUDED.duration_ms,
-       cost = EXCLUDED.cost,
+       cost = runs.cost + EXCLUDED.cost,
        chat_id = COALESCE(EXCLUDED.chat_id, runs.chat_id),
        resumed_from_run_id = COALESCE(EXCLUDED.resumed_from_run_id, runs.resumed_from_run_id),
        directory_id = COALESCE(EXCLUDED.directory_id, runs.directory_id),
@@ -357,67 +360,6 @@ export async function initAsyncWorkflowRunRow(input: {
       input.directoryId ?? null,
       input.source ?? null,
     ],
-  )
-}
-
-/** chat 流式路径的终态落库（best-effort；含 chat_id 关联）。 */
-export async function upsertChatWorkflowRunRow(input: {
-  runId: string
-  flowId: string
-  chatId: string
-  status: string
-  inputJson: string
-  outputJson: string
-  startedAtIso: string
-  durationMs: number
-  /** 2026-09-19 P0：chat 起源运行的目录锚继承自 chats.directory_id。 */
-  directoryId?: string | null
-  /** 2026-10-07 R10：触发来源（chat 流式路径恒 'chat'）。 */
-  source?: string | null
-  /** 2026-10-07 R3（design-recover §3.3(c)）：chat 流式路径 cancelled→stopped
-   *  写新的中止来源（user/superseded，classifyAbortReason 判定）。 */
-  stopReason?: string | null
-}): Promise<void> {
-  await runQuery(
-    `INSERT INTO runs (id, identifier, pipeline_id, chat_id, status, input, output, started_at, finished_at, duration_ms, cost, directory_id, source, stop_reason)
-     VALUES ($1::uuid, $2::text, $3::uuid, $4::text, $5, $6, $7, $8, NOW(), $9, 0, $10::uuid, $11, $12)
-     ON CONFLICT (id) DO UPDATE SET
-       status = EXCLUDED.status,
-       output = EXCLUDED.output,
-       finished_at = EXCLUDED.finished_at,
-       duration_ms = EXCLUDED.duration_ms,
-       directory_id = COALESCE(EXCLUDED.directory_id, runs.directory_id),
-       source = COALESCE(EXCLUDED.source, runs.source),
-       stop_reason = EXCLUDED.stop_reason`,
-    [
-      input.runId,
-      input.runId,
-      input.flowId,
-      input.chatId,
-      input.status,
-      input.inputJson,
-      input.outputJson,
-      input.startedAtIso,
-      input.durationMs,
-      input.directoryId ?? null,
-      input.source ?? 'chat',
-      input.stopReason ?? null,
-    ],
-  )
-}
-
-/** @daemon 直发任务的真实 runs 行（path='direct'：取消级联/清扫/usage 的锚）。 */
-export async function insertDirectDaemonRunRow(input: {
-  runId: string
-  identifier: string
-  agentDaemonId: string
-  inputJson: string
-  chatId: string
-}): Promise<void> {
-  await runQuery(
-    `INSERT INTO runs (id, identifier, pipeline_id, status, input, path, chat_id, started_at)
-     VALUES ($1::uuid, $2, $3, 'running', $4, 'direct', $5::uuid, NOW())`,
-    [input.runId, input.identifier, input.agentDaemonId, input.inputJson, input.chatId],
   )
 }
 
@@ -481,45 +423,4 @@ export async function stampRunSpansTraceId(traceId: string, runId: string): Prom
     traceId,
     runId,
   ])
-}
-
-/** agent 详情的 runs 关联（usage @> 包含查询，与 dispatch 详情路由同契约）。 */
-export async function listRunsTouchingAgentDaemon(
-  adId: string,
-): Promise<Array<{ id: string; identifier: string; status: string; cost: string }>> {
-  const { records } = await runQuery<{
-    id: string
-    identifier: string
-    status: string
-    cost: string
-  }>(
-    `SELECT id, identifier, status, cost::text AS cost
-       FROM runs
-      WHERE agent_daemon_calls @> $1::jsonb
-      ORDER BY created_at DESC
-      LIMIT 20`,
-    [JSON.stringify([{ agentDaemonId: adId }])],
-  )
-  return records
-}
-
-/** chat 取消级联：该会话名下的活跃 runs（@daemon 路径落了真实 runs 行）。 */
-export async function listActiveRunIdsForChat(chatId: string): Promise<string[]> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM runs WHERE chat_id = $1::uuid AND status IN ('running', 'pending')`,
-    [chatId],
-  )
-  return records.map((r) => r.id)
-}
-
-/**
- * run 取消级联：run 名下未终态的 dispatch 任务 id。（查的是 dispatch_tasks
- * 表，但只服务取消链路 —— dispatch 族的写路径仍在 routes/dispatch/service.ts。）
- */
-export async function listDispatchTaskIdsForRunCascade(runId: string): Promise<string[]> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM dispatch_tasks WHERE run_id = $1 AND status NOT IN ('completed', 'failed')`,
-    [runId],
-  )
-  return records.map((r) => r.id)
 }

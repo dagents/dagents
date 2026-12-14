@@ -8,7 +8,7 @@
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 [![CI](https://github.com/dagents/dagents/actions/workflows/ci.yml/badge.svg)](https://github.com/dagents/dagents/actions/workflows/ci.yml)
 
-Dagents coordinates `claude`, `codex`, `qwen` and 15+ other CLI agents: a visual DAG canvas for parallel workflows, streaming execution you can watch node by node, and a chat copilot that compiles a one-line prompt into a multi-agent flow. **No API key needed to start — your local CLIs are the engine. Nothing leaves your machine.**
+Dagents coordinates your local CLI agents (`claude`, `openclaw`): a visual DAG canvas for parallel workflows, streaming execution you can watch node by node, a one-line prompt that compiles into a multi-agent flow, and background workflows — cron schedules, inbound webhooks and a run center. **No API key needed to start — your local CLIs are the engine. Nothing leaves your machine.**
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
 
@@ -26,14 +26,15 @@ Dagents coordinates `claude`, `codex`, `qwen` and 15+ other CLI agents: a visual
 
 Most agent platforms want to be the backend. Dagents is the opposite: **your local CLI agents are the baseline execution engine**, and everything else is optional acceleration.
 
-- **CLI-first execution** — Workflows and chat run by spawning your local CLI agents (`claude`, `codex`, `qwen` as faithfully-maintained core adapters + 14 community adapters). HTTP LLM providers are an optional fast path, not a dependency. No provider configured? It still runs.
-- **Workflow-first workbench** — `/` is your Flows workbench: every flow with its run history, one-click run with input panel, and the canvas at `/workflows/[id]/canvas` — a 14-node DAG engine with parallel waves, condition routing, loops, human-in-the-loop, edited on React Flow.
+- **CLI-first execution** — Workflows run by spawning your local CLI agents (`claude` and `openclaw`, the two adapters with real-CLI regression coverage). HTTP LLM providers are an optional fast path, not a dependency. No provider configured? It still runs.
+- **Workflow-first workbench** — `/` is your Flows workbench: every flow with its run history, one-click run with input panel, and the canvas at `/workflows/[id]/canvas` — a 10-node DAG engine with parallel waves, condition routing, loops, human-in-the-loop, edited on React Flow.
 - **Execution you can actually watch** — nodes badge live (spinning → green/red), edges light up as work flows, and a run panel streams each node's text as it generates. Every run gets a bystander link (`canvas?run=<id>`) you can reopen any time.
-- **Chat copilot everywhere** — a floating copilot on every page; `@workflow …` compiles a prompt into a flow, `@agent` dispatches by name with persona and skills.
+- **Background workflows** — give any flow a cron schedule or an inbound webhook; unattended runs go through the same gate as manual ones (permission preflight, topology check, concurrency cap). The `/runs` center lists every run across flows with live updates, and the sidebar shows how many are running.
+- **Three ways to assemble an agent team** — pick a ready-made template (10 general + 9 team scenarios), let the Agent Factory design a collaboration plan for the agents you pick, or draw it yourself; a one-line prompt compiles into a flow from the canvas toolbar.
 - **Agent personality library** — Mount any [agency-agents](https://github.com/msitarzewski/agency-agents)-style library (270+ expert personas) from the filesystem; enable personas on demand, sync upstream with drift detection. No bloat — only enabled agents live in the database.
-- **Flow template center** — Built-in templates, team-scenario templates, and "save canvas as template". Instantiating re-binds personas by name; missing ones degrade to plain LLM nodes so templates always run.
+- **Flow template center** — Built-in templates (general + team) and "save canvas as template". Instantiating re-binds personas by name; missing ones degrade to plain LLM nodes so templates always run.
 - **Local-first & private** — Postgres on your machine, no telemetry, no accounts, no callbacks home. LLM API keys encrypted at rest (AES-256-GCM).
-- **Bilingual UI** — Chinese and English, switchable in the sidebar.
+- **Bilingual UI** — Chinese and English, switchable in Settings.
 
 <img src="docs/assets/canvas-run-done.png" alt="A completed run — per-node results panel with durations and outputs" width="860">
 
@@ -41,25 +42,24 @@ Most agent platforms want to be the backend. Dagents is the opposite: **your loc
 
 - **vs cloud orchestrators (Dify / n8n / LangFlow / Flowise)** — no API key needed to start, your flows/templates/personas stay on your machine, and execution is your own local CLI.
 - **vs one CLI's native multi-agent mode** — orchestrate heterogeneous CLIs from one place with DAG primitives the CLIs don't offer (parallel waves, condition routing, human-in-the-loop), and keep workflows as durable, shareable assets instead of session state.
-- **vs single-CLI GUI wrappers** — not locked to one vendor; the canvas and template library are versionable assets, and the chat copilot rides along on every page.
+- **vs single-CLI GUI wrappers** — not locked to one vendor; the canvas and template library are versionable assets.
 
 ## Architecture
 
 ```
-console (Next.js :3000) → gateway (Hono :8080) → @dagents/workflow engine
-                                              → [dispatch routes inline] → local daemon → CLI agents
+console (Next.js :3000) → gateway (Hono :8080) → @dagents/workflow engine → local CLI agents
+                              ↑ schedules · webhooks (background triggers, same run gate)
 ```
 
 | Piece | Where | Notes |
 |---|---|---|
 | Console | `apps/console` | Next.js App Router, every backend call goes through the gateway |
-| Gateway | `apps/gateway` | Hono. SSO/auth, workflow CRUD + runs, dispatch protocol, LLM provider CRUD + proxying |
-| Workflow engine | `packages/workflow` | 14 nodes, DAG executor, SSE streaming, variable resolution |
-| CLI adapters | `packages/agent-adapters` | 3 core (claude / codex / qwen — regression-tested & cancellation-supported first) + 14 community. Tier single-source: `packages/agent-adapters/src/tiers.ts` |
-| Daemon | `packages/daemon` | Pull-based (`register → heartbeat → claim → execute`) for remote execution; inline execution is the default path |
-| Canvas | `vendor/agentflow` | Vendored from [Flowise](https://github.com/FlowiseAI/Flowise) (Apache-2.0), frontend-only |
+| Gateway | `apps/gateway` | Hono. Workflow CRUD + runs, schedules, webhooks, LLM provider CRUD + proxying; optional `GATEWAY_API_KEY` bearer gate |
+| Workflow engine | `packages/workflow` | 10 nodes, DB-free DAG executor, variable resolution, topology validator |
+| CLI adapters | `packages/agent-adapters` | `claude` and `openclaw` — the two with real-CLI regression coverage (`scripts/real-cli-smoke.sh`) |
+| Canvas | `apps/console/src/components/flow-canvas` | Self-built Canvas Kit on `@xyflow/react`; no vendored editor |
 
-Dependency direction is acyclic: `contracts ← {agent-adapters, daemon, db} ← gateway`; `workflow ← gateway`.
+Dependency direction is acyclic: `contracts ← {agent-adapters, db} ← gateway`; `workflow ← gateway`; `apps/desktop` has no workspace dependencies.
 
 ## Quick start
 
@@ -80,17 +80,16 @@ skip the local build, which otherwise takes a few minutes.
 ### Dev mode
 
 ```bash
-pnpm install                       # .npmrc sets ignore-scripts=true (vendored canvas has no husky)
+pnpm install                       # .npmrc sets ignore-scripts=true; no dependency needs a build script
 cd infra && docker compose up -d   # Postgres :15432 + Langfuse :3001
 pnpm --filter @dagents/db migration:run
 pnpm --filter @dagents/gateway dev          # :8080
 pnpm --filter @dagents/console dev          # :3000
-pnpm dev:daemon                             # optional, for remote agents
 ```
 
 Prerequisites: Node ≥ 22, pnpm 10 (`corepack enable`), Docker. With a
-`claude` CLI on your PATH, the whole workbench — chat copilot included — is
-functional with zero further configuration. That's the CLI-first baseline.
+`claude` CLI on your PATH, the whole workbench is functional with zero further
+configuration. That's the CLI-first baseline.
 
 | Service | Port | Notes |
 |---|---|---|
@@ -107,12 +106,12 @@ gateway behind a reverse proxy or on a network, configure authentication first:
 | Variable | Purpose | Generate with |
 |---|---|---|
 | `GATEWAY_API_KEY` | Bearer auth for API routes | `openssl rand -hex 32` |
-| `DAEMON_REGISTER_TOKEN` | Daemon registration | `openssl rand -hex 32` |
 | `ENCRYPTION_KEY` | AES-256-GCM for stored LLM API keys | `openssl rand -hex 32` |
-| `SSO_SESSION_SECRET` | SSO session signing | `openssl rand -base64 48` |
 
 Without `ENCRYPTION_KEY`, LLM API keys are stored Base64-reversible and the
-gateway logs a warning. Full details and an SSO option in the docs.
+gateway logs a warning. Webhook ingest paths (`/api/v1/hooks/<token>`) stay
+reachable with the key configured — the token itself is the credential; disable
+or delete a hook to revoke it.
 
 ## Known limitations (honest list)
 
@@ -121,9 +120,9 @@ We'd rather tell you up front:
 - **JS nodes are not sandboxed** — `CustomFunction` / tool / loop conditions run via `new Function`. Flows are authored by the machine owner; do not expose flow authoring to untrusted users.
 - **CLI agents have no wall-clock cap, only an inactivity watchdog** — long autonomous runs are the norm (a hard 180s cap was removed after it truncated real 4-agent parallel runs into false successes). A CLI that goes silent for `WORKFLOW_CLI_INACTIVITY_TIMEOUT_MS` (default 5 min, reset on every output line) is killed and the node fails honestly with its usage recorded.
 - **Plain `LLM` nodes are single-shot** — use `PlatformAgent` nodes when you need tool-calling loops.
-- **Retriever is keyword-based** (ILIKE over chat history), not vector RAG — the node contract is ready for a vector backend swap.
-- **Human-input pending state is in-memory** — a gateway restart drops pending inputs (they fail with timeout).
-- Several CLI adapters (codex / codebuddy / copilot / qwen) are implemented from official docs and not yet regression-tested against real CLIs.
+- **Human-input waits live in the database** (checkpoint track, 24h answer window by default) — a gateway restart leaves them resumable; an expired wait converges to `failed`.
+- Only the `claude` and `openclaw` adapters are supported; agents stored with other kinds are shown as "unsupported" and cannot be created.
+- **Schedules are single-gateway** — the in-process ticker is safe against double-firing (atomic cursor claim) but has no leader election; run one scheduler per database. Missed runs while the gateway was down are skipped, not backfilled.
 
 Full trade-off list with upgrade paths: `docs/workflow-engine.md` § 现状与限制.
 
@@ -133,7 +132,9 @@ The doc map lives in [`docs/README.md`](./docs/README.md). Highlights:
 
 - [`docs/workflow-engine.md`](./docs/workflow-engine.md) — engine architecture, execution model, Langfuse setup
 - [`docs/skills-registry.md`](./docs/skills-registry.md) — skill discovery and system-prompt injection
-- [`docs/agent-library.md`](./docs/agent-library.md) — personality library mounting, drift sync, team templates
+- [`docs/agent-library.md`](./docs/agent-library.md) — personality library mounting and drift sync
+- [`docs/background-workflows.md`](./docs/background-workflows.md) — schedules, webhooks, the run center
+- [`docs/agent-factory.md`](./docs/agent-factory.md) — assembling an agent team from the agents you pick
 - [`docs/flow-templates.md`](./docs/flow-templates.md) — the three-layer template center
 - [`docs/e2e-test-plan.md`](./docs/e2e-test-plan.md) — execution-state e2e suite and the mock LLM harness
 - [`CLAUDE.md`](./CLAUDE.md) · [`AGENTS.md`](./AGENTS.md) — working agreements for AI coding agents (and humans)
@@ -150,6 +151,3 @@ acknowledged within 7 working days.
 
 Apache-2.0 — see [LICENSE](./LICENSE).
 
-The workflow canvas in `vendor/agentflow/` is vendored from
-[FlowiseAI/Flowise](https://github.com/FlowiseAI/Flowise) `packages/agentflow`
-(Apache-2.0); see `vendor/agentflow/NOTICE`.

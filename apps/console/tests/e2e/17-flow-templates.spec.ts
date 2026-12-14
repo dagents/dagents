@@ -6,9 +6,11 @@ import { startNode, llmNode, directReplyNode } from './helpers/flow-builder'
 /**
  * Flow Templates e2e — spec-17（docs/flow-templates.md §7）。
  *
- * 覆盖：内置模板列表 → 纯 LLM 模板 UI 全链（零依赖，环境无关）→
- * 用户模板 API 全链（seedFlow → from-flow 抽取 → 实例化 → 删除）→
- * 内置模板删除保护（405）。
+ * 覆盖：内置模板列表（10 个通用 + 9 个「团队」分类 —— 2026-11 协作收敛，
+ * 原 agent-library/team-templates 独立入口的团队场景并入内置库）→
+ * 纯 LLM 模板 UI 全链（零依赖，环境无关）→ 画廊双 tab（模板库 / 我的模板）
+ * + 模板库分类筛选 chip 行 → 用户模板 API 全链（seedFlow → from-flow 抽取 →
+ * 实例化 → 删除）→ 内置模板删除保护（405）。
  *
  * 前置与其他 spec 相同：dev stack（Postgres + gateway）在线。人格绑定/
  * 降级分支由 gateway 单测覆盖（fixture 根确定性验证），e2e 只锁零依赖路径
@@ -16,6 +18,19 @@ import { startNode, llmNode, directReplyNode } from './helpers/flow-builder'
  */
 
 const BUILTIN_CARD = '查看模板 内容流水线：生成 → 审校 → 发布'
+
+/** 原「团队场景」的 9 个剧本并入内置库后的 id（builtin/team-<slug>）。 */
+const TEAM_TEMPLATE_IDS = [
+  'builtin/team-startup-mvp',
+  'builtin/team-enterprise-feature',
+  'builtin/team-marketing-launch',
+  'builtin/team-paid-media-takeover',
+  'builtin/team-product-discovery',
+  'builtin/team-campus-twin',
+  'builtin/team-landing-page-sprint',
+  'builtin/team-full-agency-discovery',
+  'builtin/team-book-chapter',
+]
 
 test.describe('Flow Templates (spec-17)', () => {
   let ctx: SeedContext | null = null
@@ -38,40 +53,61 @@ test.describe('Flow Templates (spec-17)', () => {
     }
   })
 
-  test('catalogue lists the ten builtin templates (2026-08-22 扩充)', async ({ request }) => {
+  test('catalogue lists the builtin templates (10 general + case template + 9 team ones)', async ({
+    request,
+  }) => {
     const res = await request.get('/api/flow-templates')
     expect(res.ok()).toBe(true)
     const json = (await res.json()) as {
-      data: { templates: { id: string; source: string; nodeCount: number }[] }
+      data: { templates: { id: string; source: string; category: string; nodeCount: number }[] }
     }
     const builtin = json.data.templates.filter((t) => t.source === 'builtin')
-    expect(builtin).toHaveLength(10)
-    expect(builtin.slice(0, 3).map((t) => t.id)).toEqual([
+    expect(builtin).toHaveLength(20) // 10 通用 + 9 团队剧本 + 1 案例模板（R5）
+
+    // 原有 10 个通用内置模板顺序与分类不变；案例模板（R5）排在通用模板末尾。
+    const general = builtin.filter((t) => t.category !== 'team')
+    expect(general.map((t) => t.id)).toEqual([
       'builtin/dev-three-step', 'builtin/research-fanout', 'builtin/content-pipeline',
-    ])
-    expect(builtin.slice(3).map((t) => t.id)).toEqual([
       'builtin/code-review-chain', 'builtin/refactor-plan', 'builtin/bug-triage',
       'builtin/tech-comparison', 'builtin/docs-readme', 'builtin/translate-localize',
-      'builtin/release-checklist',
+      'builtin/release-checklist', 'builtin/case-weekly-deliverable',
     ])
+    expect(general.map((t) => t.category)).toEqual([
+      'dev', 'research', 'content', 'dev', 'dev', 'dev', 'research', 'content', 'content', 'ops',
+      'content',
+    ])
+
+    // 团队场景并入：id = builtin/team-<slug>、分类 team、与其余内置同列表同形状。
+    const team = builtin.filter((t) => t.category === 'team')
+    expect([...team.map((t) => t.id)].sort()).toEqual([...TEAM_TEMPLATE_IDS].sort())
     expect(builtin.every((t) => t.nodeCount >= 3)).toBe(true)
   })
 
   test('UI journey: instantiate a pure-LLM builtin and land on canvas', async ({ page }) => {
-    await page.goto('/flows')
+    await page.goto('/')
     await page.getByRole('button', { name: '从模板创建' }).click()
 
     const dialog = page.getByRole('dialog', { name: '从模板创建工作流' })
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByRole('tab', { name: '内置模板' })).toBeVisible()
+    // 双 tab（2026-11 协作收敛）：内置模板 → 模板库，原「虚拟团队」tab 并入
+    // 模板库的「团队」分类筛选。
+    await expect(dialog.getByRole('tab', { name: '模板库' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(dialog.getByRole('tab', { name: '虚拟团队' })).toHaveCount(0)
     await expect(dialog.getByRole('button', { name: BUILTIN_CARD })).toBeVisible()
 
     await dialog.getByRole('button', { name: BUILTIN_CARD }).click()
     await expect(dialog.getByText('纯 LLM 模板，零依赖开箱即跑。')).toBeVisible()
     await dialog.getByRole('button', { name: '创建工作流', exact: true }).click()
 
-    await page.waitForURL(/\/workflows\/[0-9a-f-]{36}\/canvas$/, { timeout: 30_000 })
-    const flowId = page.url().match(/\/workflows\/([0-9a-f-]{36})\/canvas$/)![1]
+    // 落地带首跑引导（?created=1 —— 与画布页 firstRunHint 同一契约）
+    await page.waitForURL(/\/workflows\/[0-9a-f-]{36}\/canvas\?created=1$/, {
+      timeout: 30_000,
+    })
+    const flowId = page.url().match(/\/workflows\/([0-9a-f-]{36})\/canvas/)?.[1] ?? ''
+    expect(flowId, 'should land on the created flow canvas').toBeTruthy()
     instantiatedFlowIds.push(flowId)
 
     const { records } = await ctx!.db.runQuery<{ name: string; status: string }>(
@@ -139,7 +175,7 @@ test.describe('Flow Templates (spec-17)', () => {
     expect(res.status()).toBe(405)
   })
 
-  // ── 测试工程师补口：画布另存为模板 UI 全链 + 画廊团队场景 tab ──────────
+  // ── 测试工程师补口：画布另存为模板 UI 全链 + 画廊分类筛选（团队分类） ────
 
   test('canvas save-as-template journey: topbar → dialog → saved into My templates', async ({ page, request }) => {
     // 1. 造一条纯 LLM flow 并打开其画布（canvas 页含 vendor 组件，等顶栏出现即可）。
@@ -172,7 +208,7 @@ test.describe('Flow Templates (spec-17)', () => {
     expect(records).toHaveLength(1)
     seededTemplateIds.push(records[0].id)
 
-    await page.goto('/flows')
+    await page.goto('/')
     await page.getByRole('button', { name: '从模板创建' }).click()
     const gallery = page.getByRole('dialog', { name: '从模板创建工作流' })
     await gallery.getByRole('tab', { name: '我的模板' }).click()
@@ -189,14 +225,65 @@ test.describe('Flow Templates (spec-17)', () => {
     await expect(card).toHaveCount(0)
   })
 
-  test('gallery teams tab renders team scenario cards from the agent library', async ({ page }) => {
-    await page.goto('/flows')
+  // 模板库 tab 的分类筛选 chip 行。成员可解析性取决于挂载的库（本机真库 vs
+  // CI 无库），断言只锁环境无关的渲染结构：chip 行、每类的卡片数、卡片 meta
+  // 行自报分类、团队模板确认步的成员清单（原 spec-16 团队场景断言迁到这里）。
+  test('gallery 模板库 tab: category chip row filters builtins (团队 = former team scenarios)', async ({
+    page,
+  }) => {
+    await page.goto('/')
     await page.getByRole('button', { name: '从模板创建' }).click()
     const gallery = page.getByRole('dialog', { name: '从模板创建工作流' })
-    // 2026-08-22（方案 F）：「团队场景」更名「虚拟团队」（单人指挥多 Agent，消除多人协作预期）。
-    await gallery.getByRole('tab', { name: '虚拟团队' }).click()
-    // 虚拟团队目录是静态的（6 个），成员可解析性不影响卡片渲染。
-    await expect(gallery.getByRole('button', { name: '查看虚拟团队场景 创业 MVP 构建' })).toBeVisible()
-    await expect(gallery.getByRole('button', { name: '查看虚拟团队场景 产品发现（并行）' })).toBeVisible()
+    const chips = gallery.getByRole('tablist', { name: '模板分类' })
+    const cards = gallery.locator('.ftpl-card')
+    const metas = async (): Promise<string[]> => gallery.locator('.ftpl-card-meta').allTextContents()
+
+    // 默认落在 模板库·全部；chip 行 = 全部 / 开发 / 调研 / 内容 / 运维 / 团队
+    await expect(gallery.getByRole('tab', { name: '模板库' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(chips.getByRole('tab', { name: /^全部/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    for (const label of ['开发', '调研', '内容', '运维', '团队']) {
+      await expect(chips.getByRole('tab', { name: new RegExp(`^${label}`) })).toBeVisible()
+    }
+    await expect(cards).toHaveCount(20)
+
+    // 每类卡片数与目录一致，卡片 meta 行自报所属分类
+    const expected: Array<[string, number]> = [
+      ['开发', 4],
+      ['调研', 2],
+      ['内容', 4],
+      ['运维', 1],
+      ['团队', 9],
+    ]
+    for (const [label, count] of expected) {
+      await chips.getByRole('tab', { name: new RegExp(`^${label}`) }).click()
+      await expect(cards).toHaveCount(count)
+      expect((await metas()).every((m) => m.endsWith(label))).toBe(true)
+    }
+
+    // 团队模板走与其它内置模板同一条确认步：成员 chips + 成员清单（创业 MVP 7 人格）
+    await chips.getByRole('tab', { name: /^团队/ }).click()
+    const card = gallery.getByRole('button', { name: '查看模板 创业 MVP 构建' })
+    await expect(card).toBeVisible()
+    await expect(card.locator('.alib-member-chip', { hasText: 'Backend Architect' })).toBeVisible()
+
+    await card.click()
+    await expect(gallery.getByText('可解析的人格将绑定真实 Agent；未解析的节点自动降级为 LLM（任务指令照常执行）。')).toBeVisible()
+    const members = gallery.locator('.alib-team-member')
+    await expect(members).toHaveCount(7)
+    await expect(members.filter({ hasText: 'Backend Architect' })).toBeVisible()
+
+    // 返回后筛选位置保留（chip 是 tab 内的二级筛选）
+    await gallery.getByRole('button', { name: '返回', exact: true }).click()
+    await expect(chips.getByRole('tab', { name: /^团队/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    await expect(cards).toHaveCount(9)
   })
 })

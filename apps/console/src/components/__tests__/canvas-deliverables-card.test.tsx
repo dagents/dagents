@@ -185,6 +185,27 @@ describe('DeliverablesCard（渲染）', () => {
     expect(jumpSpy).toHaveBeenCalledWith('a')
   })
 
+  it('customFunction 的 { value } 产出按正文渲染：行头有预览，展开是可读文本而不是转义 JSON', () => {
+    // 案例模板的终稿 / 证据清单 / 核查报告都是这个形状；此前提取不到正文，清单里只能看 JSON
+    renderCard({
+      deliverables: [
+        item({
+          nodeId: 'a',
+          nodeLabel: '核查报告',
+          nodeType: 'customFunctionAgentflow',
+          output: { value: '# 核查报告\n\n## 改动结论\n\n共改 3 处。' },
+        }),
+      ],
+      flowNodes: [{ id: 'a', label: '核查报告' }],
+    })
+    const summary = screen.getByTitle('a').closest('summary') as HTMLElement
+    expect(summary).toHaveTextContent('# 核查报告 ## 改动结论 共改 3 处。')
+    const row = summary.closest('details') as HTMLElement
+    // 正文视图分段渲染，命中多处即说明按文本而不是按 JSON 兜底
+    expect(within(row).getAllByText(/共改 3 处。/).length).toBeGreaterThan(0)
+    expect(row.textContent).not.toContain('"value"')
+  })
+
   it('迭代组：一行聚合 + 展开「第 k/n 项」逐项编号与正文', () => {
     renderCard({
       deliverables: [

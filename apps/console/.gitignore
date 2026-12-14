@@ -20,3 +20,7 @@ test-results/
 playwright-report/
 # 隔离构建出口（NEXT_DIST_DIR，desktop M6 staging 与 dev .next 互踩防护）
 .next-build/
+
+# e2e 隔离构建出口（playwright webServer 的 next dev，distDir=.next-e2e）——
+# 与 .next-build 同理：生成物不入库（2026-11-29 曾被 git add -A 连带提交，已移出索引）。
+.next-e2e/

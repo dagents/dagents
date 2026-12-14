@@ -5,16 +5,11 @@
 
 export const flows: Record<string, string> = {
   // ── 列表页：scope tabs / 工具栏 ──
-  '我的': 'Mine',
-  '全部': 'All',
-  '已归档': 'Archived',
   'flow 范围': 'Flow scope',
   '搜索 flow 名称或 ID…': 'Search flow name or ID…',
   '搜索 flow': 'Search flows',
   '{n} / {total} 个 flow': '{n} / {total} flows',
-  // 与 chat.ts 同 key 同值（跨模块共享词条，保持一致避免合并顺序歧义）
   '新建 Flow': 'New flow',
-  '加载 flow 列表…': 'Loading flows…',
 
   // ── 新建 Flow 对话框 ──
   '基本信息': 'Basics',
@@ -28,8 +23,6 @@ export const flows: Record<string, string> = {
   '还没有 Flow': 'No flows yet',
   '没有匹配的 Flow': 'No matching flows',
   '创建你的第一个 Flow，编排 Agent 协作流程。': 'Create your first Flow to orchestrate agent collaboration.',
-  '试试调整筛选条件或清除搜索。': 'Try adjusting the filters or clearing the search.',
-  '清除过滤器': 'Clear filters',
 
   // ── 列表页：flow 卡片 ──
   '展开 flow {name} 的运行记录': 'Expand run history of flow {name}',
@@ -37,104 +30,53 @@ export const flows: Record<string, string> = {
   '{n} 节点': '{n} nodes',
   '1 次运行': '1 run',
   '{n} 次运行': '{n} runs',
-  '尚无运行状态数据': 'No run status data yet',
+  // ── 案例账本（案例盈利轮 R5）：卡片面 + 展开区 ──
+  '成品率 {rate}': 'Yield {rate}',
+  '{cost}/份': '{cost} each',
+  '{n} 次运行未计价——单位成本是下限': '{n} runs unpriced — cost per deliverable is a lower bound',
+  '成品 = 完成的运行；成品率 = 成品 ÷ 已结束运行':
+    'Delivered = completed runs; yield = delivered ÷ settled runs',
+  总花销: 'Total spend',
+  '总花销 ÷ 成品数': 'Total spend ÷ delivered',
+  案例账本: 'Case ledger',
+  成品: 'Delivered',
+  '{done} / {total} 次': '{done} / {total} runs',
+  成品率: 'Yield',
+  单位成品成本: 'Cost per deliverable',
+  浪费: 'Wasted',
+  '（{rate}）': ' ({rate})',
+  平均出品: 'Avg time',
+  '{n} 次运行未计价（更早的运行或模型没有价格）——花销与单位成本是下限':
+    '{n} runs unpriced (older runs or models without a price) — spend and cost per deliverable are lower bounds',
+  '{n} 次运行在途，未计入': '{n} runs in flight — not counted',
   '在画布中编辑': 'Edit on the canvas',
   '编辑画布': 'Edit canvas',
   '运行此 flow': 'Run this flow',
   '运行中…': 'Running…',
   '▶ 运行': '▶ Run',
-  '运行失败 ({status})': 'Run failed ({status})',
-  '触发': 'Trigger',
-  '暂无运行记录 — 从 Flow 详情页或画布触发运行': 'No runs yet — trigger one from the flow detail page or the canvas',
-
-  // ── 详情页 ──
-  '返回 AgentFlows 列表': 'Back to the AgentFlows list',
-  '返回 Flow 列表': 'Back to the Flow list',
-  '加载中…': 'Loading…',
-  '加载 DAG…': 'Loading DAG…',
-  '{type} 节点': '{type} node',
-  'Flow 概览': 'Flow overview',
 
   // ── 状态标签（STATUS_CN / SPAN_STATUS_CN，渲染处 t(map[status])）──
-  '运行': 'Running',
-  '完成': 'Done',
-  '排队': 'Queued',
-  // 与 agents.ts 同 key 同值（跨模块共享词条，保持一致避免合并顺序歧义）
-  '人工暂停': 'Paused (manual)',
   '未触发': 'Not triggered',
-  '未知': 'Unknown',
 
   // ── 节点检查器 ──
-  '节点不存在。': 'Node not found.',
   '状态': 'Status',
-  '节点状态': 'Node status',
-  '落库状态': 'Persisted status',
-  '所属 run': 'Run',
-  '所属 flow': 'Flow',
   '节点类型': 'Node type',
-  '节点说明': 'Node description',
-  '节点配置': 'Node config',
   '输入': 'Input',
   '输出': 'Output',
-  '预算与计量': 'Budget & metering',
-  '预算上限': 'Budget limit',
-  '已用 tokens': 'Tokens used',
-  '已用成本': 'Cost used',
   '耗时': 'Duration',
-  '超时': 'Timeout',
-  '节点错误：{msg}': 'Node error: {msg}',
-  '节点级 token/成本/耗时来自 M6.4 节点级 trace 落库；该 run 暂无落库 span。':
-    'Node-level token/cost/duration data comes from M6.4 node-level traces; this run has no persisted spans.',
-  '日志': 'Logs',
-  '暂无日志': 'No logs yet',
-
-  // ── Flow 概览检查器 ──
-  '选择一个 flow 查看概览。': 'Select a flow to see its overview.',
-  'Flow 状态': 'Flow status',
-  '整体状态': 'Overall status',
-  '节点数': 'Nodes',
-  '最近 run': 'Latest run',
-  '更新时间': 'Updated at',
-  '节点状态分布': 'Node status breakdown',
-  '提示': 'Tip',
-  '点击 DAG 中的节点查看其状态与日志。画布只读浏览；编排请在':
-    'Click a node in the DAG to see its status and logs. This canvas is read-only; do your editing in the',
-  '画布完成。': 'canvas.',
 
   // ── 运行表头 / 图例 ──
   '成本': 'Cost',
   '时间': 'Time',
-  '滚轮缩放 · 拖拽平移': 'Scroll to zoom · drag to pan',
-
-  // ── 画布节点类型描述（CANVAS_NODE_DESCRIPTIONS，渲染处 t(description)）──
-  '工作流入口节点': 'Workflow entry node',
-  '自主推理 Agent，可使用工具进行多轮推理': 'Autonomous agent that reasons over multiple turns with tools',
-  '引用平台上的 Agent，使用其指令和模型配置': 'References a platform agent, reusing its instructions and model config',
-  '大语言模型调用': 'LLM call',
-  '自定义工具定义，包含处理代码': 'Custom tool definition with handler code',
-  '发起 HTTP 请求': 'Send an HTTP request',
-  '基于条件的分支': 'Condition-based branch',
-  '基于 LLM 的场景路由': 'LLM-based scenario routing',
-  '遍历列表项': 'Iterate over list items',
-  '循环直到条件满足': 'Loop until a condition is met',
-  '暂停等待人工输入': 'Pause and wait for human input',
-  '直接回复用户': 'Reply directly to the user',
-  '执行自定义 JavaScript 代码': 'Run custom JavaScript code',
-  '执行子工作流': 'Run a sub-workflow',
-  '从向量存储检索文档': 'Retrieve documents from a vector store',
 
   // ── flow-template-gallery / save-flow-template-dialog（流程模板中心） ──
+  // 画廊双 tab：模板库（内置模板，含「团队」分类筛选）/ 我的模板。
   '从模板创建工作流': 'Create workflow from template',
-  '从模板创建': 'From template',
   '模板类型': 'Template type',
-  内置模板: 'Built-ins',
+  模板库: 'Template library',
   我的模板: 'My templates',
-  '暂无团队场景。': 'No team scenarios yet.',
   '模板包含变量，创建时回填到提示词（留空则按缺省值）。': 'This template has variables — they are substituted into prompts on creation (empty falls back to defaults).',
   '留空使用缺省值': 'Leave empty for default',
-  '虚拟团队': 'Virtual Team',
-  '暂无虚拟团队场景。': 'No virtual-team scenarios yet.',
-  '查看虚拟团队场景 {name}': 'View virtual-team scenario {name}',
   '暂无模板。': 'No templates yet.',
   '还没有自己的模板 —— 在画布页点「另存为模板」把跑通的流程固化下来。': 'No templates of your own yet — click “Save as template” on the canvas to capture a working flow.',
   '查看模板 {name}': 'View template {name}',
@@ -142,8 +84,6 @@ export const flows: Record<string, string> = {
   '降级 LLM': 'degrades to LLM',
   '节点': 'nodes',
   '删除模板 {name}': 'Delete template {name}',
-  '删除中…': 'Deleting…',
-  删除: 'Delete',
   '纯 LLM 模板，零依赖开箱即跑。': 'Pure-LLM template — runs out of the box with zero dependencies.',
   '可解析的人格将绑定真实 Agent；未解析的节点自动降级为 LLM（任务指令照常执行）。': 'Resolvable personas bind to real agents; unresolved nodes degrade to LLM (tasks still run).',
   '将绑定 Agent': 'will bind agent',
@@ -151,22 +91,17 @@ export const flows: Record<string, string> = {
   '工作流已创建；{n} 个节点未解析到人格，已降级为 LLM 节点': 'Workflow created; {n} node(s) resolved to no persona and degraded to LLM nodes',
   '工作流「{name}」已创建': 'Workflow “{name}” created',
   '已删除模板「{name}」': 'Deleted template “{name}”',
-  '加载模板失败：{error}': 'Failed to load templates: {error}',
   '另存为模板': 'Save as template',
   名称: 'Name',
-  描述: 'Description',
-  图标: 'Icon',
-  分类: 'Category',
   自定义: 'Custom',
   开发: 'Dev',
   调研: 'Research',
-  内容: 'Content',
   运维: 'Ops',
+  团队: 'Team',
   '这个模板适合什么场景？（可选）': 'What is this template for? (optional)',
   '模板名称不能为空': 'Template name is required',
   'Agent 节点将以「人格名」保存引用：实例化时自动重绑，未挂人格库则降级为 LLM 节点。': 'Agent nodes are saved as persona-name references: re-bound on instantiate, or degrade to LLM nodes without the persona library.',
   '已保存为模板（{n} 个 Agent 引用）': 'Saved as template ({n} agent reference(s))',
-  '保存中…': 'Saving…',
   '保存模板': 'Save template',
 
   // ── PX-CV04 另存为模板参数 chip 网格 ──
@@ -181,7 +116,6 @@ export const flows: Record<string, string> = {
 
   // ── 2026-08-26 全站 UX 优化新增词条 ──
   'Flow 列表加载失败（HTTP {status}）': 'Flow list failed to load (HTTP {status})',
-  'Flow 详情加载失败（HTTP {status}）': 'Flow detail failed to load (HTTP {status})',
   '运行失败（HTTP {status}）': 'Run failed (HTTP {status})',
   '运行已提交，但未能获取运行 ID': 'Run submitted, but no run id was returned',
   'Flow 已删除': 'Flow deleted',
@@ -190,11 +124,9 @@ export const flows: Record<string, string> = {
   '新工作流名称': 'New flow name',
   '流程结构': 'Flow structure',
   '并行': 'parallel',
-  '任务输入': 'Task input',
-  '汇总输出': 'Summarize output',
   '暂无运行记录 — 点「运行」或到画布中触发': 'No runs yet — press “Run” or trigger from the canvas',
   '运行记录': 'Run history',
-  '进行中': 'in progress',
+  '进行中': 'In progress',
   // ── 2026-10-04 引擎新终态 + 节点画像 ──
   '部分成功': 'Partial success',
   '预算停机': 'Budget stop',
@@ -222,29 +154,21 @@ export const flows: Record<string, string> = {
   '例：本流程的领域背景、术语表、固定约束、输出风格要求…': 'e.g. domain background, glossary, fixed constraints, output style for this flow…',
   '保存失败：{error}': 'Save failed: {error}',
   '编辑流程上下文（运行时注入 LLM / Agent 节点）': 'Edit flow context (injected into LLM / Agent nodes at runtime)',
-  '已保存': 'Saved',
-  '续跑': 'resumed',
+  '续跑': 'Resumed',
   '从断点续跑：{id}': 'Resumed from checkpoint of run {id}',
   'tokens': 'tokens',
   '创建失败（HTTP {status}）': 'Create failed (HTTP {status})',
-  '执行进度加载失败：{error}': 'Failed to load run progress: {error}',
   '未命名 Flow': 'Untitled Flow',
   '找不到这个 Flow': 'Flow not found',
   '工作流加载失败': 'Failed to load workflow',
-  'Flow 列表加载失败：{error}': 'Flow list failed to load: {error}',
   '确认删除？': 'Delete?',
-  '点击 DAG 中的节点查看其状态与日志。画布只读浏览；编排请到 Workflow 画布完成。': 'Click a node in the DAG to inspect its status and logs. This canvas is read-only — edit in the Workflow canvas.',
 
 // ── /runs 运行历史页（PRD F5）──
 '触发源': 'Source',
-'开始时间': 'Started',
-'失败原因': 'Failure reason',
-'聊天': 'Chat',
 '画布': 'Canvas',
 '画布旁观': 'Watch on canvas',
 '状态筛选': 'Status filter',
 '还没有运行记录': 'No runs yet',
-'从工作流页或聊天触发一次运行，记录会出现在这里': 'Trigger a run from the workflows page or chat — records land here',
 '加载运行历史…': 'Loading run history…',
 '（已删除的 Flow）': '(deleted flow)',
 
@@ -259,6 +183,17 @@ export const flows: Record<string, string> = {
 '排队中': 'Queued',
 
   // ── 自研画布 Canvas Kit（2026-09-05，vendor/agentflow 退役） ──
+  // 节点说明的界面文案（registry/node-spec.ts 的 NODE_DESCRIPTIONS，渲染处 t()）
+  '工作流入口节点': 'Entry point of a workflow',
+  '引用平台上的 Agent，使用其指令和模型配置进行推理': 'Runs a platform agent with its own instructions and model',
+  '大语言模型调用': 'Large language model call',
+  '发起 HTTP 请求': 'Makes an HTTP request',
+  '基于条件的分支': 'Branches on conditions',
+  '遍历列表项，逐项执行循环体': 'Runs the loop body once per item of a JSON array',
+  '执行子工作流（共享本次运行的智能体与技能）': 'Runs another flow as a subflow — shares this run’s agents and skills',
+  '暂停等待人工输入': 'Pauses the flow until the user answers in the run panel',
+  '直接回复用户': 'Sends a direct reply to the user',
+  '执行自定义 JavaScript 代码': 'Runs custom JavaScript code',
   '添加节点': 'Add node',
   '关闭节点面板': 'Close node panel',
   '添加节点（拖拽或点击加到画布）': 'Add node (drag or click to place)',
@@ -269,12 +204,8 @@ export const flows: Record<string, string> = {
   '未知节点': 'Unknown node',
   '未知节点类型：{name}': 'Unknown node type: {name}',
   '插入变量': 'Insert variable',
-  '无可用变量': 'No variables available',
   '复制节点': 'Duplicate node',
   '删除节点': 'Delete node',
-  'True': 'True',
-  'False': 'False',
-  '编辑': 'Edit',
   '拖动便签': 'Drag note',
   '画布注释，不参与执行': 'Canvas annotation — not executed',
 
@@ -305,13 +236,10 @@ export const flows: Record<string, string> = {
   '展开全部': 'Expand all',
   '收起全部': 'Collapse all',
   '节点时间线：拖拽框选过滤台账，滚轮缩放，右键复位': 'Node timeline: drag to filter the ledger, scroll to zoom, right-click to reset',
-  '拖拽框选可过滤台账，滚轮缩放，右键复位': 'Drag to filter the ledger, scroll to zoom, right-click to reset',
   '暂无轨迹数据': 'No trace data yet',
   '条记录': 'records',
   '执行段数': 'Segments',
-  '概览': 'Overview',
   '用量': 'Usage',
-  '思考': 'Thinking',
   '工具': 'Tool',
   '结果': 'Result',
   '错误': 'Error',
@@ -319,20 +247,16 @@ export const flows: Record<string, string> = {
   '结束': 'End',
   '待输入': 'Awaiting input',
   '（无输入）': '(no input)',
-  '查看节点': 'View node',
   '时间未知（旧数据）': 'Time unknown (legacy data)',
-  '点击时间线横条或台账行查看详情': 'Click a timeline bar or ledger row for details',
   '拖动调整宽度，双击复位': 'Drag to resize, double-click to reset',
   '节点泳道时间线 + 事件台账：按时间轴查看执行轨迹与过程事件':
     'Node-swimlane timeline + event ledger: execution trace on a time axis',
 
   // ── 产出清单聚合区（R6 渐进产物，2026-10-07）──
-  // 「等待输入」复用既有词条（flows.ts:201），「终端」复用 common.ts——勿重加。
   '产出清单': 'Deliverables',
   '共 {n} 项产出': '{n} deliverable(s)',
   '复制产出清单': 'Copy deliverables',
   '下载产出': 'Download deliverables',
-  '已复制': 'Copied',
   '{n} 项': '{n} items',
   '第 {k}/{n} 项': 'Item {k}/{n}',
   '继承自前次运行': 'Inherited from run',
@@ -343,7 +267,6 @@ export const flows: Record<string, string> = {
   '（无产出）': '(no output)',
 
   // ── 运行前权限确认区（R4 声明式权限闭环，2026-10-07）──
-  // 查重口径：本组键对 settings/chat/common 三词典零同字面（提交前已 grep）。
   '权限确认': 'Permission check',
   '$exec 命令白名单': '$exec allowed commands:',
   '允许域名': 'Allowed domains:',
@@ -358,9 +281,6 @@ export const flows: Record<string, string> = {
     'Declarations inside a subflow are governed by that subflow’s own canvas',
 
   // ── 试运行（R10，2026-10-07 design-sharp §4.7）─────────────────────────
-  // 注：'已拒绝（可重试）' 是独立键——settings.ts:288 已有权限域的 '已拒绝'
-  // （'Denied'），语义不同不共用；词典六模块 spread 合并、同名键静默覆盖，
-  // 新增词条前已 grep 两道词典确认无冲突。
   '试运行': 'Trial run',
   '试运行此节点': 'Trial-run this node',
   '试运行全图': 'Trial-run the whole flow',
@@ -419,15 +339,11 @@ export const flows: Record<string, string> = {
   '暖缓存自：{id}': 'Warm-cached from run {id}',
   '复用谱系链上未受影响节点的产出（⚡ 命中零调用），只重跑改过的部分':
     'Reuse outputs of unaffected nodes along the lineage (⚡ hits cost nothing) — only re-run what changed',
-  // 服务端过程流 label 的词条占位（R8 pin / R3.4 黄警 / R5 会话重建——服务端
-  // 活动行不走 t()，词条供详情/通知等 UI 消费面复用；「会话重建」只此一处）。
-  '因 pin 拒绝降级': 'Fallback refused: model is pinned',
-  '会话重建': 'Session rebuilt',
-  '预算重新起算（谱系链累计已耗 {n} tokens）': 'Budget restarts from zero ({n} tokens already spent along the lineage)',
   // token 双口径（R2.3，2026-10-08 修复）
   '谱系继承': 'inherited',
-  '本次新增': 'new spend',
-  '合计': 'total',
   '谱系继承 = 前驱 runs 的累计用量（含本 run 复用的缓存产出）':
     'Inherited = total usage of ancestor runs (incl. outputs reused from cache by this run)',
+
+  // ── 结果面板成本（案例盈利轮） ──
+  '本次新增成本（不含复用的缓存节点）': 'Cost incurred by this run (excludes reused cached nodes)',
 }

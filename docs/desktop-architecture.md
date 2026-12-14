@@ -4,6 +4,8 @@
 > 读者：后续研发工程师（按此实现）与验证员（按此验收）。
 > 需求基线：需求分析师产出（vision / userStories / inScope / outOfScope / constraints），本文引用处标注「需求原文」。
 > 配套：总体架构见 [`ARCHITECTURE.md`](ARCHITECTURE.md)；本文只管 `apps/desktop`；兼容矩阵（第二轮交付物）将落在 `docs/desktop-compat-matrix.md`。
+>
+> **2026-11-29 更新**：console 的聊天面、Daemon 页与浏览器终端已随简化重构移除，本文下列内容因此只剩历史意义：§0 的「终端（第二轮）」行与 node-pty 双运行时 ABI 结论、§3.3 括注里的「gateway 依赖树（含 node-pty）」、§4.2 的 linux node-pty 编译约定、§11.2 的 node-pty prebuild 说明、§14「终端策略」整章、§16 的 node-pty / 终端证据行（#2 / #3 / #7 / #10 与 M7-3 / M7-4 / U2-4 等）、§17 风险 R15（CI linux node-pty 编译失败）、§18.5 / §18.7 / §18.9 里 `daemons-view.tsx` 的两处消费方。现状：仓库不再依赖 node-pty——`pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 为空，`desktop.yml` 与 `Dockerfile` 不再需要 C++ 编译工具链，`stage-stack.mjs` 的 deploy 步骤维持 `ignore-scripts=true` 原样；§18.5 的 WS 运行时解析（`ws-client.ts` 经 `/api/runtime`）仍在用。§11.5 的 494MB 体积实测含 node-pty prebuilds，移除后未重测。
 
 ---
 
@@ -19,7 +21,7 @@
 | **内嵌 PG（第二轮）** | `@embedded-postgres/<platform>-<arch>` npm tarball 经显式脚本下载（win-x64 96MiB 解包 / 37.3MB 压缩；pg 16.14 对齐 infra postgres:16 主版本）；编排器第三个受管服务 + bootstrap 阶段（§10） |
 | **服务栈运行时（第二轮）** | **ELECTRON_RUN_AS_NODE + `process.execPath`**，不另带 Node 分发——实测 gateway 生产产物（pnpm deploy --prod --legacy）在其下正常运行，node-pty N-API prebuild ABI 兼容（§11/§14/§16） |
 | **启动态页导航（第二轮）** | 显式双向入口模型：`pinnedBoot` 布尔升级为内容意愿态（auto/boot/console），新增 `enterWorkbench` IPC 通道——启动态页不再是死路（§12） |
-| **终端（第二轮）** | 打包版**可用不降级**：node-pty 1.1.0 是 N-API 绑定，Node 22（modules 127）与 Electron 44 内嵌 Node 24（modules 149）双真跑 PASS（§14） |
+| **终端（第二轮）** | 打包版**可用不降级**：node-pty 1.1.0 是 N-API 绑定，Node 22（modules 127）与 Electron 44 内嵌 Node 24（modules 149）双真跑 PASS（§14）。**2026-11-29：浏览器终端已移除，本行仅作历史** |
 
 ---
 
@@ -594,6 +596,8 @@ darwin 因 PG 141MiB unpacked 会更大（dmg 压缩后另计，CI 实测回填�
 - 每项结论三值：**可用（真机过）/ 修复后可用（指向 PR）/ 明示边界（文档化降级）**。验收员按矩阵 100% 复验。
 
 ## 14. 终端策略（terminalStrategy）
+
+> **2026-11-29**：浏览器终端（连同 node-pty）已随简化重构移除，本章仅作历史——打包版不再含 node-pty，本章讨论的 ABI 风险面已不存在。
 
 **结论：打包版终端可用（node-pty 经 ELECTRON_RUN_AS_NODE 原样工作），不设降级位、不延后。**
 

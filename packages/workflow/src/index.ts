@@ -1,8 +1,8 @@
 /**
  * @dagents/workflow — Workflow engine core (Plan A).
  *
- * Provides the DAG execution engine and node contract for the Chat-First
- * workflow system. Replaces the Flowise agentflow engine dependency.
+ * Provides the DAG execution engine and node contract for the Dagents
+ * workflow platform. Replaces the Flowise agentflow engine dependency.
  *
  * Plan A scope: types + linear DAG executor + 8 simple nodes.
  * Plan B (separate): Start/LLM/Agent nodes + branch/loop execution.
@@ -17,6 +17,8 @@ export type {
   IExecutedNode,
   IExecutionContext,
   ITokenUsage,
+  ITokenModelUsage,
+  ITokenCostBasis,
   PlatformAgentConfig,
   IChatMessage,
   IToolCall,
@@ -28,7 +30,6 @@ export type {
   ControlledExecRequest,
   ControlledExecResult,
 } from './types/execution.js'
-export type { IServerSideEventStreamer, StreamEvent } from './types/stream.js'
 export type { CanvasNodeMeta } from './nodes/node-registry-canvas.js'
 export {
   CANVAS_NODES,
@@ -69,17 +70,27 @@ export {
   buildTrialSeedRuntime,
   TRIAL_VIRTUAL_START_ID,
 } from './utils/trial-subgraph.js'
-export { SseStreamer } from './engine/sse-streamer.js'
 
 // Utils (Task 3+ — uncomment when modules landed)
-export { resolveVariables } from './utils/variables.js'
+export { hasTemplateVar, matchTemplateVars, resolveVariables } from './utils/variables.js'
 // 2026-10-07 可恢复性地基：inputHash 单源（引擎种子校验与 gateway 暖缓存/
 // resume 校验共用，不得出现第二套 hash——PRD R2 风险条款）
 export { canonicalJson, computeInputHash, NON_DETERMINISTIC_KEYS } from './utils/input-hash.js'
+// 用量加总单源（节点内多次调用 / gateway run 级 rollup 共用；成本诚实传播规则见文件头）
+export { addTokenUsage, hasTokenCounters, tokenUsageCost } from './utils/token-usage.js'
 export { parseFlowData, flowDataSchema } from './utils/flow-data.js'
-export { findAgentReferences } from './utils/agent-refs.js'
-export { validateFlowTopology, resolveNodeType } from './utils/validate-topology.js'
-export type { TopologyError, TopologyWarning, TopologyResult } from './utils/validate-topology.js'
+export { findAgentReferences, isPlatformAgentNode, readNodeAgentId } from './utils/agent-refs.js'
+export {
+  validateFlowTopology,
+  resolveNodeType,
+  isExecutionFatalError,
+} from './utils/validate-topology.js'
+export type {
+  TopologyError,
+  TopologyErrorCode,
+  TopologyWarning,
+  TopologyResult,
+} from './utils/validate-topology.js'
 // R4 声明式权限闭环（2026-10-07）：读/验/判/投影唯一实现——引擎守卫 /
 // console 确认面 / gateway preflight 全部 import 此处（AC-R4-4 同源常量）
 export {
@@ -108,6 +119,7 @@ export type {
 } from './utils/flow-permissions.js'
 export { applyAutoLayout, DEFAULT_AUTO_LAYOUT_STEPS } from './utils/auto-layout.js'
 export type { AutoLayoutSteps } from './utils/auto-layout.js'
+export { DEFAULT_THINKING_LEVEL, withDefaultThinkingLevel } from './utils/thinking-level.js'
 export {
   assertPublicHttpUrl,
   isPrivateHttpHost,

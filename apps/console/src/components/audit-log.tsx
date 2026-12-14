@@ -26,13 +26,18 @@ import '@/styles/audit-log.css'
 /** 页大小 —— 审计浏览偏大页（gateway cap 200，我们用 50 平衡首屏与翻页）。 */
 const PAGE_SIZE = 50
 
-/** targetType 下拉选项 —— 覆盖审计表实际出现的 target_type 值。 */
-type TargetFilter = 'all' | 'token' | 'pipeline_version' | 'llm_provider'
+/** targetType 下拉选项 —— 覆盖审计表 CHECK 约束里的全部 target_type（网关
+ *  现在写 workflow / llm_provider；token / pipeline_version / chat 是已移除路径
+ *  留下的历史行）。此前漏了 workflow —— 写得进审计却筛不出来。 */
+type TargetFilter = 'all' | 'workflow' | 'llm_provider' | 'pipeline_version' | 'token' | 'agent' | 'chat'
 const TARGET_OPTIONS: ReadonlyArray<{ value: TargetFilter; label: string }> = [
   { value: 'all', label: '全部目标' },
-  { value: 'token', label: '令牌 (token)' },
-  { value: 'pipeline_version', label: '流水线版本 (pipeline_version)' },
+  { value: 'workflow', label: '工作流 (workflow)' },
   { value: 'llm_provider', label: 'LLM Provider (llm_provider)' },
+  { value: 'agent', label: 'Agent (agent)' },
+  { value: 'pipeline_version', label: '流水线版本 (pipeline_version)' },
+  { value: 'token', label: '令牌 (token)' },
+  { value: 'chat', label: '对话 (chat)' },
 ]
 
 /** actorType 筛选 chip —— gateway 仅接受 'user' | 'system'。 */
@@ -206,7 +211,7 @@ export function AuditLog(): React.ReactElement {
           <input
             type="search"
             className="input"
-            placeholder={t('如 token.create…')}
+            placeholder={t('如 workflow.create…')}
             aria-label={t('按动作筛选')}
             value={actionInput}
             onChange={(e) => setActionInput(e.target.value)}
@@ -262,7 +267,7 @@ export function AuditLog(): React.ReactElement {
             <div className="audit-empty-desc">
               {targetFilter !== 'all' || actorFilter !== 'all' || debouncedAction
                 ? t('当前筛选条件下没有匹配的审计记录。试试调整或清空筛选。')
-                : t('还没有任何审计事件被记录。当平台发生写操作（令牌、Provider、版本等）时，事件会出现在这里。')}
+                : t('还没有任何审计事件被记录。当平台发生写操作（工作流、Provider 等）时，事件会出现在这里。')}
             </div>
           </div>
         ) : (

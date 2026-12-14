@@ -1,0 +1,320 @@
+# 后台工作流：触发源与运行中心
+
+> 状态真相源：本文 + 代码（网关 `apps/gateway/src/lib/scheduler.ts`、`routes/schedules.ts`、
+> `routes/webhooks.ts`、`repositories/flow-triggers.repo.ts`、`routes/runs.ts`；控制台
+> `apps/console/src/components/runs-view.tsx`、`components/canvas/schedule-dialog.tsx`、
+> `components/canvas/webhook-dialog.tsx`、`components/canvas/canvas-trigger-buttons.tsx`；
+> 客户端逻辑 `lib/runs.ts` / `lib/flow-triggers.ts` / `lib/use-run-activity.ts`）。
+> 迁移 `1720000112000-flow-schedules-and-webhooks.ts`。
+
+## 解决什么问题
+
+在这次改造之前，一个流程只有人盯着的时候才会跑：在画布点「运行」、在列表页的运行
+对话框里点「开始」，或者失败后手动续跑。执行内核其实早就为无人值守准备好了（异步
+运行、可取消、断点续跑、挂起应答、产出清单），缺的是**「没有人盯着的时候谁来起跑」**
+和**「我怎么知道现在有什么在跑、昨晚跑的结果如何」**。
+
+后台工作流补上这两块：
+
+1. **两个触发源**——定时（cron）与入站 Webhook；
+2. **一个运行中心**——跨流程的全局运行页 `/runs`，加上侧栏的运行中角标。
+
+## 一句话模型
+
+```
+                   ┌────────────────────────────┐
+ cron 到期 ───────▶│                            │──▶ POST /workflows/:id/run?async=1
+                   │  lib/scheduler.ts (tick)   │        （与手动运行同一个入口）
+ Webhook POST ────▶│  routes/webhooks.ts        │
+                   └────────────────────────────┘                  │
+                                                                     ▼
+                             runs.source = 'schedule' | 'webhook'   引擎执行
+                                                                     │
+       WS 通配订阅 run-updated ◀──────────────────────────────────────┘
+                 │
+                 ▼
+       /runs 运行页（实时刷新）· 侧栏角标 /runs/stats
+```
+
+关键取舍：**触发源不自己起跑，而是经进程内 `app.request()` 打到与手动运行完全相同的
+入口**。于是权限预检、运行前拓扑预检、run 并发闸、审计、run 行落库全部复用——运行门
+拒绝（422 / 429）时触发源只是如实记录结果，没有任何一条绕过门的捷径。
+
+## 定时触发（`flow_schedules`）
+
+### 用户视角
+画布工具栏「定时」：给流程加一条或多条调度（cron + 可选时区 + 运行输入 + 项目目录 +
+交付策略），实时预览未来 5 次触发时刻；每条显示下次触发、上次结果（已起跑 / 补跑 /
+已跳过 / 起跑失败，带原因），可停用、编辑、删除。
+
+**交付策略**（案例盈利轮 R4，两条开关，缺省 = 保守）：
+
+| 开关 | 字段 | 缺省 | 打开后 |
+|---|---|---|---|
+| 错过的触发补跑一次 | `catchUp` | `skip`——停机期间错过的不补跑 | `run_once`：恢复后立即补跑**一次**（距原定时刻 7 天内） |
+| 上一轮没跑完就跳过本次 | `overlap` | `skip`——上一轮运行仍在进行（含等待输入）则本次只推进游标 | `allow`：照常并行起跑（旧行为） |
+
+为什么这两条是缺省之外的可选项：本机产品的运行环境里**电脑会休眠**。合盖过一夜，早上
+那次触发迟到超过宽限窗就被记成「停机期间错过」——对按周期交付意味着那一期静默漏发，
+下一次要等整整一个周期；而慢流程配高频 cron 会堆出并行的重复交付与双倍成本。
+
+### 语义
+- **游标驱动，不用进程内定时器排程**。每条调度有一个 `next_run_at`（绝对时刻，由
+  `croner` 按 `cron` + `timezone` 推算）。调度器每 `DAGENTS_SCHEDULER_TICK_MS`（默认 30s）
+  扫一次到期行：读到 → 推算下一次 → **原子认领**（`UPDATE … WHERE next_run_at = $expected`）
+  → 起跑 → 记结果。
+- **重启**：游标在库里，重启后的第一次 tick 接着读。迟到超过宽限（默认 65s = 2 个
+  tick + 5s）的到期游标 = 停机期间错过，处置看调度的 `catch_up`：
+  - `skip`（缺省）：只推进游标、记 `skipped`（旧行为）；
+  - `run_once`：补跑一次，记 `catch_up`（`last_error` 带原定时刻与迟到分钟数）。补跑
+    **至多一次**——游标在认领时已推到「从现在算的下一次」，中间错过的若干时刻合并成
+    这一次，不会在恢复瞬间堆出一串过时运行；迟到超过 7 天（`CATCH_UP_MAX_LATE_MS`）
+    的按错过处理（那么久远的「补跑」对按周期交付已无意义）。
+- **重叠保护**（`overlap=skip`，缺省）：认领后先看 `last_run_id` 指向的 run 是否仍在
+  进行（`pending` / `running` / `awaiting_input`）——在则本次只推进游标、记
+  `skipped_overlap`，`last_run_id` 保持指向上一轮（「查看运行」仍可回看）。准点触发与
+  补跑一视同仁。上一轮结束后（完成 / 失败 / 等待输入超时收敛）下一次到点自然放行。
+- **并发**：认领的 `WHERE` 条件让同一条到期只被一个 ticker 拿到（另一个网关实例，或
+  用户刚改了 cron）。本机模式是单网关假设；多实例下不会重复起跑，但仍建议只让一个
+  实例开调度器。
+- **停用**：`enabled=false` 时游标置 null，tick 读不到。
+- **改 cron / 输入 / 目录**：游标一律按新定义重算。
+- **起跑被拒**：并发满（429）、结构非法（422）、流程已删（404）——记 `failed` +
+  `last_error`，不重试不排队；下一个 cron 时刻自然再来。
+- **迟到的边界**：tick 间隔内的正常抖动（≤30s）照常起跑；cron 频率高于 tick 间隔
+  （如 `* * * * *` 每分钟）时最多晚一个 tick。
+
+### API（`/api/v1`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/workflows/:id/schedules` | 该流程的调度清单（含停用） |
+| POST | `/workflows/:id/schedules` | 新建 → 201；body `{ cron, name?, timezone?, input?, directoryId?, enabled?, catchUp?, overlap? }` |
+| POST | `/schedules/preview` | `{ cron, timezone? }` → `{ valid, next: ISO[], error }` |
+| PATCH | `/schedules/:id` | 任一 `{ cron, name, timezone, input, directoryId, enabled, catchUp, overlap }` |
+| DELETE | `/schedules/:id` | |
+
+调度对象：`{ id, flowId, name, cron, timezone, input, directoryId, enabled, catchUp, overlap,
+nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`。
+`catchUp` ∈ `skip | run_once`，`overlap` ∈ `skip | allow`（迁移 `1720000113000`，存量行
+取缺省）。`lastStatus` 五值：`started`（准点起跑）/ `catch_up`（补跑）/ `skipped`
+（停机期间错过、不补跑）/ `skipped_overlap`（上一轮仍在进行、跳过）/ `failed`（起跑被
+拒或异常）；没起跑的触发保留上一次真正起跑的 `lastRunId`。
+
+约束：cron 走 `croner` 推算校验（非法 400，带原因）；`timezone` 为 IANA 名称，空串 =
+网关本地时区（非法 400，而不是静默回落本地）；运行输入任意 JSON，≤16000 字符；每流程
+≤20 条。「该表达式不会触发」也是 400。`nextRunAt` 只由服务端计算，客户端不可写。
+
+## Webhook 触发（`flow_webhooks`）
+
+### 用户视角
+画布工具栏「Webhook」：开启后得到一个 URL（token 只在创建/轮换那一刻显示一次，请立即
+复制），外部系统 `POST` 这个 URL 就能起跑。可选绑定项目目录（钩子触发的运行在该目录
+执行）。可停用、轮换 token（旧的立即失效）、删除。
+
+### 语义
+- **token 即凭证**：32 字节随机（base64url，43 字符）。库内只存 sha-256；入站查询走
+  `token_hash` 唯一索引。`/api/v1/hooks/*` 因此是公开路径——配置了 `GATEWAY_API_KEY`
+  时也不要求网关 key（见 `app.ts` 鉴权中间件）。
+- **信息不泄露**：未知 token → 404；已停用 → 409（知道 token 才能看出它存在）。
+- **输入映射**（可预测的契约）：请求体是 JSON 对象且带字符串 `input` → 用它作为运行
+  输入；否则请求体原文（字符串）整体作为运行输入。`{{$start.input}}` 这类模板变量拿
+  到的永远是字符串。
+- **调用方不能指定运行目录**——只取钩子里配置的目录。
+- **请求体上限 64KB**（413）。
+- **起跑**：`202 { runId }`；运行门的裁决原样透传（404 / 422 / 429）。没有重试、没有
+  排队——并发满时调用方拿到 429，由调用方决定是否重试。
+- **重复投递只起跑一次**（案例盈利轮 R6，`lib/webhook-guard.ts`）：外部系统的投递是
+  at-least-once，每次重复都是一轮完整的 CLI 运行。请求带投递标识——通用的
+  `Idempotency-Key`，或 GitHub / GitLab 重试时带的 `X-GitHub-Delivery` /
+  `X-Gitlab-Event-UUID`——时，窗口内（1 小时）重复到达返回第一次的 runId 并带
+  `replayed: true`，不再起跑；并发到达的同一个投递汇到同一次起跑。起跑被运行门拒绝
+  不留幂等痕迹，发送方的下一次重试是一次真正的重试。没有标识的请求各起各的。
+- **每个钩子每分钟至多 N 次起跑**（`DAGENTS_WEBHOOK_RATE_PER_MINUTE`，默认 30，0 =
+  关闭）：超出 → 429 + `Retry-After`。失控的发送方（或泄漏的地址）烧不掉整晚 CLI
+  预算；被幂等挡下的回放不占额度。
+
+### API（`/api/v1`）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/workflows/:id/webhook` | `{ webhook }`，未配置为 null |
+| PUT | `/workflows/:id/webhook` | `{ enabled, directoryId?, rotate? }` → `{ webhook }`；`token`/`path` 仅在新建或 rotate 时返回 |
+| DELETE | `/workflows/:id/webhook` | |
+| POST | `/hooks/:token` | 外部入口 → 202 `{ runId, replayed? }`（`replayed: true` = 窗口内的重复投递，复用了第一次的 runId） |
+
+钩子对象：`{ flowId, enabled, directoryId, lastTriggeredAt, createdAt, updatedAt,
+token?, path? }`。`path` 是相对网关的路径，控制台不知道网关对外的地址（本机默认
+`http://127.0.0.1:8080`）。
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/hooks/<token> \
+  -H 'content-type: application/json' \
+  -H 'Idempotency-Key: <事件唯一 ID>' \
+  -d '{"input":"把这份周报整理成三条要点：…"}'
+# → {"success":true,"data":{"runId":"…"}}
+# 同一个 Idempotency-Key 再发一次 → {"success":true,"data":{"runId":"同一个","replayed":true}}
+```
+
+## 运行中心（`/runs`）
+
+### 数据面
+`GET /api/v1/runs?limit&offset&status&source&flowId` → `{ success, data: RunItem[],
+offset, hasMore }`（`data` 是数组——流程卡片的历史面板 `FlowRunsPanel` 零改动继续用；
+分页信标是信封的兄弟字段）。
+
+- `status`：逗号分隔的九态词表（pending / running / awaiting_input / completed /
+  partial_success / budget_exceeded / failed / stopped / cancelled），词表外的值静默丢弃。
+  此前路由把白名单写死成四值，其余四个状态被静默过滤成「不过滤」（2026-11 修）。
+- `source`：`canvas`（手动）/ `chat`（历史）/ `trial` / `resume` / `answer` / `schedule` /
+  `webhook`；缺省排除试运行，`source=all` 不过滤。
+- **运行页的「全部来源」= 不带 `source` 参数**，即网关的缺省口径（排除试运行——试运行产物本就与
+  正式历史隔离）。要看试运行得点「试运行」筛选项（`source=trial`）；`source=all` 的管理视图口径
+  运行页不暴露。
+- 行里带 `stopReason`（user / interrupted / superseded / model / provider），运行页据此
+  区分「用户取消」与「网关重启中断」。
+
+`GET /api/v1/runs/stats` → `{ active, awaiting }`（运行中+排队、待输入；口径同正式历史，
+排除试运行）。侧栏角标用它。
+
+### 实时
+控制台的 `lib/use-run-activity.ts` 是页面级单例 store：第一个订阅者启动一个 10s 的 `/runs/stats`
+轮询（标签页隐藏时跳过）和一个通配 WS 订阅，最后一个订阅者停止——侧栏角标与运行页共用同一份
+轮询与订阅。任何 `run-updated` 帧 300ms 去抖后 bump tick 并重拉水位；运行页在 tick 时重拉已加载
+范围，WS 断开期间才退化为 10s 轮询列表。
+
+WS 新增**通配订阅**：`{ type: 'subscribe', runId: '*' }`（或连接时 `?run=*`）收到任意
+run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与挂起（`awaiting_input`）
+也发（`notifyRunUpdated` / `notifyRunStarted`，不进完成 claim）。终态仍只走
+`notifyRunFinished`（同 run 至多一次完成信号）——画布旁观的「至多一次通知」语义不变。
+网关优雅停机前先发一帧 `gateway-shutdown`，客户端据此立即重连。
+
+### 行内动作
+打开（画布旁观 `?run=`）/ 去应答（挂起时）/ 续跑（checkpoint 可续时）/ 重跑（暖缓存
+`warmFromRunId`）/ 取消。全部复用既有端点，运行页不引入新的运行控制面。
+
+## 出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3）
+
+「没人盯着时谁来起跑」有了定时与 Webhook 之后，缺的是另一半——**出事了谁会知道**。此前 run 的
+完成 / 失败 / 待输入只有进程内 WebSocket 帧一个出口，而且只有「画布正开着并旁观这个 run」的
+浏览器才会把它变成桌面通知：定时 / Webhook 触发的运行没人看就是静默的。
+
+### 应用内（控制台开着的时候）
+
+通知链挂在应用壳上（`components/app-shell.tsx` → `lib/use-run-event-notifications.ts`），持有一条
+通配 WS 订阅——**任何** run 的帧都走 `notifyOnRunUpdated`：终态 → 桌面通知 / 提示音 / toast；
+`awaiting_input` 同样通知（claim 键与终态分开：同一个 run 先「等待输入」后到终态会通知两次）。
+只要应用开着，停在列表页、窗口在后台，运行出事都会说话。通知设置（桌面 / 声音 / 仅失焦时）与
+跨标签页 claim（同一 run 同一类通知至多一次）不变。
+
+### 应用外（控制台没开的时候）：站外事件出口
+
+网关的 `lib/run-events-webhook.ts`：设了 `DAGENTS_RUN_WEBHOOK_URL`，每次事件 POST 一条 JSON
+（Slack / 飞书 / 企业微信机器人、n8n、自建收集器均可）；未配置 = 显式 no-op。
+
+| 事件 | 何时 | 载荷要点 |
+|---|---|---|
+| `run.finished` | 任何非试运行 run 到达终态（含应答窗超时收敛） | `run`：状态、`stopReason`、来源、耗时、`cost` / `priced` / `tokens`、首个失败节点的 `error`、`outputPreview`（≤4000 字） |
+| `run.awaiting_input` | run 挂起等待人工输入 | 同上；有人应答才会继续 |
+| `schedule.failed_to_start` | 定时触发被运行门拒绝 / 预检失败（429 / 422 / 404） | `schedule`：调度 id、流程 id、cron、错误 |
+| `ping` | 设置页「发送测试事件」 | 无 run |
+
+- 载荷在**落库之后**组装（状态 / 成本 / 错误都是终值）；试运行（`source=trial`）与被取代的旧 run
+  （`stopReason=superseded`）不发。
+- 投递是 fire-and-forget，绝不阻塞执行与落库；网络错误 / 5xx / 429 重试一次，4xx 不重试。
+- 签名：设了 `DAGENTS_RUN_WEBHOOK_SECRET` 时带 `X-Dagents-Signature: sha256=<hex>`
+  （HMAC-SHA256 over 原始请求体）。
+- **去重键 = `run.runId + run.status`**：终态每个 run 至多一次，但重试可能造成重复投递。
+- 指标 `dagents_run_events_total{event, result}`。
+- 设置 → 通知 →「站外通知」：状态行（目标 host、是否签名）+「发送测试事件」
+  （`GET/POST /api/v1/run-events/config|test`；只回 host，完整 URL 不回浏览器）。
+
+接收端验签（Node）：
+
+```js
+import { createHmac } from 'node:crypto'
+export function verify(req, rawBody) {
+  const got = req.headers['x-dagents-signature'] ?? ''
+  const want = `sha256=${createHmac('sha256', process.env.DAGENTS_RUN_WEBHOOK_SECRET).update(rawBody).digest('hex')}`
+  return got.length === want.length && createHmac('sha256', want).update(got).digest('hex')
+    === createHmac('sha256', got).update(want).digest('hex') // 定长比较
+}
+```
+
+### 应答窗超时的运行期收敛
+
+人工输入节点的应答窗（`HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`，缺省 24h）过期后，此前只有「有人来
+应答」（answer 端点自愈）与「网关重启」（boot sweep）两个收敛点——长活的网关上，没人应答的挂起
+会**永远**停在「待输入」：既不算失败，也没人知道。`lib/awaiting-reaper.ts` 补上运行期的第三个：
+每分钟扫一次到期挂起，逐个收敛为 failed（挂起节点的 span 标注「应答窗口超时…」，运行页的「错误」
+列因此有解释）→ 完成通知 → 站外事件。
+
+## 内部信任：触发源怎么把 source 标到 run 上
+
+`runs.source` 是运行页按来源筛选的依据，但它不该是外部调用方能随意写的标签。做法
+（`lib/run-triggers.ts`）：网关进程启动时随机生成一个口令，只存在于本进程内存；调度器
+与 Webhook 路由自己拼请求时带上 `x-dagents-internal-trigger: <口令>` +
+`x-dagents-run-source: schedule|webhook`，运行入口只在对上口令时采信来源。外部请求带
+同样的头也一律按手动运行（canvas）处理。配置了 `GATEWAY_API_KEY` 时进程内请求同样过
+鉴权中间件——调用方自带 bearer。
+
+> 实现注记：run 行的终态落库是 upsert，`source = COALESCE(EXCLUDED.source, runs.source)`
+> ——**新值优先**。所以触发入口在初始行与终态行两处都带上来源，否则终态会把
+> `schedule` 覆盖回 `canvas`（`flow-triggers.test.ts` 钉住）。
+
+## 指标
+
+- `dagents_scheduler_fires_total{outcome=started|skipped|failed}`
+- `dagents_webhook_requests_total{status}`
+- `dagents_run_events_total{event, result}`（站外事件投递：ok / rejected / failed）
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DAGENTS_SCHEDULER_DISABLED` | 未设 | 置 `1` 关闭调度器（只想手动跑、或改由外部调度器经 Webhook 触发） |
+| `DAGENTS_SCHEDULER_TICK_MS` | `30000` | 调度器扫描间隔（下限 1000） |
+| `DAGENTS_RUN_WEBHOOK_URL` | 未设 | 站外 run 事件出口（未设 = 关闭）；见上文「通知的两半」 |
+| `DAGENTS_RUN_WEBHOOK_SECRET` | 未设 | 设了即对站外事件体做 HMAC-SHA256 签名 |
+| `DAGENTS_AWAITING_REAP_INTERVAL_MS` | `60000` | 应答窗超时收敛的扫描间隔（下限 5000） |
+| `DAGENTS_WEBHOOK_RATE_PER_MINUTE` | `30` | 每个入站 Webhook 每分钟的起跑上限（超出 429 + `Retry-After`）；0 = 关闭 |
+
+## 已知取舍
+
+- **调度器是单网关进程内的 ticker**。多实例下靠原子认领不会重复起跑，但没有 leader
+  选举——每个实例都会扫表。本机模式不考虑多实例。
+- **错过缺省不补跑、失败不重试**。对「每天早上生成一份报告」这类按周期交付，缺省
+  「不补跑」更安全（不会在恢复瞬间堆运行），代价是漏发一期——按调度打开
+  `catch_up=run_once` 即可在恢复后补一次。失败（运行门拒绝）始终不重试：下一个 cron
+  时刻自然再来，需要重试的调用方应该用 Webhook 自己控制。
+- **补跑不保留「原定周期」语义**：补跑的 run 行与准点 run 行无法区分（`runs.source`
+  都是 `schedule`），只有调度行的 `last_status` / `last_error` 记了原定时刻；流程本身
+  也拿不到「这次本该何时跑」（没有 `{{$schedule.scheduledFor}}` 这类变量）。需要
+  按原定周期补算的流程应自行在输入里带周期。
+- **cron 只到分钟精度**；秒级与年份字段不支持（`croner` 的五字段模式）。
+- **入站 Webhook 不做签名校验**（HMAC、时间戳防重放）。token 是高熵随机值且只走 sha-256，
+  对本机模式够用；对外暴露且载荷敏感时应在反向代理层加签。（出站事件可选签名，见上文。）
+  案例盈利轮 R6 原计划包含「按钩子可选的 HMAC 签名」，本轮只落了幂等与限流——签名
+  需要：`flow_webhooks` 加密存密钥（AES-GCM，同 LLM Provider key）、入站校验
+  `X-Dagents-Signature` + 时间戳、对话框的设置 / 轮换界面；尚未动工。
+- **幂等表是进程内的**（有界，默认 1 万条 / 1 小时）：重启即忘。重试风暴发生在秒到
+  分钟级，单网关进程够用；跨重启的重复挡不住。多实例部署下各实例各记各的。
+- **站外事件是至多一次语义**：进程在投递途中退出会丢事件，重试又可能重复——接收端按
+  `runId + status` 去重；需要更强保证的调用方以 `runs` 表为准。
+- **调度/webhook 行随流程删除级联**（外键 `ON DELETE CASCADE`）；历史 run 行不受影响
+  （`runs.source` 保留，`flowName` 在流程删除后为 null）。
+
+## 测试
+
+- 单测（`apps/gateway/src/__tests__/`）：`scheduler.test.ts`（依赖全注入的 tick 语义：
+  准点 / 错过 / 补跑至多一次与 7 天上限 / 重叠保护 / 失败通知，22 例）、
+  `cron-schedule.test.ts`（推算/校验 7 例）、`flow-triggers.test.ts`（真库：调度 CRUD
+  含交付策略往返、原子认领、Webhook 入口到真实起跑、伪造来源头被拒、调度器对真库的
+  补跑与重叠保护，28 例）、
+  `runs-page.test.ts`（运行页数据面 8 例）、`run-notify-ws.test.ts`（通配订阅与停机帧）、
+  `run-events-webhook.test.ts`（投递语义 / 签名 / 载荷终值 16 例）、`awaiting-reaper.test.ts`
+  （应答窗超时收敛 4 例）、`run-events-routes.test.ts`、`webhook-guard.test.ts`（投递标识 /
+  幂等 / 限流的纯函数与进程内结构，11 例）、`webhook-guard-routes.test.ts`（真库 + 直连：
+  重复投递只起跑一次、回放不占额度、429 + Retry-After、起跑失败不留幂等痕迹，5 例）。
+- e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule`（含 SC-03 交付策略
+  真库往返与清单行标签）/ `30-webhook`（含 WB-03 重复投递只起跑一次）。

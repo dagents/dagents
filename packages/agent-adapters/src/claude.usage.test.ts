@@ -22,6 +22,7 @@ type ResultMsg = {
   model?: string
   usage?: Record<string, number | undefined>
   modelUsage?: ModelUsage
+  total_cost_usd?: number
 }
 
 const asst = (m: AsstMsg) => m
@@ -123,6 +124,45 @@ describe('resultUsage', () => {
     expect(ru).toEqual({
       A: { inputTokens: 10, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0 },
     })
+  })
+
+  // ── 厂商上报成本（claude CLI 2.1.x 实测帧：modelUsage[model].costUSD +
+  // 帧级 total_cost_usd）——随 costUsd 透传，宿主据此给真实模型计价 ──
+  it('carries the vendor-computed costUSD per model (real 2.1.326 frame shape)', () => {
+    const ru = resultUsage(result({
+      modelUsage: {
+        'claude-opus-5': {
+          inputTokens: 12035, outputTokens: 2, cacheReadInputTokens: 0, cacheCreationInputTokens: 0,
+          costUSD: 0.06022500000000001,
+        },
+        'claude-haiku-x': { inputTokens: 300, outputTokens: 12 }, // no cost reported for this one
+      },
+    }), undefined)
+    expect(ru!['claude-opus-5']).toEqual({
+      inputTokens: 12035,
+      outputTokens: 2,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUsd: 0.06022500000000001,
+    })
+    expect('costUsd' in ru!['claude-haiku-x']!).toBe(false)
+  })
+
+  it('fallback path: frame-level total_cost_usd rides on the single model', () => {
+    const ru = resultUsage(result({
+      model: 'A',
+      usage: { input_tokens: 7, output_tokens: 3 },
+      total_cost_usd: 0.0421,
+    }), undefined)
+    expect(ru!['A']!.costUsd).toBe(0.0421)
+  })
+
+  it('a reported 0 alongside non-zero tokens is treated as not reported (no fake $0)', () => {
+    const ru = resultUsage(result({
+      modelUsage: { A: { inputTokens: 10, outputTokens: 2, costUSD: 0 } },
+      total_cost_usd: 0,
+    }), undefined)
+    expect('costUsd' in ru!.A!).toBe(false)
   })
 
   it('falls back to top-level usage when modelUsage is absent', () => {

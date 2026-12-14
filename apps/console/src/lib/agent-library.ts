@@ -7,6 +7,7 @@
  */
 
 import { apiFetch } from '@/lib/api'
+import type { AgentKind } from '@/lib/agents-catalog'
 
 export type PersonaProfile = 'full' | 'slim' | 'minimal'
 
@@ -106,7 +107,8 @@ export async function fetchAgentLibraryDrift(): Promise<AgentLibraryDriftItem[]>
 
 export interface InstantiatePersonaRequest {
   profile?: PersonaProfile
-  kind?: string
+  /** 宿主 kind —— 仅受支持的两类（claude / openclaw），网关对其它值返回 400。 */
+  kind?: AgentKind
   model?: string
 }
 
@@ -151,70 +153,5 @@ export async function addAgentLibraryRoot(dir: string): Promise<{ dir: string }>
       body: JSON.stringify({ dir }),
     },
     '添加挂载目录',
-  )
-}
-
-export async function removeAgentLibraryRoot(dir: string): Promise<{ dir: string }> {
-  return apiFetch(
-    `/api/agent-library/roots?dir=${encodeURIComponent(dir)}`,
-    { method: 'DELETE' },
-    '移除挂载目录',
-  )
-}
-
-// ── 团队场景工作流模板（Phase 3） ──────────────────────────────────────
-
-export interface TeamTemplateMember {
-  persona: string
-  label: string
-  libraryId: string | null
-  available: boolean
-  division: string | null
-  emoji: string | null
-}
-
-export interface TeamTemplateSummary {
-  id: string
-  name: string
-  description: string
-  icon: string
-  shape: 'linear' | 'fan-out' | 'parallel-head'
-  /** parallel-head：从 Start 并行扇出的头部成员数。 */
-  parallelCount?: number
-  /** 运行输入引导：创建前就知道要准备什么输入。 */
-  inputHint?: string
-  /** 输入示例。 */
-  inputExample?: string
-  members: TeamTemplateMember[]
-}
-
-export interface TeamInstantiateResult {
-  flowId: string
-  templateId: string
-  profile: PersonaProfile
-  members: { persona: string; libraryId: string; agentId: string; enabled: boolean }[]
-}
-
-export async function fetchTeamTemplates(): Promise<TeamTemplateSummary[]> {
-  const data = await apiFetch<{ templates: TeamTemplateSummary[] }>(
-    '/api/agent-library/team-templates',
-    undefined,
-    '加载团队场景',
-  )
-  return data.templates
-}
-
-export async function instantiateTeamTemplate(
-  id: string,
-  req: { profile?: PersonaProfile; flowName?: string } = {},
-): Promise<TeamInstantiateResult> {
-  return apiFetch(
-    `/api/agent-library/team-templates/${encodeURIComponent(id)}/instantiate`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ profile: req.profile, flow_name: req.flowName }),
-    },
-    '创建团队工作流',
   )
 }

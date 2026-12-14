@@ -2,12 +2,11 @@
  * `/api/v1/flow-generator/*` — 统一 AI 工作流生成管线（docs/product-plan.md
  * 方案 A1/A2/A5，架构决策 AD-2/AD-4）。
  *
- * 此前 chat `@workflow` 与画布 GenerateFlowDialog 是两套平行实现（prompt、
- * 引擎选择、校验强度、超时防护全不一致），且 chat 路径解析失败会静默降级
- * 三节点兜底模板。本模块收敛为 gateway 单一服务，两个入口共用：
+ * 历史：chat `@workflow` 与画布 GenerateFlowDialog 曾是两套平行实现（prompt、
+ * 引擎选择、校验强度、超时防护全不一致）。本模块收敛为 gateway 单一服务；
+ * 聊天入口已于 2026-11 随聊天面移除，现在唯一入口是画布：
  *
- *   chat   → chat-execute.ts routeWorkflowCommand 直接调 generateFlow()
- *   canvas → console BFF（agentflowv2-generator/generate）薄代理本路由
+ *   canvas → console BFF（GenerateFlowDialog → /api/flow-generator）薄代理本路由
  *
  * 管线（三道防线取代静默兜底）：
  *   1. 引擎生成：CLI-first（claude）→ HTTP provider 兜底；canvas 可显式指定
@@ -19,8 +18,7 @@
  *
  * 每次生成写一条 generator_attempts 埋点（AD-4：遥测与 audit 分表）。
  */
-import { Hono, type Context } from 'hono'
-import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import { Hono } from 'hono'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { runQuery } from '@dagents/db'
@@ -30,7 +28,11 @@ import {
   validateFlowTopology,
   isPrivateHttpHost,
   applyAutoLayout,
+  DEFAULT_THINKING_LEVEL,
+  withDefaultThinkingLevel,
+  hasTemplateVar,
   readNodePermission,
+  readNodeAgentId,
   isDomainAllowed,
   PERMISSION_FIELDS,
   type FlowData,
@@ -40,13 +42,14 @@ import {
 import { createCliLlmClient, createLlmClient } from './workflow-clients.js'
 import { skillsRegistry } from '../skills-registry.js'
 import { ok, fail } from '../lib/http.js'
+import { buildStructuredRepairInstruction, runStructuredLlm } from '../lib/structured-llm.js'
 
 export const flowGeneratorRoutes = new Hono()
 
 const log = createLogger({ svc: 'gateway:flow-generator' })
 
 // ─────────────────────────────────────────────────────────────────────────
-// Prompt（自 chat-execute 迁入，单一真相源）
+// Prompt（单一真相源）
 // ─────────────────────────────────────────────────────────────────────────
 
 /**
@@ -125,14 +128,9 @@ Example structure:
 {"nodes":[{"id":"node_1","type":"customNode","position":{"x":0,"y":200},"data":{"name":"startAgentflow","label":"Start"}},{"id":"node_2","type":"customNode","position":{"x":250,"y":200},"data":{"name":"platformAgentAgentflow","label":"规划","inputs":{"agentId":"<uuid from the list above>","systemPrompt":"你是需求规划角色。根据上游输入梳理目标与约束，产出结构化的需求规划（目标、范围、验收标准）。"}}},{"id":"node_3","type":"customNode","position":{"x":500,"y":200},"data":{"name":"directReplyAgentflow","label":"Direct Reply","content":"Done"}}],"edges":[{"id":"edge_1","source":"node_1","target":"node_2"},{"id":"edge_2","source":"node_2","target":"node_3"}]}`
 }
 
-/** 修复循环指令：把结构化错误清单喂回引擎（导出供单测）。 */
+/** 修复循环指令：把结构化错误清单喂回引擎（文案单源在 lib/structured-llm；导出供单测）。 */
 export function buildRepairInstruction(errors: string[]): string {
-  return [
-    '你刚才生成的工作流 JSON 未通过平台校验，问题清单：',
-    ...errors.map((e, i) => `${i + 1}. ${e}`),
-    '',
-    '请修复以上所有问题，重新输出完整的工作流 JSON。只输出 JSON 本体，不要 markdown 代码围栏，不要解释。',
-  ].join('\n')
+  return buildStructuredRepairInstruction(errors, '工作流')
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -259,11 +257,13 @@ export function normalizeToCanonicalFlow(raw: unknown): {
         x: Number.isFinite(px) ? px : (i % 4) * 300,
         y: Number.isFinite(py) ? py : Math.floor(i / 4) * 200,
       },
-      data: {
+      // 生成的 LLM / Agent 节点补产品缺省思考档位（medium；模型自己写了档位则不动）
+      // ——运行时默认档慢一个数量级，生成出来的流程不该一落地就慢。
+      data: withDefaultThinkingLevel({
         ...data,
         name: typeName,
         label: typeof data.label === 'string' && data.label ? data.label : typeName,
-      },
+      }),
     })
   })
 
@@ -347,6 +347,10 @@ export const defaultGenerateDeps: GenerateDeps = {
     return skillsRegistry.list().map(({ name, description }) => ({ name, description }))
   },
   async callEngine(engine, messages) {
+    // 生成本身是「读提示、出一份结构化文本」——与内容类节点同一类工作，用产品缺省
+    // 档位（medium）。运行时默认档实测慢一个数量级（「一句话生成」214 秒），交互式
+    // 的生成等不起。结构由校验 + 修复循环把关，不靠长推理。
+    const engineCall = { thinkingLevel: DEFAULT_THINKING_LEVEL }
     if (engine.kind === 'provider') {
       const result = await createLlmClient({
         providerId: engine.providerId,
@@ -370,12 +374,17 @@ export const defaultGenerateDeps: GenerateDeps = {
       const result = await createCliLlmClient(agent.kind as never).chat({
         model: '',
         messages: withPersona,
+        ...engineCall,
       })
       return { text: result.text, engineUsed: `agent:${agent.name}` }
     }
     // auto: CLI-first, HTTP active provider as insurance (chat 默认路径)
     try {
-      const result = await createCliLlmClient('claude').chat({ model: '', messages })
+      const result = await createCliLlmClient('claude').chat({
+        model: '',
+        messages,
+        ...engineCall,
+      })
       return { text: result.text, engineUsed: 'cli' }
     } catch (cliErr) {
       log.warn('generation via CLI failed, trying HTTP provider', { error: String(cliErr) })
@@ -466,7 +475,7 @@ export async function generateFlow(
 
   const [agents, skills] = await Promise.all([deps.loadAgents(), deps.loadSkills()])
   const systemPrompt = buildWorkflowGeneratorPrompt(opts.userDesc, agents, skills)
-  let messages: { role: string; content: string }[] = [
+  const messages: { role: string; content: string }[] = [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: opts.userDesc },
   ]
@@ -491,44 +500,38 @@ export async function generateFlow(
       rawOutputPreview: rawText ? rawText.slice(0, 500) : null,
     })
 
-  // ── 引擎调用（含修复循环）──
+  // ── 引擎调用 + 修复循环（单源 lib/structured-llm）──
   try {
-    // 首轮引擎调用失败 = 修复轮也无引擎可用 —— 让外层 catch 直接显式失败
-    const gen = await deps.callEngine(engineChoice, messages)
-    engineUsed = gen.engineUsed
-    rawText = gen.text
+    // 首轮引擎调用失败 = 修复轮也无引擎可用 —— 让 catch 直接显式失败
+    const outcome = await runStructuredLlm({
+      callEngine: (msgs) => deps.callEngine(engineChoice, msgs),
+      messages,
+      repairInstruction: buildRepairInstruction,
+      maxRepairRounds: MAX_REPAIR_ROUNDS,
+      onRepair: ({ round, errors }) =>
+        log.info('generation repair round', { attemptId, round, errors }),
+      parse: (text) => {
+        const normalized = normalizeSafely(text)
+        const verdict = validate(normalized)
+        if (verdict.ok) {
+          return { ok: true, value: { normalized, warnings: verdict.warnings } }
+        }
+        return { ok: false, errors: errorStrings(verdict.errors) }
+      },
+    })
+    engineUsed = outcome.engineUsed
+    rawText = outcome.rawText
+    repairRounds = outcome.repairRounds
 
-    let normalized = normalizeSafely(rawText)
-    let verdict = validate(normalized)
-
-    while (!verdict.ok && repairRounds < MAX_REPAIR_ROUNDS) {
-      repairRounds++
-      validationErrors = verdict.ok ? [] : errorStrings(verdict.errors)
-      log.info('generation repair round', {
-        attemptId,
-        round: repairRounds,
-        errors: validationErrors,
-      })
-      messages = [
-        ...messages,
-        { role: 'assistant', content: rawText.slice(0, 8000) },
-        { role: 'user', content: buildRepairInstruction(validationErrors) },
-      ]
-      const repaired = await deps.callEngine(engineChoice, messages)
-      engineUsed = repaired.engineUsed
-      rawText = repaired.text
-      normalized = normalizeSafely(rawText)
-      verdict = validate(normalized)
-    }
-
-    if (verdict.ok) {
+    if (outcome.ok) {
+      const { normalized, warnings } = outcome.value
       const result: GenerateFlowResult = {
         status: 'success',
         // LLM 坐标不可信（分叉挤同 y / 直接叠放是常态）——成功产物一律按
         // 拓扑确定性重排（@dagents/workflow applyAutoLayout），chat 与
         // canvas 两个入口在此统一收口。
         flowData: applyAutoLayout(normalized.flowData),
-        warnings: verdict.warnings,
+        warnings,
         droppedNodes: normalized.droppedNodes,
         engineUsed: engineUsed ?? 'n/a',
         repairRounds,
@@ -539,7 +542,7 @@ export async function generateFlow(
       return result
     }
 
-    validationErrors = verdict.ok ? [] : errorStrings(verdict.errors)
+    validationErrors = outcome.errors
     await persistAttempt('failed_validation', null)
     return {
       status: 'failed',
@@ -626,7 +629,7 @@ export function scanGeneratedFlowRisks(flow: FlowData): TopologyWarning[] {
         domainPerm.kind === 'declared' &&
         typeof url === 'string' &&
         url.length > 0 &&
-        !/\{\{[^}]+\}\}/.test(url)
+        !hasTemplateVar(url)
       ) {
         try {
           const parsed = new URL(url)
@@ -739,10 +742,7 @@ flowGeneratorRoutes.post('/generate', async (c) => {
       attemptId: result.attemptId,
       bindings: {
         agentNodeCount: agentNodes.length,
-        unboundAgentNodeCount: agentNodes.filter(
-          (n) =>
-            !(n.data?.agentId ?? (n.data?.inputs as Record<string, unknown> | undefined)?.agentId),
-        ).length,
+        unboundAgentNodeCount: agentNodes.filter((n) => !readNodeAgentId(n)).length,
         note:
           agentNodes.length === 0
             ? '纯 LLM 节点：CLI 文本档执行（无工具）'

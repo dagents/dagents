@@ -3,7 +3,7 @@ import { app } from '../app.js'
 import { AppDataSource, runQuery } from '@dagents/db'
 
 /**
- * 运行 → 项目目录数据链（P0，2026-09-19，docs/design-terminal-anchors.md §3）：
+ * 运行 → 项目目录数据链（P0，2026-09-19；设计文档已归档于 docs/archive/removed-2026-11/）：
  * 真实 DB（dagents_gw_test 由 globalSetup 迁移）验证 directory_id 列的
  * 写入（异步先行行 + 终态 upsert）与读取（GET /runs 行 + node-spans 响应）。
  * 用 directReply 节点跑完整运行 —— 零外部依赖、确定终态。

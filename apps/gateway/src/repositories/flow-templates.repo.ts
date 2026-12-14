@@ -6,7 +6,11 @@
  * 重绑锚点）、params（模板参数化）与 source_flow_id 溯源。
  */
 import { runQuery } from '@dagents/db'
-import type { AgentRef, FlowTemplateSpec, TemplateCategory } from '../flow-template-pipeline.js'
+import {
+  isTemplateCategory,
+  type AgentRef,
+  type FlowTemplateSpec,
+} from '../flow-template-pipeline.js'
 
 export interface UserTemplateRow {
   id: string
@@ -27,9 +31,7 @@ export function rowToSpec(row: UserTemplateRow): FlowTemplateSpec {
     name: row.name,
     description: row.description ?? '',
     icon: row.icon,
-    category: (row.category === 'dev' || row.category === 'research' || row.category === 'content' || row.category === 'ops'
-      ? row.category
-      : 'custom') as TemplateCategory,
+    category: isTemplateCategory(row.category) ? row.category : 'custom',
     source: 'user',
     flowData: row.flow_data,
     agentRefs: row.agent_refs ?? [],

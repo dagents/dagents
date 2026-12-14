@@ -1,0 +1,174 @@
+/**
+ * 英文词典 — 全局运行页 / 侧栏活动角标 / 画布「定时」与「Webhook」对话框
+ * （2026-11 后台工作流）。
+ *
+ * key 为中文文案（自然键）；zh-CN 模式直接显示 key，无需中文词典。
+ *
+ * 本模块只收**新**词条：与既有六模块（common / agents / flows / settings /
+ * chat / agent-factory）零同键 —— 词典 spread 合并、同名键静默覆盖，重定义既有
+ * 键会悄悄改掉别处的译文（如「运行」已被运行按钮与状态词共用）。唯一性由
+ * `__tests__/runs-dict.test.ts` 钉住。
+ *
+ * 来源 / 分组标签（lib/runs 的 RUN_SOURCE_LABEL 等映射表经 `t(label)` 渲染）
+ * 与 STOP_REASON_LABEL 里此前缺译的两词也在这里 —— 扫描测试只看字面量键，
+ * 映射表的词条由 lib 单测钉住。
+ */
+export const runs: Record<string, string> = {
+  // ── 来源 / 分组 / 状态词（lib/runs 映射表 + 页面共用）──
+  全部来源: 'All sources',
+  所属工作流: 'Workflow', // 运行页的筛选标签与列头（单数）；导航里的「工作流」在 common.ts 译作 Workflows
+  手动: 'Manual',
+  定时: 'Scheduled',
+  Webhook: 'Webhook',
+  历史: 'Legacy',
+  // STOP_REASON_LABEL 里此前缺译的三词（扫描测试只看字面量，映射表词条不在其内）
+  已被新执行取代: 'Superseded',
+  模型错误: 'Model error',
+  'Provider 故障': 'Provider failure',
+  已起跑: 'Started',
+  补跑: 'Ran late (catch-up)',
+  已跳过: 'Skipped',
+  起跑失败: 'Failed to start',
+
+  // ── 侧栏「进行中」角标 ──
+  '{n} 个进行中': '{n} in progress',
+  '{m} 个待输入': '{m} awaiting input',
+  // 耗时列的在途占位（与分组标签「进行中」分开成键：那一处译作 in progress）
+  '进行中…': 'Running',
+
+  // ── /runs 页头 ──
+  全部运行: 'All runs',
+  '跨工作流的全部运行 —— 手动、定时、Webhook 触发的都在这里，状态实时刷新。':
+    'Every run across your workflows — manual, scheduled and webhook-triggered — with live status.',
+  实时: 'Live',
+  轮询: 'Polling',
+  '实时连接已建立 —— 任意运行状态变化会立即刷新':
+    'Live connection established — any run status change refreshes the list instantly',
+  '实时连接断开 —— 每 10 秒轮询刷新': 'Live connection down — refreshing every 10 seconds',
+
+  // ── /runs 筛选 ──
+  来源筛选: 'Source filter',
+  按工作流筛选: 'Filter by workflow',
+  全部工作流: 'All workflows',
+
+  // ── /runs 表格与行内动作 ──
+  输入预览: 'Input preview',
+  打开: 'Open',
+  去应答: 'Answer',
+  '取消这次运行？正在执行的节点会被中止。':
+    'Cancel this run? Nodes that are executing will be aborted.',
+  已从断点继续: 'Resumed from checkpoint',
+  '续跑失败：{reason}': 'Resume failed: {reason}',
+  '重跑失败：{reason}': 'Re-run failed: {reason}',
+  已加载全部: 'All runs loaded',
+
+  // ── /runs 空态（三种来源）──
+  没有匹配的运行: 'No matching runs',
+  '试试调整筛选条件，或清除筛选。': 'Try adjusting the filters, or clear them.',
+  '运行有三种来源 —— 任选其一开始：': 'Runs come from three sources — pick one to begin:',
+  手动运行: 'Run manually',
+  '在工作流页或画布上点「运行」，输入任务后立即起跑。':
+    'Click “Run” on the workflows page or the canvas; enter a task and it starts right away.',
+  '在画布顶栏「定时」里配一条 cron，到点自动在后台起跑。':
+    'Set up a cron in the canvas toolbar’s “Schedule” — it fires on its own in the background.',
+  '在画布顶栏「Webhook」里拿到一个地址，让外部系统 POST 来触发。':
+    'Get a URL from the canvas toolbar’s “Webhook” and let external systems trigger it with a POST.',
+  去工作流: 'Open workflows',
+
+  // ── 画布顶栏触发入口 ──
+  有启用中的定时配置: 'Has an enabled schedule',
+  '配置 cron 定时在后台起跑': 'Set up a cron schedule to run in the background',
+  'Webhook 已启用': 'Webhook enabled',
+  '配置入站 Webhook 地址': 'Set up an inbound webhook URL',
+
+  // ── 「定时」对话框 ──
+  定时触发: 'Scheduled triggers',
+  '按 cron 表达式在后台按时起跑「{name}」，无需开着任何页面。':
+    'Run “{name}” in the background on a cron schedule — no page needs to stay open.',
+  定时配置: 'Schedules',
+  '还没有定时配置。': 'No schedules yet.',
+  网关本地时区: 'gateway local time',
+  下次运行: 'Next run',
+  已停用: 'Disabled',
+  停用: 'Disable',
+  从未触发: 'Never triggered',
+  '（网关停机期间错过，不补跑）': '(missed while the gateway was down — not backfilled)',
+  '（上一轮仍在进行，没有叠新一轮）': '(the previous run is still in progress — no new run)',
+  错过补跑: 'Catch-up on',
+  允许并行: 'Overlap allowed',
+  查看运行: 'View run',
+  新建定时: 'New schedule',
+  编辑定时: 'Edit schedule',
+  '删除这条定时配置？之后不会再自动起跑。':
+    'Delete this schedule? It will not run automatically any more.',
+  已删除定时配置: 'Schedule deleted',
+  删除失败: 'Delete failed',
+  已创建定时配置: 'Schedule created',
+  该表达式不会触发: 'This expression never fires',
+  '可选，便于识别，如「每天九点晨报」': 'Optional, for reference — e.g. “9am brief”',
+  时区: 'Timezone',
+  '留空 = 网关本地时区': 'Leave blank for the gateway’s local time',
+  'cron 表达式': 'Cron expression',
+  '例如 0 9 * * *（每天 09:00）': 'e.g. 0 9 * * * (every day at 09:00)',
+  '输入表达式后即时预览未来 5 次触发时刻。': 'Type an expression to preview the next 5 runs.',
+  '校验中…': 'Checking…',
+  '预览不可用 —— 提交时由网关校验。': 'Preview unavailable — the gateway validates on submit.',
+  '接下来 {n} 次': 'Next {n}',
+  '起跑时作为 {{$start.input}} 传入；留空则不带输入':
+    'Passed in as {{$start.input}} when the run starts; leave blank for no input',
+  '（已删除的目录）': '(deleted directory)',
+  创建后立即启用: 'Enable right away',
+  交付策略: 'Delivery policy',
+  '错过的触发补跑一次': 'Run once after a missed trigger',
+  '电脑休眠或网关停机期间错过的触发，恢复后立即补跑（7 天内）':
+    'A trigger missed while the computer was asleep or the gateway was down runs once on resume (within 7 days)',
+  '上一轮没跑完就跳过本次': 'Skip while the previous run is still going',
+  '上一轮运行仍在进行（含等待输入）时不叠新一轮，避免重复交付与双倍成本':
+    'Do not stack a new run while the previous one is still running (including awaiting input) — avoids duplicate deliveries and double cost',
+
+  // ── 「Webhook」对话框 ──
+  'Webhook 触发': 'Webhook trigger',
+  '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429。':
+    'Duplicate protection: requests with the same Idempotency-Key start the flow once — repeats get the same runId back; too many triggers return 429.',
+  '给外部系统一个地址：POST 到它就在后台起跑「{name}」，请求体作为运行输入。':
+    'Give external systems a URL: a POST to it runs “{name}” in the background, with the request body as the run input.',
+  未配置: 'Not configured',
+  '启用 Webhook': 'Enable webhook',
+  上次触发: 'Last triggered',
+  尚未触发: 'Never triggered',
+  'Webhook 地址': 'Webhook URL',
+  'Token 只显示这一次 —— 网关只保存它的哈希，关掉后就无法再查看。请立即复制保存。':
+    'The token is shown only once — the gateway stores just its hash and cannot show it again. Copy it now.',
+  '地址相对于网关（本机默认 {origin}）—— 替换成你的网关地址即可。':
+    'The URL is relative to the gateway ({origin} locally by default) — swap in your own gateway address.',
+  '复制 curl 示例': 'Copy curl example',
+  复制地址: 'Copy URL',
+  '地址已在配置时显示过（只显示一次）。没有保存？点下方「重新生成 token」换一个新地址。':
+    'The URL was shown when it was configured (once only). Lost it? Use “Regenerate token” below to get a new one.',
+  '已停用：外部系统 POST 该地址会得到 409，重新启用后原地址继续有效。':
+    'Disabled: external POSTs to this URL get a 409; the same URL works again once re-enabled.',
+  '启用后得到一个地址 /api/v1/hooks/<token>，外部系统 POST 到它即起跑。':
+    'Enabling issues a URL, /api/v1/hooks/<token>; an external POST to it starts a run.',
+  '请求体若是含字符串 input 字段的 JSON 对象，取该字段作为运行输入；否则整个请求体原文即输入（上限 64KB）。':
+    'If the body is a JSON object with a string `input` field, that field becomes the run input; otherwise the raw body is the input (64KB max).',
+  'Webhook 触发的运行在这个目录里执行。': 'Webhook-triggered runs execute in this directory.',
+  保存目录: 'Save directory',
+  启用失败: 'Failed to enable',
+  停用失败: 'Failed to disable',
+  '重新生成 token': 'Regenerate token',
+  '换一个新地址；旧地址立即失效，新 token 同样只显示一次。':
+    'Issue a new URL; the old one stops working immediately, and the new token is again shown only once.',
+  '重新生成 token？旧地址立即失效，新 token 只显示一次。':
+    'Regenerate the token? The old URL stops working immediately, and the new token is shown only once.',
+  重新生成失败: 'Failed to regenerate',
+  '删除 Webhook': 'Delete webhook',
+  '外部系统将无法再触发这个流程。': 'External systems will no longer be able to trigger this flow.',
+  '删除 Webhook？外部系统将无法再触发这个流程。':
+    'Delete the webhook? External systems will no longer be able to trigger this flow.',
+  '已删除 Webhook': 'Webhook deleted',
+
+  // ── 成本（案例盈利轮：每次运行的实测成本上表） ──
+  '耗时 / 成本': 'Duration / cost',
+  成本按厂商上报金额或内置价格表估算:
+    'Cost is the vendor-reported amount or an estimate from the built-in price table',
+}

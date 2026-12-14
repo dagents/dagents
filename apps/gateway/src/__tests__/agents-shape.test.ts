@@ -23,10 +23,14 @@ import { randomUUID } from 'node:crypto'
  * leak them into the shared dev DB. (`workspace_members` / `workspace_flows`
  * DO cascade on workspace delete, so only `agents` needs the explicit pass.)
  *
+ * 2026-11：daemon 派遣模型移除——run-context 的 daemon 派生字段（region /
+ * daemon / run / load / cost / progress / elapsed）与详情里的 tasks·runs
+ * 不再存在；`availability` 改由 kind 推导（受支持 = online，存量旧 kind =
+ * offline）；创建只接受受支持的 CLI kind。
+ *
  * Coverage:
- * - GET /:id returns every design field (the M9.1 acceptance set + the
- *   design's run-context + derived fields), with summary/activity/owner
- *   top-level and correctly typed
+ * - GET /:id returns every agent field (编辑器字段 + 派生字段 + capability)，
+ *   with summary/activity/owner top-level and correctly typed；不含 daemon 时代的派生字段
  * - `activity` buckets coerce to `{total,ok,fail}` (ok derived = total - fail)
  * - `owner` resolves to the member's display_name when an owner member row
  *   exists, else falls back to the raw owner_id
@@ -147,15 +151,21 @@ async function seedAgent(opts: SeedAgentOpts = {}): Promise<{ workspaceId: strin
   return { workspaceId, agentId }
 }
 
-/** The design field set the M9.1 acceptance requires (agents-data.js:22-40). */
+/** The agent object's field set（编辑器字段 + 派生字段 + capability 投影）。 */
 const DESIGN_FIELDS = [
   'id', 'name', 'kind', 'roles', 'instructions', 'skills', 'visibility',
   'concurrency', 'model', 'runtime', 'owner', 'activity', 'status',
   'availability', 'summary',
-  // design's run-context + derived fields (present so the shape matches 1:1)
-  'region', 'daemon', 'run', 'flow', 'load', 'cost', 'progress', 'elapsed',
-  'inputSchema', 'outputSchema', 'created', 'lastActiveDays', 'runCount',
-  'failCount',
+  'flow', 'inputSchema', 'outputSchema', 'created', 'lastActiveDays', 'runCount',
+  'failCount', 'capability',
+] as const
+
+/** daemon 时代的派生字段——随 daemon 派遣模型移除，响应里不得再出现。 */
+const REMOVED_FIELDS = [
+  'region', 'daemon', 'run', 'load', 'cost', 'progress', 'elapsed',
+  'daemon_label', 'daemon_status', 'last_heartbeat_at', 'daemon_capabilities',
+  'task_id', 'run_id', 'task_status', 'usage', 'duration_ms', 'task_created_at',
+  'finished_at', 'elapsedMs', 'capability_descriptor', 'executable_path',
 ] as const
 
 describe('GET /api/v1/agents/:id — design-aligned shape (M9.1 acceptance)', () => {
@@ -168,10 +178,21 @@ describe('GET /api/v1/agents/:id — design-aligned shape (M9.1 acceptance)', ()
     expect(body.success).toBe(true)
 
     const agent = body.data.agent
-    // The M9.1 acceptance bar: every design field is present.
+    // Every agent field is present.
     for (const field of DESIGN_FIELDS) {
       expect(agent).toHaveProperty(field)
     }
+    // …and none of the daemon-era derived fields survive.
+    for (const field of REMOVED_FIELDS) {
+      expect(agent).not.toHaveProperty(field)
+    }
+    expect(Object.keys(body.data)).toEqual(['agent']) // no tasks / runs arrays
+    expect(agent.capability).toEqual({
+      summary: '阅读论文并抽取核心论点、方法、可复现实验清单。',
+      tags: ['reader', 'analysis'],
+      inputSchema: '{pdf_uri, focus?}',
+      outputSchema: '{summary, claims[], refs[]}',
+    })
 
     // Naming alignment: summary / activity / owner are top-level (not nested
     // under a capability sub-object, not owner_id).
@@ -248,6 +269,18 @@ describe('GET /api/v1/agents/:id — design-aligned shape (M9.1 acceptance)', ()
     expect(body.data.agent.owner).toBe('林敏') // display_name, not the raw 'u1'
   })
 
+  it('availability is derived from the kind: legacy kinds read offline even when stored online', async () => {
+    const { agentId } = await seedAgent({ kind: 'codex', availability: 'online' })
+    const res = await app.request(`/api/v1/agents/${agentId}`)
+    const body = (await res.json()) as { data: { agent: { availability: string } } }
+    expect(body.data.agent.availability).toBe('offline')
+
+    const supported = await seedAgent({ kind: 'openclaw', availability: 'offline' })
+    const res2 = await app.request(`/api/v1/agents/${supported.agentId}`)
+    const body2 = (await res2.json()) as { data: { agent: { availability: string } } }
+    expect(body2.data.agent.availability).toBe('online')
+  })
+
   it('400s on a malformed agent id', async () => {
     const res = await app.request('/api/v1/agents/not-a-uuid')
     expect(res.status).toBe(400)
@@ -280,12 +313,50 @@ describe('GET /api/v1/agents — list (design-aligned shape)', () => {
 
     const seeded = body.data.agents.find((a) => a.id === agentId)
     expect(seeded).toBeDefined()
-    // The list emits the same design shape as the detail route.
+    // The list emits the same shape as the detail route.
     for (const field of DESIGN_FIELDS) {
       expect(seeded).toHaveProperty(field)
     }
+    for (const field of REMOVED_FIELDS) {
+      expect(seeded).not.toHaveProperty(field)
+    }
     expect(seeded!.summary).toBe('阅读论文并抽取核心论点、方法、可复现实验清单。')
     expect(seeded!.owner).toBe('林敏')
+  })
+})
+
+describe('POST /api/v1/agents — kind 白名单', () => {
+  it('rejects kinds without an adapter (400) and the legacy prompt/remote kinds', async () => {
+    for (const kind of ['codex', 'qwen', 'gemini', 'prompt', 'remote', 'nope']) {
+      const res = await app.request('/api/v1/agents', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: `x-${kind}`, kind }),
+      })
+      expect(res.status, kind).toBe(400)
+    }
+  })
+
+  it('creates a claude agent without daemon/executable fields', async () => {
+    const workspaceId = randomUUID()
+    await runQuery(
+      `INSERT INTO workspaces (id, name, description, owner_user_id, status, quota, glyph)
+       VALUES ($1, 'ws-create', NULL, NULL, 'active', '{}'::jsonb, 'W')`,
+      [workspaceId],
+    )
+    seededWorkspaceIds.push(workspaceId)
+    const res = await app.request('/api/v1/agents', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'created-claude', kind: 'claude', workspaceId }),
+    })
+    expect(res.status).toBe(200)
+    const id = ((await res.json()) as { data: { id: string } }).data.id
+    const get = await app.request(`/api/v1/agents/${id}`)
+    const agent = ((await get.json()) as { data: { agent: Record<string, unknown> } }).data.agent
+    expect(agent.kind).toBe('claude')
+    expect(agent.availability).toBe('online')
+    expect(agent.capability).toMatchObject({ summary: '', tags: [] })
   })
 })
 

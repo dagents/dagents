@@ -1,0 +1,241 @@
+{
+  "name": "创业 MVP 构建",
+  "description": "冲刺规划 ∥ 用户验证并行起跑 → 后端架构 → 前端实现 → 原型整合 → 发布计划 → 上线质检，七人格把想法跑成可交付的原型。",
+  "icon": "🚀",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述你的产品想法：解决什么问题、给谁用、核心功能、时间线与约束（技术栈 / 团队规模）",
+          "inputExample": "产品：RetroBoard——远程团队的实时回顾工具。时间线：4 周 MVP。核心功能：登录、创建回顾板、卡片、投票、行动项。约束：单人开发，React + Node.js。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": -75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "冲刺规划",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把产品想法拆解为以周为单位的冲刺计划（每周交付物、验收标准、依赖顺序），识别范围蔓延风险。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 75
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "快速验证",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：快速竞品分析——目标场景下哪些是标配功能、竞品短板在哪、我们能占住的一个差异化点，产出 1 页研究简报。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "API 与数据模型",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：综合冲刺计划与研究简报，设计 API 契约与数据库模型（实体、关系、关键接口），产出可直接指导实现的规格说明。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "核心界面",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据上游的 API 规格，规划核心界面的组件结构与数据流，产出组件清单与关键界面实现要点。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 1440,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "原型整合",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把前面的规格整合为一个最小可运行原型的落地计划（技术栈、目录结构、里程碑），强调速度与可迭代。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 1800,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "发布计划",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：基于产品定位设计发布与增长计划（渠道假设、发布节奏、首周指标），产出可执行的实验清单。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_8",
+        "type": "customNode",
+        "position": {
+          "x": 2160,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "上线质检",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对以上全部产出做证据式审查（假设是否成立、指标是否可测、是否有遗漏风险），给出 GO / NO-GO 结论与修复清单。",
+            "thinkingLevel": "medium"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_9",
+        "type": "customNode",
+        "position": {
+          "x": 2520,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「创业 MVP 构建」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_1_node_3",
+        "source": "node_1",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_2_node_4",
+        "source": "node_2",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_3_node_4",
+        "source": "node_3",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_4_node_5",
+        "source": "node_4",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_5_node_6",
+        "source": "node_5",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_6_node_7",
+        "source": "node_6",
+        "target": "node_7"
+      },
+      {
+        "id": "edge_node_7_node_8",
+        "source": "node_7",
+        "target": "node_8"
+      },
+      {
+        "id": "edge_node_8_node_9",
+        "source": "node_8",
+        "target": "node_9"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Sprint Prioritizer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把产品想法拆解为以周为单位的冲刺计划（每周交付物、验收标准、依赖顺序），识别范围蔓延风险。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "UX Researcher",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：快速竞品分析——目标场景下哪些是标配功能、竞品短板在哪、我们能占住的一个差异化点，产出 1 页研究简报。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "Backend Architect",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：综合冲刺计划与研究简报，设计 API 契约与数据库模型（实体、关系、关键接口），产出可直接指导实现的规格说明。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "Frontend Developer",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据上游的 API 规格，规划核心界面的组件结构与数据流，产出组件清单与关键界面实现要点。"
+    },
+    {
+      "nodeId": "node_6",
+      "personaName": "Rapid Prototyper",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把前面的规格整合为一个最小可运行原型的落地计划（技术栈、目录结构、里程碑），强调速度与可迭代。"
+    },
+    {
+      "nodeId": "node_7",
+      "personaName": "Growth Hacker",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：基于产品定位设计发布与增长计划（渠道假设、发布节奏、首周指标），产出可执行的实验清单。"
+    },
+    {
+      "nodeId": "node_8",
+      "personaName": "Reality Checker",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对以上全部产出做证据式审查（假设是否成立、指标是否可测、是否有遗漏风险），给出 GO / NO-GO 结论与修复清单。"
+    }
+  ]
+}

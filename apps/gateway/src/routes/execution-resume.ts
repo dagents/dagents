@@ -4,7 +4,9 @@ import { randomUUID } from 'node:crypto'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { ok, fail, UUID_RE } from '../lib/http.js'
-import { getCheckpoint } from '../repositories/run-checkpoints.repo.js'
+import { getCheckpoint, convergeExpiredAwaitingRun } from '../repositories/run-checkpoints.repo.js'
+import { notifyRunFinished } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import { hasJournalRows } from '../repositories/run-node-journal.repo.js'
 import {
   buildResumeSeed,
@@ -211,7 +213,15 @@ runResumeRoutes.post('/runs/:runId/answer', async (c) => {
   }
   const deadline = new Date(ckpt.awaiting.deadlineAt).getTime()
   if (Number.isFinite(deadline) && Date.now() > deadline) {
-    return fail(c, 409, 'awaiting deadline passed — run must be resumed or rerun', { runId })
+    // 应答窗已过：先自愈收敛（runs → failed + checkpoint → terminal，boot
+    // sweep 同款语义），再如实 409——此前只回 409 不收敛，长活网关上用户
+    // 会无限期卡在「待输入」（answer 永远 409，resume 又只认 resumable 态）。
+    await convergeExpiredAwaitingRun(runId)
+    // 收敛是终态：发完成通知 + 站外事件（与 awaiting-reaper 同款收尾）
+    notifyRunFinished({ runId, flowId: ckpt.flow_id, status: 'failed' })
+    emitRunEvent(runId, 'run.finished')
+    log.warn('awaiting deadline passed — converged to failed', { runId })
+    return fail(c, 409, '应答窗口已超时，本次运行已收敛为失败——请重新运行该工作流', { runId })
   }
 
   const flow = await loadFlow(ckpt.flow_id)

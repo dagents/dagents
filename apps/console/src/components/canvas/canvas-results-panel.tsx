@@ -16,7 +16,6 @@
  * DOM 类名（.canvas-results-panel 等）原样保留 —— e2e 选择器契约不变。
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import Link from 'next/link'
 import { Icon, type IconName } from '@/components/icon'
 import { detectRefusal } from '@/lib/refusal-detect'
 import type { RunNodeSpan } from '@/lib/node-spans'
@@ -31,10 +30,10 @@ import type { DeliverableItem } from '@dagents/contracts'
 import { buildTraceFromSpans, type RunTraceModel } from '@/lib/run-trace-model'
 import { CanvasTraceView } from '@/components/canvas/canvas-trace-view'
 import type { RunLiveMode } from '@/lib/use-run-live'
-import { terminalHrefForDir } from '@/lib/terminal-links'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
-import { dualBasisTokens } from '@/lib/run-tokens'
+import { dualBasisTokens, runFreshCost } from '@/lib/run-tokens'
+import { formatUsdPrecise } from '@/lib/usage-summary'
 import './canvas-results.css'
 
 /** 页面 runState 的共享联合（页面 useState 与本组件 props 同一形状）。
@@ -80,8 +79,6 @@ export interface CanvasResultsPanelProps {
   runLive: { mode: RunLiveMode; sections: TerminalSection[]; trace: RunTraceModel | null }
   /** 运行中插话能力位（node-spans inputSupported）。 */
   inputSupported: boolean
-  /** 失败深链终端的目录锚（本会话发起或旁观回传），null 不渲染入口。 */
-  terminalDirId: string | null
   resumeInfo: CanvasResumeInfo | null
   awaitingInfo: CanvasAwaitingInfo | null
   /** 谱系继承累计 token（R2.3 双口径）：null = 根运行（不渲染双口径行）。 */
@@ -507,7 +504,6 @@ export function CanvasResultsPanel({
   deliverables,
   runLive,
   inputSupported,
-  terminalDirId,
   resumeInfo,
   awaitingInfo,
   lineageTokens = null,
@@ -614,7 +610,15 @@ export function CanvasResultsPanel({
       }
     }
     const fmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+    // 本次新增成本（案例盈利轮）：非 cached 节点的 cost 合计；未计价如实标注
+    const freshCost = runFreshCost(latestSpans)
     return {
+      cost: freshCost
+        ? freshCost.unpriced
+          ? '未计价'
+          : formatUsdPrecise(freshCost.cost)
+        : null,
+      costUnpriced: freshCost?.unpriced ?? false,
       duration:
         totalMs != null && totalMs > 0
           ? totalMs >= 100_000
@@ -701,6 +705,22 @@ export function CanvasResultsPanel({
             <>
               <span className='canvas-results-meta-sep'>·</span>
               <span className='canvas-results-meta-num tnum'>{runSummary.tokens}</span>
+            </>
+          ) : null}
+          {runSummary.cost ? (
+            <>
+              <span className='canvas-results-meta-sep'>·</span>
+              <span
+                className={`canvas-results-meta-num tnum${runSummary.costUnpriced ? ' unpriced' : ''}`}
+                data-testid="results-cost"
+                title={
+                  runSummary.costUnpriced
+                    ? t('有 token 用量但单价未知')
+                    : t('本次新增成本（不含复用的缓存节点）')
+                }
+              >
+                {runSummary.costUnpriced ? t(runSummary.cost) : runSummary.cost}
+              </span>
             </>
           ) : null}
           {runSummary.dual && runSummary.dual.inherited > 0 ? (
@@ -803,17 +823,6 @@ export function CanvasResultsPanel({
                 {t('全新重跑')}
               </button>
             </>
-          ) : null}
-          {/* 双锚点 P1（2026-09-19）：失败 + 目录锚 → 深链终端排查；
-              本会话发起用输入面板目录，旁观 run 用 node-spans 回传锚；
-              解析不到目录不渲染（不回落主目录）。 */}
-          {runState === 'failed' && terminalDirId ? (
-            <Link
-              href={terminalHrefForDir(terminalDirId)}
-              className='canvas-results-rerun'
-            >
-              {t('在项目目录打开终端')}
-            </Link>
           ) : null}
           </span>
         </div>

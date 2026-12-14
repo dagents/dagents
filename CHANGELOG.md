@@ -8,6 +8,146 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **节点思考档位：单期 18.6 → 7.0 分钟，三路吞吐 8.8 → 17.4 份 / 小时（2026-12-14，案例盈利轮 R9；逐轮记录 `docs/case-profit.md`）** —
+  吞吐 = 并行路数 ÷ 单期周期。R8 量了并行，没动单期周期。动模板前先量：同一件约 600 字的写作任务让 CLI 用各档各跑一遍，
+  运行时缺省档 268 秒、2.8 万输出 token（还报了错），`medium` 22 秒 / 2.0 千——案例里的写作与核查要的是读材料、下判断、
+  改字句，缺省档是纯浪费。适配器早就能传 `--effort`，只是节点传不进去。
+  - LLM 与 Agent（CLI）节点新增输入 `thinkingLevel`（default / low / medium / high / xhigh / max）：节点 → `llmClient.chat` /
+    `chatStream` → 网关 CLI 客户端 → 适配器 `--effort`；default 与缺席都不传（运行时默认）；写错的值在节点处失败，不静默忽略。
+    画布检查器里是下拉（注册表驱动）；HTTP 路径不读这个字段。
+  - 案例模板 `case-weekly-deliverable` 三个 Agent 阶段设为 `medium`。
+  - 实测（开发库，真实 CLI，同三题三路并行）：单期 20.4 / 17.4 / 17.9 → 4.1 / 10.4 / 6.5 分钟，批次墙钟 20.4 → 10.4 分钟，
+    **吞吐 8.8 → 17.4 份 / 小时**；每份 $3.78 → $2.00；3 / 3。核查质量在线（逐条断言回溯一手来源原文，抓出稿子里编造的
+    「约 50 人团队」）。
+- **CLI 撞到模型侧限流时等待重跑，整期不再作废（2026-12-14，案例盈利轮 R9）** —
+  八个选题同秒 8 路实测：14.4 分钟墙钟出 7 份（29.3 份 / 小时），败的一期在调研阶段 398 秒后被模型代理以 HTTP 429 / [1302]
+  （账户速率限制）拒绝——CLI 自己重试几次后放弃，错误冒到节点，整期作废。并行的真实上限是**模型账户的限速**，不是本机闸门
+  （8 路只用到 CLI 进程闸的一半）。HTTP 路径早有 `fetch-retry`，这是 CLI 路径的对应物。
+  - `lib/cli-rate-limit-retry.ts`：只认限流（429 / 速率限制 / overloaded），超时、鉴权、配置错误不重试；预算有限
+    （`DAGENTS_CLI_RATE_LIMIT_RETRIES` 缺省 3，设 0 关闭），20 秒起指数退避（`DAGENTS_CLI_RATE_LIMIT_BACKOFF_MS`）、
+    单次封顶 120 秒。
+  - `routes/workflow-clients.ts`：CLI 客户端外包一层重跑装饰器——`chat` 整段重跑，正文取成功那次，**失败那次的用量累进
+    最终账单**（白花的 token 不丢账）；预算用尽上抛最后一次的错误，错误上挂的用量是全量；`chatStream` 只在还没吐出任何增量
+    前重跑（已 yield 后重跑会重复输出）；等待期间外部取消立即中断；过程流留一行「模型侧限流（429）：N 秒后重试」，
+    `/metrics` 计数 `dagents_cli_rate_limit_retries_total`。
+  - 实测（同八题、同秒 8 路，带重跑）：**8 / 8**，17.7 分钟墙钟，27.2 份 / 小时，每份 $1.72。终局 429 出现 3 次（调研 2 次、
+    撰稿 1 次），每次等 18–22 秒后一次重跑就成功，白烧 $0.45；其中一期的撰稿阶段第一步就被拒——没有重跑的话 25 秒的撰稿
+    死在门口，前面几分钟的调研全白做。两批撞限流的轻重不同，折成「份 / 小时」C 略低于 B（27.2 对 29.3）；各一批八期，
+    不能据此说重跑拉低吞吐。
+- **开源提效：吞吐与单份产出第一次有了读数（2026-12-14，案例盈利轮 R8；章程 `docs/case-profit.md`）** —
+  用户校正：利润的主杠杆是开源提效，不是节流。此前章程只定了成本 / 成品率 / 值守三个量，R2–R7 六轮里五轮在降成本；
+  R7 每份便宜了 46%，单路吞吐却从 4.2 掉到 3.3 份 / 小时，单份产出没变。
+  - 章程：进化函数扩成五个量，**吞吐**（成品数 / 小时）与**单份产出**（一期交几件）在前，成本 / 成品率 / 值守降为护栏；
+    写明「护栏变好而吞吐或单份产出变差的改动不算进步」。
+  - 案例模板 `case-weekly-deliverable` 加两个确定性节点「证据清单」「核查报告」：证据清单从调研产出的第一个 Markdown
+    标题切到文末（跳过开头 3–5 千字符的抓取过程记录）；核查报告取最后一个「核查说明」节（括号写坏也算，其后若又出现
+    「【…】」标题即到边界），标题统一成「# 核查报告」。找不到标记就原样返回。零模型成本；`run.output` 仍是终稿。
+  - 实测（开发库，真实 CLI，三个不同选题同时起跑）：**吞吐 8.8 份 / 小时**（串行 3.3–4.2），3 / 3 完成，单期
+    17.4 / 17.9 / 20.4 分钟——落在串行区间内，没有因并发变慢；**单份产出 1 件 → 3 件**（终稿 1.1–1.6 千字符 +
+    证据清单 5.2–6.0 千 + 核查报告 3.8–4.6 千）。核查质量在线（0 处改动 / 16 条断言 7 处词句级精确化 / 逐条通过）。
+  - `scripts/case-issue.sh`：`run` 可带选题；`report` 增加吞吐（批次墙钟折份 / 小时）与单份产出（三件各自的字符数）。
+- **案例模板的核查阶段接入调研证据清单（2026-12-14，案例盈利轮 R7；逐轮记录 `docs/case-profit.md`）** —
+  R5 两期实测核查占 65%–79% 的花销。逐事件回读基期的核对过程，根因不在核查深度，在于核查员拿不到调研员的证据清单：
+  流程是一条直线，它只收到稿件和一张只有来源名称、没有链接的对照表，工作目录是空的，于是把调研重做一遍
+  （第 2 期 30 次工具调用里 16 次重新搜索、10 次翻空目录，重读 430 万缓存 token）。
+  - 模板 `case-weekly-deliverable` 加一条边 `调研取证 → 事实核查`（边序在 `撰稿 → 事实核查` 之前：合并输入 =
+    证据清单在前、稿件在后）；核查指令写明材料都在输入里、工作目录没有证据文件、直接抓清单给出的链接不重新搜索，
+    回溯一手来源优先花在可信度非「高」、未逐字核验、带精确数字、被多条断言共用的来源上。不换模型、不砍核查深度、
+    不动引擎。画布上核查及其后的节点下移一行，给两路汇入留位置。
+  - 实测（开发库，真实 CLI，基线与 R7 各两期、同一份选题）：每份 $7.18 → $3.89（−46%）；核查 $5.29 → $1.42
+    （−73%），份额 74% → 36%；抓取来源约 28 / 55 次 → 4 / 6 次；两期各改 4 / 3 处，其中抓出调研清单自己标
+    「已核验」却合并错两个案例的一处。整期耗时未改善（均值 14.3 → 18.3 分钟，变慢的是未改动的调研与撰稿阶段）。
+  - `scripts/case-issue.sh`：整期案例的复现命令（`instantiate` → `run` → `wait` → `report`，全走网关 API）——
+    此前每轮都是手工拼命令起跑。
+- **入站 Webhook 起跑前护栏：重复投递只起跑一次 + 每钩子限流（2026-12-14，案例盈利轮 R6）** —
+  外部系统的投递是 at-least-once：超时重试、并行重发都会让同一个事件 POST 好几次，每次重复都是
+  一轮完整的 CLI 运行（重复交付 + 成倍成本）。
+  - `lib/webhook-guard.ts`：带投递标识的请求（`Idempotency-Key`，或 GitHub / GitLab 的 delivery 头）
+    在窗口内（1 小时，进程内、有界）重复到达 → `202 { runId, replayed: true }`，不再起跑；并发到达的
+    同一投递汇到同一次起跑；起跑被运行门拒绝不留幂等痕迹（下一次重试是真正的重试）。
+  - 限流：每个钩子每分钟至多 `DAGENTS_WEBHOOK_RATE_PER_MINUTE`（默认 30，0 = 关闭）次起跑，超出 →
+    429 + `Retry-After`；回放不占额度。指标 `dagents_webhook_replays_total`。
+  - 控制台「Webhook」对话框的 curl 示例带上 `Idempotency-Key`，并说明重复投递保护。
+  - 未做：按钩子可选的 HMAC 签名校验（见 `docs/background-workflows.md` 已知取舍）。
+  - 顺带补齐 17 号 e2e 对第 20 个内置模板（案例模板）的目录 / 分类断言。
+- **案例账本：成品率 / 总花销 / 单位成品成本 / 浪费（2026-12-14，案例盈利轮 R5；章程 `docs/case-profit.md`）** —
+  R2 之后每次运行的成本可测，但「这条流水线出了几份、花了多少、每份多少钱、浪费了多少」仍要导出 `/runs` 行手算。
+  - `repositories/flow-economics.repo.ts` 口径单源：成品 = `completed` 的运行；成品率 = 成品 ÷ **已结束**运行（在途不计分母）；
+    总花销 = 已结束运行的账单（`usage_events`）之和，失败照算；单位成品成本 = 总花销 ÷ 成品数（没有成品 = null）；
+    浪费 = 非成品运行的花销；有未计价的运行时 `priced=false`（成本是下限）。试运行排除。
+  - 两个读面同一把尺子：`POST /api/v1/runs/summary` 每行新增 `economics`（流程卡片面「成品率 · 每份成本」），
+    `GET /api/v1/workflows/:id/analytics` 新增 `economics`（展开区「案例账本」明细，运行收尾即刷新）。
+  - 控制台：成品率低于一半按警示色；未计价时单位成本带「≥」并点名；在途运行单独说明。
+- **案例模板 `case-weekly-deliverable`「实证稿件 · 周更」**（`category: content`）——进化函数的参考案例：
+  调研取证（Trend Researcher）→ 撰稿（Content Creator）→ 事实核查（Research Synthesist）→ **交付整理**
+  （确定性 `customFunction`，`finalOutput`——`run.output` 是剪干净的终稿）→ 交付回复；三个人格都在内置库，
+  开箱不降级。内置模板合计 20 个。
+  - 「交付整理」来自真机首期的发现：核查员的输出是 2 万字符的工作全文（过程叙述 + 两版稿子 + 核查说明），
+    交付前要人工剪裁。约定「【终稿全文】/【核查说明】」标题分段，整形节点取最后一个终稿段；没有标记则原样返回。
+- **准时：调度唤醒补跑与重叠保护（2026-12-14，案例盈利轮 R4；真相源 `docs/background-workflows.md`）** —
+  本机产品电脑会休眠：合盖过一夜，早上那次触发迟到超过宽限窗就被记成「停机期间错过，不补跑」，
+  对按周期交付意味着那一期静默漏发；另一头，慢流程配高频 cron 会堆出并行的重复交付与双倍成本。
+  - 调度新增两条**交付策略**（迁移 `1720000113000`，`flow_schedules.catch_up` / `overlap`）：
+    `catchUp=run_once` 恢复后补跑**一次**（距原定时刻 7 天内；游标从「现在」推进，中间错过的时刻合并成
+    这一次）；`overlap=skip` 上一轮 run 仍在进行（`pending` / `running` / `awaiting_input`）则本次只推进
+    游标。准点触发与补跑一视同仁；上一轮结束后下一次到点自然放行。
+  - `last_status` 扩到五值：新增 `catch_up`（`last_error` 带原定时刻与迟到分钟数）与 `skipped_overlap`
+    （与「停机错过」的 `skipped` 分开——对交付者是两种处置）；没起跑的触发保留上一次真正起跑的
+    `last_run_id`。指标 `dagents_scheduler_fires_total{outcome}` 新增 `catch_up`。
+  - 控制台「定时」对话框：表单新增「交付策略」两个开关；清单行对非缺省策略出标签（错过补跑 / 允许并行），
+    上次触发如实区分补跑 / 停机错过 / 上一轮仍在进行。
+- **出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3；真相源 `docs/background-workflows.md`）** —
+  此前 run 的完成 / 失败 / 待输入只有进程内 WS 帧一个出口，且只有「画布正开着并旁观这个 run」的
+  浏览器才会把它变成桌面通知：定时 / Webhook 触发的运行没人看就是静默的。
+  - **应用内**：通知链从画布页移到应用壳（`lib/use-run-event-notifications.ts`，通配订阅收**任何** run 的帧）；
+    `awaiting_input` 同样通知（此前归为「非终态」零通知）。只要应用开着，停在列表页、窗口在后台都会说话。
+  - **应用外**：`lib/run-events-webhook.ts` —— 设了 `DAGENTS_RUN_WEBHOOK_URL` 时，`run.finished` /
+    `run.awaiting_input` / `schedule.failed_to_start`（定时触发被运行门拒绝 / 预检失败）各 POST 一条 JSON；
+    载荷在落库之后组装（状态 / `stopReason` / 来源 / 耗时 / `cost`·`priced`·`tokens` / 首个失败节点错误 /
+    产出预览）；可选 HMAC-SHA256 签名（`DAGENTS_RUN_WEBHOOK_SECRET`）；fire-and-forget，网络错误 / 5xx /
+    429 重试一次；试运行与 superseded 不发。指标 `dagents_run_events_total{event, result}`。
+  - **应答窗超时的运行期收敛**：`lib/awaiting-reaper.ts` 每分钟把挂起超过 `HUMAN_INPUT_CHECKPOINT_TIMEOUT_MS`
+    仍无人应答的 run 收敛为 failed（挂起节点 span 标注「应答窗口超时…」）并通知——此前只有「有人来应答」
+    与「网关重启」两个收敛点，长活网关上会永远停在「待输入」。
+  - 设置 → 通知 →「站外通知」：出口状态（目标 host、是否签名）+「发送测试事件」
+    （`GET /api/v1/run-events/config`、`POST /api/v1/run-events/test`）。
+- **成本记账接通生产（2026-12-14，案例盈利轮 R2；进化函数见 `docs/case-profit.md`）** — 此前价格表 `pricing.ts` 与
+  `computeCost()` 只有单测调用：全库 1382 条用量记录 0 条计价、`runs.cost` 恒 0。
+  - 计价单源 `priceModelUsage`：优先级 `DAGENTS_PRICE_OVERRIDES` 覆写 → **CLI 上报的厂商金额**（claude 结果帧
+    `modelUsage[model].costUSD`，适配器经 `TokenUsage.costUsd` 透传）→ 内置价格表（含缓存读 / 写档位，快照日期 /
+    `[1m]` 窗口 / 厂商前缀归一）→ 都没有才 `priced=false`（不造假）。
+  - 用量对象升级：`ITokenUsage` 新增 `cacheReadTokens` / `cacheWriteTokens` / `cost` / `models`（按真实模型的明细 +
+    `basis` 来源）；加总单源 `@dagents/workflow` 的 `addTokenUsage`（任一有 token 的一侧未计价 → 整体未计价）。
+    CLI 路径的 `resolvedModel` 是真实主模型（此前是合成名 `cli:<kind>`）。
+  - 引擎把宿主上报的 `usage.cost` 落 `IExecutedNode.cost`（成功与失败节点）；`run_node_spans.cost` 实写。
+  - `GET /api/v1/runs` 行新增 `cost` / `priced` / `tokens`（`usage_events` 按 run 聚合；无记账行 = null）；
+    全局运行页「耗时 / 成本」列与画布结果面板摘要行显示单次运行成本，未计价如实标注。
+  - `scripts/case-baseline.sh`：真实 CLI 跑微缩案例并核对成本落账全链。
+- **i18n 词典卫生护栏**（2026-11-30 重构收尾走查）— `apps/console/src/i18n/__tests__/dict-hygiene.test.ts`：
+  §0 每个词典文件都登记在测试里；§1 同一个 key 不出现在两个 en 词典（词典 spread 合并、同名键静默覆盖——
+  实测 15 个键带着互相冲突的译文互相覆盖：「启用」被 settings 的 Enabled 盖掉 agents 的 Enable、动作按钮读起来像状态，
+  「思考」被 Thinking 盖掉，「失败」变小写 failed）；§2 每个词条都有字面量消费面（删功能连词条一起删）。
+- **画布节点说明按语言显示** — 引擎注册表的 `description` 是面向开发者的中英混排文案，此前原样上屏（中文界面里
+  节点卡写着 "Entry point of an agent flow"）。`registry/node-spec.ts` 新增 `NODE_DESCRIPTIONS`（自然键），
+  节点卡 / 节点面板 / 面板检索走 `t()`；引擎 HumanInput 节点说明里过期的 "answer in the chat" 同步改为 run panel。
+- **后台工作流（2026-11-29，真相源 `docs/background-workflows.md`）** — 让流程在没人盯着时也能起跑，并回答「现在有什么在跑」：
+  - **定时触发**：流程级 cron 调度（新表 `flow_schedules`；游标 `next_run_at` 由 `croner` 推算）。
+    调度器 `lib/scheduler.ts` 每 30s tick，读到 → 原子认领（`UPDATE … WHERE next_run_at = $expected`）→ 起跑 → 记结果；
+    重启不丢游标，停机期间错过的不补跑，被运行门拒绝的如实记 `failed`。API：`GET/POST /workflows/:id/schedules`、
+    `PATCH/DELETE /schedules/:id`、`POST /schedules/preview`。画布工具栏「定时」对话框（实时预览未来 5 次触发）。
+  - **Webhook 触发**：每流程一个入站钩子（新表 `flow_webhooks`，只存 token 的 sha-256，明文仅创建/轮换时返回一次）。
+    `POST /api/v1/hooks/<token>` → 202 `{ runId }`；未知 token 404、停用 409、请求体 >64KB 413，运行门裁决原样透传。
+    画布工具栏「Webhook」对话框（启停 / 轮换 / 复制 curl 示例）。
+  - **全局运行页 `/runs`**（回归主导航「运行」，带运行中角标）：跨流程运行列表——状态分组 / 来源 / 流程筛选、
+    「加载更多」分页、行内 打开·去应答·续跑·重跑·取消；WS 通配订阅（`runId: '*'`）实时刷新 + 10s 轮询兜底。
+  - **触发源与手动运行同一道门**：调度 / Webhook 经进程内 `app.request()` 打到 `POST /workflows/:id/run?async=1`，
+    请求头带本进程随机口令（`lib/run-triggers.ts`）——运行入口据此把 `runs.source` 记为 `schedule` / `webhook`，
+    外部伪造同样的头一律按手动运行处理。
+  - `GET /api/v1/runs` 扩展：`status` 支持逗号分隔的九态、`source` 词表加 `schedule` / `webhook`（`source=all` 不过滤）、
+    `offset` 分页 + 信封 `hasMore`、行内透出 `stopReason`；新增 `GET /api/v1/runs/stats`（运行中 / 待输入水位）。
+  - WS：起跑与挂起也发 `run-updated` 帧（不进完成 claim）；网关优雅停机前发 `gateway-shutdown` 关门帧。
+  - 指标 `dagents_scheduler_fires_total{outcome}` / `dagents_webhook_requests_total{status}`；
+    环境变量 `DAGENTS_SCHEDULER_DISABLED` / `DAGENTS_SCHEDULER_TICK_MS`。迁移 `1720000112000-flow-schedules-and-webhooks.ts`。
 - **zcode-borrow 验收遗留项清偿（2026-10-08，验收报告「建议后续」#2–#6）** —
   - AC-R2-3 端到端复验通过并固化为常驻测试 `gateway __tests__/warm-cache-lineage-tokens.test.ts`
     （断言经 `@dagents/workflow` dist 引擎消费段，兼作 src↔dist 漂移门禁）——R2 升级整体通过，十项全过。
@@ -207,7 +347,7 @@ All notable changes to Dagents are documented here. The format follows
     Inspector/无时间戳降级四景）；顺手修正存量过期用例 OT-02a（`.rti-done` 已于 2026-09-20 裁决移除，
     spec 未同步——改为断言结束态无底栏 + 标题行重跑）。
 
-- **终端双锚点全家桶（P0/P1/P2/P4）** — 设计 `docs/design-terminal-anchors.md` 剩余四项落地：
+- **终端双锚点全家桶（P0/P1/P2/P4）** — 设计 `docs/design-terminal-anchors.md`（已归档至 `docs/archive/removed-2026-11/`） 剩余四项落地：
   - **P0 运行→目录数据链**：runs 表新增 `directory_id`（迁移 1720000097000），四个写入点
     （画布直跑/异步先行行/chat 继承/续跑回流）与两个读点（GET /runs、node-spans）全线打通；
     断点续跑的 `originalDirectoryId()` 收口改读列（原 envelope 读取是无写入方的假设）。
@@ -228,7 +368,7 @@ All notable changes to Dagents are documented here. The format follows
   （三入口显式 finish，清扫器对漏报/网关重启兜底收敛）。断点续跑/HumanInput
   应答同 runId 重开条目，replay 里的 runEnd 成为阶段边界。协议契约
   `@dagents/contracts/run-live.ts`（shell.ts 姊妹篇）；404 时 console 诚实回退
-  node-spans 轮询渲染（DB 路径永远在）。设计：`docs/design-terminal-anchors.md` P3。
+  node-spans 轮询渲染（DB 路径永远在）。设计：`docs/design-terminal-anchors.md`（已归档至 `docs/archive/removed-2026-11/`） P3。
 
 - **Browser terminal (`/terminal`)** — a real shell in the console, not an
   agent relaying commands: the gateway spawns the user's `$SHELL` on a true
@@ -252,6 +392,54 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Fixed
 
+- **模板变量的匹配式是平方级的**（2026-12-14）：`{{path}}` 的正则写作 `[^}]+`，遇上一长串 `{{{{…` 时每个起点都要吃到串尾
+  再回溯——本机实测 4 万个 `{` 0.8 秒，Webhook 请求体上限 64 KB 全是 `{` 时 3 秒。解析后的 prompt 里带着 Webhook 请求体与
+  上游节点的产出（抓回的网页、模型输出），占位符复扫在每个 LLM 节点上都同步跑一遍，期间网关事件循环卡住。改成
+  `[^{}]+`（线性，20 万个 `{` 0.2 毫秒），匹配式收成 `@dagents/workflow` 的 `hasTemplateVar` / `matchTemplateVars` 单源，
+  网关、画布、试运行桩里各写一份的七处正则全部改用（不导出正则对象——带 g 标志的实例有 lastIndex 状态，共享会串场）。
+  行为差异只在路径里带左花括号的写法：`{{a{b}}` 按字面量保留（原先也解析不出东西），`{{{a}}}` 的内层现在会被解析。
+  同批把两份 mock 桩（e2e :4010 与画布试运行）的单次等待封顶 30 秒——时长来自请求体里的脚本。这两类是 PR #21 的代码
+  扫描在 main 既有代码上报出的告警，不是这次重构引入的。
+- **案例终稿的标题是真标题**（2026-12-14，案例盈利轮 R9）：撰稿员偶尔把「标题 / 导语 / 正文 / 结语」这些结构名称直接写成
+  Markdown 标题（medium 档首批三份里有一份：`## 标题`、`## 导语`、`## 正文`、`## 结语`）。两处一起修：撰稿指令写明稿子要能
+  直接发出、标题与小标题说内容；「交付整理」节点把这类骨架标题清掉（`标题` 下方的加粗行提升为二级标题）。修后两批 15 份终稿
+  残留 0 处。
+- **画布检查器的思考档位下拉对旧流程显示「运行时默认」**（2026-12-14，案例盈利轮 R9）：R9 之前建的流程，节点里没有
+  `thinkingLevel` 键，运行时按默认档执行——下拉此前停在和漏填一样的「请选择」。静态清单里明确给出 `default` 项的下拉，空值按
+  `default` 显示（只管显示，不回写数据）；没有 `default` 项的清单不变。
+- **产出清单读不出确定性节点的输出**（2026-12-14，案例盈利轮 R8）：customFunction 节点把非对象返回值包成 `{ value }`，
+  而 `extractDeliverableText` 只认 `text` / `content`——产出行没有预览，展开与下载都是带转义的 JSON。自 R5 加
+  「交付整理」起，案例终稿在清单里就是这样显示的。现在「仅此一个键」的 `{ value }` 包装按正文直出；节点自己返回的
+  `{ value, … }` 多字段对象仍走 JSON 兜底，不被截成只剩 value。
+- **`restart-gateway.sh` 在 console 就绪前静默退出**（2026-12-14）：等待循环里 `CODE=$(curl …)` 在 console 还在编译时
+  连不上、以非零退出，`set -e` 让脚本当场结束——「Console 就绪」与收尾提示从不打印（后台进程其实已经起着）。
+  给这次命令替换兜 `|| true`。
+- **用量 2 倍记账**（2026-12-14）：`aggregateExecutedNodesUsage` 对双命名计数器（`inputTokens` 与 `prompt_tokens`，值相同）
+  逐键相加——CLI run 的账单恰为真实用量的 2 倍（实测 span 合计 16.6 万，账单 33.3 万）。改为任一命名取值，落库形状单一 camelCase。
+- **续跑 / 应答 / 再挂起的执行段一条账都没记**（2026-12-14）：`resume-execution.ts` 把 rollup 包装对象当 usage 传，
+  `hasTokens` 恒假。修正为每个执行段各记一条；`runs.cost` 由「后段覆盖前段」改为按执行段累加。
+- PlatformAgent 工具循环的用量累加丢掉 `inputTokens` / `outputTokens` 双命名键（第二次调用起结果面板徽章读不到）；
+  LLM 节点契约修复重试的第二次调用覆盖第一次的用量（少记一次调用）——两处改走 `addTokenUsage`。
+- **重构收尾走查（2026-11-30，设计师 + 项目经理视角）** — 大重构之后逐页截图走查（空态 / 有数据 / 英文 / 深色 / 移动端）
+  逮出的界面缺陷：
+  - 设置页分组标题没有间距：shell.css 的 `.settings-grp:first-child` 意在只让第一组贴顶，但每个分组各包一层 div、组组都是
+    first-child，「密钥」「治理」与上一组末项挤成一行，层级读不出来。改为 `.settings-nav > div:first-child .settings-grp`。
+  - 窄屏（≤860px）设置页整体不可用：settings.css 的 `.settings-layout { grid-template-columns: 200px 1fr }` 晚于 shell.css
+    加载、盖掉了它的窄屏媒体查询，两列布局在手机上把 tab 压成一字一行、内容顶出视口。settings.css 自带单列媒体查询，
+    右列改 `minmax(0, 1fr)` 不让宽表格撑破网格。
+  - 窄屏汉堡按钮 fixed 悬浮，压在各页第一行（scope tabs / 画布标题）上；壳改纵向、按钮进文档流占一行。
+  - 画布顶栏按钮在窄屏被均分压成一字一行（「另存为模板」竖排）、流程标题被挤到 0 宽：按钮不收缩不折行、靠横向滚动；
+    ≤768px 标题独占一行（规则带 `.fc-header-slot` 提特异性，否则被后加载的 flow-canvas.css 盖回 56px）。
+  - CLI 运行时页：页脚裸露模板占位符 `which <binary>`；「1 个已安装」胶囊被压成三行；协议列 `stream-json` 折行。
+  - 审计日志：「操作者」筛选标签贴死在「操作动作」输入框上；目标类型下拉只有 token / pipeline_version / llm_provider
+    三个早已不再写入的类型，网关实际写入的 `workflow` 筛不出来（现覆盖 CHECK 约束全部六值）；占位符与空态文案还在讲「令牌」。
+  - 首页空态的内置模板卡名被省略号截断（「三步开发链：规划 → 实现 →…」）→ 允许两行。
+  - 人工确认节点预供答案的提示指向已移除的聊天路径（「其答案需走聊天运行路径」）→ 改为运行到该节点时挂起、在运行面板应答。
+  - 英文界面：运行页「进行中」小写、「续跑」小写；导航「Workflow」单数与「Agents」不一致（运行页筛选标签改用独立 key
+    「所属工作流」）；Provider 状态筛选项英文被动作词条覆盖成 Enable / Disable（状态态改「已启用 / 已禁用」）；
+    新建 Agent 对话框「执行」分区与运行洞察表列名同词异性（英文一个要 Execution 一个要 Runs），源文案拆成「执行方式」。
+    内置快速开始库的中文分区标签「快速开始」未译（部门标签渲染处补 `t()`）。
+
 - **AI 生成工作流节点互相叠放**：LLM 坐标本就不可信（分叉挤同一 y、直接叠放、无视
   间距要求——历史 prompt 的 "~250px" 软约束连一个节点宽度 280px 都放不下），归一化
   又只在缺 position 时兜 grid，数字型重叠坐标原样透传画布。修复为成功产物一律按图
@@ -259,6 +447,14 @@ All notable changes to Dagents are documented here. The format follows
   BFS 序 + 垂直居中对齐父节点均值，步长 360×150 与节点物理尺寸匹配，环输入不悬挂），
   `generateFlow` 成功出口统一收口（chat 与 canvas 两入口同时生效）；验收不变量
   「任意两节点横向 ≥360 或纵向 ≥150 错开」进单测。prompt 措辞同步改为「坐标仅占位」。
+- **续跑路径的人工输入应答窗用错了超时（2026-11-29）** — 直跑路径已改用 24h 的持久轨窗口，但 `resume-execution.ts`
+  的挂起仍取聊天内存轨的 5 分钟：一个续跑后再次遇到 HumanInput 的运行只拿到 5 分钟应答窗。现与直跑同源
+  （`checkpointAwaitingWindowMs()`），补回归测试 `awaiting-window-resume.test.ts`。
+- **删除智能体时的引用保护认不出画布标准形态** — `findAgentReferences` 只认旧 vendor 形态的节点，`type: 'customNode'` +
+  `data.name` 的节点被整段跳过，被流程引用的智能体实际删得掉。现认三种存储形态，并抽出单源读取器 `readNodeAgentId`。
+- **`GET /api/v1/runs` 的状态白名单只有四值** — `partial_success` / `budget_exceeded` / `stopped` / `awaiting_input`
+  被静默过滤成「不过滤」。现覆盖九态。
+- **另存模板的分类校验放行 `team`** — 库表 CHECK 只认原五类，带 `team` 另存会在 INSERT 时 502；现入口 400。
 - **断点续跑认领互斥三处漏洞**（架构审计轮）：① resume 路由认领后、起跑前的
   失败路径（flow 404 / 拓扑 422 / 种子组装抛错）泄漏进程内认领 —— 该 checkpoint
   从此 409 直到网关重启；修复为只读校验前置到认领之前 + 失败显式释放。
@@ -272,6 +468,28 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Changed
 
+- **Dagents 自己产出的节点缺省用 medium 思考档位（2026-12-14，案例盈利轮 R9 续）** —
+  运行时默认档比 medium 慢一个数量级。此前只有案例模板显式设了档位：其余 19 个内置模板、智能体工厂、
+  一句话生成出来的节点都在跑默认档；「一句话生成」与工厂的引擎调用本身也是——新用户点一下「生成」
+  要对着屏幕等 214 秒。现在一个产品缺省值（`DEFAULT_THINKING_LEVEL`，
+  `packages/workflow/src/utils/thinking-level.ts`）四处落地：
+  - 内置模板：19 个模板的 75 个 LLM / Agent 节点显式写 `thinkingLevel: "medium"`（格式保真的脚本插入；
+    新增模板漏写或写了别的档位，`builtin-templates` 测试会红）；
+  - 智能体工厂 `compilePlanToFlow`：编译出的 Agent 节点带档位；
+  - 一句话生成 `normalizeToCanonicalFlow`：生成的 LLM / Agent 节点补档位（模型自己写了的不动）；
+  - 画布调色板：LLM / Agent 节点的 `defaultData` 缺省 medium（「运行时默认」仍在下拉里）。
+  引擎调用（`defaultGenerateDeps.callEngine`，生成器与工厂共用）对 CLI 一律带 medium；HTTP provider
+  路径不认这个参数，不传。
+  - 实测：同一句话的「一句话生成」**214 秒 → 22 秒**（先后各一次通过、零修复轮），生成的 Agent
+    节点自带 medium。开发类模板「三步开发链」在 medium 下真跑一期：4 分 39 秒、$0.93，需求规划 /
+    实现方案 / 代码审查三份文档（合计约 34 KB）前后咬合，审查抓出读写校验口径不一致等 3 项修订。
+  - 边界：用户已有的流程不动（没有这个键 = 运行时默认），检查器里一眼可见、随时可改；长时间自主
+    工具循环的编码型 Agent 没有单独量过。
+- 调度的重叠保护缺省开启（`overlap=skip`，迁移 `1720000113000` 对存量行取缺省）：上一轮 run 仍在进行时
+  不再叠新一轮——此前照常并行。需要并行的存量调度在「定时」对话框里关掉「上一轮没跑完就跳过本次」。
+- `ModelPrice` 新增可选 `cacheRead` / `cacheWrite`（`DAGENTS_PRICE_OVERRIDES` 同步支持）；Anthropic 基线条目补官方缓存
+  档位，新增 `claude-opus-5`（CLI 2.1.326 实测反推）。`computeCost()` 保留为兼容入口。
+- 设置页「用量与成本」口径说明更新（CLI 用量优先取厂商上报金额）。
 - **设计走查轮五**（异常态审计）：用路由拦截把各视图数据 API 打成 500 /
   慢网，审计错误态与加载态 —— ① 核心修复：`unwrapEnvelope` 非 2xx 时此前
   把原始 body 整段塞进错误消息，用户看到 `{"success":false,…}` 这样的 JSON
@@ -281,6 +499,28 @@ All notable changes to Dagents are documented here. The format follows
   ② 加载骨架屏（agents 列表）与 flows 居中错误态 + 重试钮实测质量良好，
   无需改动。③ 新增 2 个 api 契约测试钉住人话化格式。
 
+- **聚焦「后台工作流 + 可视化编排」的简化重构（2026-11-29）** — 产品从「聊天副驾 + 智能体舰队 + 工作流平台」
+  四种身份收敛为一条主线：后台工作流（定时 / Webhook / 运行中心）+ 可视化画布。移除项见下方 Removed；协作入口收敛如下：
+  - **智能体协作：6 条入口 → 3 条**（模板中心 / 智能体工厂 / 画布），一套共用件。此前工作流生成、协作方案、AI 点将
+    三处各手写一份「调用引擎 → 解析 → 校验 → 修复一轮」循环，成员解析也各写一份——收敛为单源：
+    `lib/structured-llm.ts`（结构化 LLM 调用 + 修复循环）、`lib/persona-roster.ts`（成员解析：复用已启用 → 自动 slim 启用）、
+    `lib/agent-kinds.ts`（kind 白名单与人格宿主策略）。
+  - **团队模板数据化**：9 条团队场景模板（原独立路由 + 独立编译器 `agent-library-teams.ts`，手算坐标、不过拓扑校验）
+    改写为普通内置流程模板 JSON（`category: 'team'`，`flow-templates/builtin/team-*.json`），与其余内置模板同一实例化管线；
+    模板库三 tab → 「模板库（分类筛选含团队）/ 我的模板」，广场去掉「团队场景」模式，首页空态入口改为
+    AI 组队 / 从模板开始 / 一句话生成 / 空白画布。
+  - **生成的协作流程末阶段标 `finalOutput`**（工厂 `compilePlanToFlow` 与团队模板）：`run.output` 是真实产出，
+    而不是末端 DirectReply 的固定完成文案。
+  - **运行前拓扑预检**：`POST /workflows/:id/run` 提前拦截执行必然失败的结构错误（环 / 悬空边 / 节点类型缺失或未知），
+    422 带节点/边定位——此前要进执行器才以「零 span 失败」收场。`TopologyError` 新增机器可读 `code` 与
+    `isExecutionFatalError`；编辑约定类诊断（空流程 / 缺 start / 多个 start）保存面照常标红、运行面照常起跑（既有契约）。
+  - **智能体模型**：agent = `agents` 表一行、按 kind 在本机经 CLI 执行；`availability` 读侧由 kind 推导（受支持 = online）。
+  - **智能体工厂拆分**：919 行单组件 → `components/agent-factory/`（`use-agent-factory.ts` 编排 hook + 四个面板），
+    纯逻辑下沉 `lib/agent-factory-plan.ts` 并单测；样式移到组件旁；创建后跳转带 `?created=1`。
+  - **导航单一真相源**：`components/nav.ts`（`NAV_ITEMS`）同时驱动侧栏与 ⌘K 面板（此前各维护一份，已漂移）；
+    `/flows` 改为重定向到 `/`。视口矩阵 e2e 改为覆盖真实页面（此前 10 屏里 5 个是 404 死路由）。
+  - **文档**：`docs/ARCHITECTURE.md` 按现状重写；README（中英）修正过期描述（vendor/agentflow 画布、14 节点、SSO、daemon）；
+    新增 `docs/background-workflows.md`、`docs/agent-factory.md`；终端设计文档归档至 `docs/archive/removed-2026-11/`。
 - **设计走查轮四**（令牌对比度审计 / 品牌细节）：① WCAG 对比度全量审计 ——
   解析浅/深两套令牌、按实际使用配对（含半透明 soft 底合成）计算对比度：
   新增状态色「文字档」`--success-text` / `--warn-text` / `--danger-text`
@@ -349,6 +589,49 @@ All notable changes to Dagents are documented here. The format follows
   JSONB 包含查询）；同时删除被同列唯一索引完全遮蔽的
   `idx_run_node_spans_run_node` —— span-writer 每秒级 upsert 的最热写表
   停付双倍索引维护。
+
+
+### Removed
+
+- **重构收尾走查（2026-11-30）清出的残留** —
+  - **英文词典死词条 220 条 + 跨词典重复 78 条**（997 条里 15% 无任何引用：聊天面 / 旧 Flow 详情页 / 设计占位页留下的）。
+  - **设置页最后两处设计占位**：「默认模型」tab（假模型分派表 + 假回退链）与通知 tab 下半段的通知事件 / 渠道死开关列表
+    —— 方案 F「占位假数据是开源产品的负资产」的收尾；「规划中」不再带「未接入」降权后缀，作为分组之外的信息页。
+  - **用量页「按 Agent」表与 `GET /api/v1/usage/summary` 的 `byAgent`**：`usage_events.agent_id` 只有已移除的对话路径写过，
+    工作流 run 记账不带 agent，该表对新数据永远为空（按 Agent 分摊待节点级记账，见 `docs/product-plan.md`）。
+  - **智能体页的 daemon 时代残留**：四个永远筛不出东西的状态筛选项（运行 / 排队 / 空闲 / 失败）、每张卡片底部的「● 空闲」、
+    详情页默认打开的「活动」tab（30 天总运行 / 成功率 / 失败次数 / 趋势线——数据源 `agents.activity` 自 daemon 移除后无人写入，
+    恒为零）与属性面板的 状态 / 并发 / 负责人 三行。网关 DTO 字段保留（API 契约不动），console 不再读取。
+  - **内置快速开始库里三个已退役适配器的人格**（codex-coder / qwen-coder / copilot-assistant）：启用后只会得到「不支持的类型」
+    的智能体。快速开始库剩 claude sonnet 通用 / claude opus 专家两档。
+  - **无引用代码**：console 的 `useSelectorDropdown`（选择器族随聊天面删除后失去全部调用方）、`formatClock*`、`fetchDirectory`、
+    `getLlmProvider`、`DEFAULT_FLOW_ID`（聊天视图的默认流程 id）等；gateway 的 `listRunsForChat` / `upsertChatWorkflowRunRow`
+    / `getFlowDataById` / `findRunnableFlowIdByName`（@flow 按名解析）/ `recordVersionLockAudit` / `listExpiredAwaiting`；
+    workflow 包的 `utils/memory.ts`（"stub for Plan A"，从未被引用）；shared 的 `AppError`。
+  - 占位专属 CSS：`.model-row` / `.danger-zone` / `.settings-stub` / `.settings-tab-stub*`。
+
+聚焦「后台工作流 + 可视化编排」的简化重构（2026-11-29）。移除的都是与主线无关或没有消费者的面；数据库表与数据一律保留，不写破坏性迁移。
+
+- **聊天面** — 悬浮副驾、`/chats` 页、侧栏会话历史树、`@flow/@workflow/@daemon/@agent` 命令、网关 `/api/v1/chats/*`、
+  WS `chat:*` 帧、聊天内存轨的 HumanInput 挂起、`agent-invoke` 与 `internal-runs` 回调（无调用方）。
+  引擎移除 LLM 节点的聊天历史注入（`includeChatHistory` / `historyRetriever`，上下文预算不再有历史层）与 SSE 令牌流
+  （`sse-streamer`）。项目目录管理迁到「设置 → 项目目录」。`chat-layout.tsx` 更名 `app-shell.tsx`。
+- **Daemon 机动队** — `packages/daemon`、网关 dispatch 协议路由、离线 reaper、守护进程页与舰队统计、
+  `daemonId` / `executablePath`（运行时从未使用）、`GET /agents/:id/logs`、`agent-updated` WS 帧。inline 执行器本就是默认路径，
+  这套在 inline 模式下没有消费者。
+- **浏览器终端** — `/terminal` 页、`/api/v1/shell/*`、交互式 agent 会话、xterm 依赖。连带移除 `node-pty`：
+  Dockerfile 与 CI 不再需要 C++ 编译工具链，`onlyBuiltDependencies` 清空（没有任何依赖需要构建脚本）。
+- **15 个从未真机验证的 CLI 适配器**（codex / qwen / copilot / opencode / codebuddy / cursor / deveco / antigravity / pi /
+  hermes / kimi / kiro / grok / qoder / traecli）与 ACP 后端、tiers、codex 抓取脚本/夹具。`AgentType` 收敛为 `claude | openclaw`；
+  存量 agents 行里的旧 kind 不迁移，读侧显示「不支持的类型」，创建入口拒绝。
+- **团队模板独立路由与编译器** `routes/agent-library-teams.ts`（见 Changed：已并入模板中心）。
+
+### Security
+
+- **入站 Webhook 入口 `/api/v1/hooks/<token>` 是公开路径**：配置了 `GATEWAY_API_KEY` 时也不要求网关 key——token 本身
+  是凭证（32 字节随机，库内只存 sha-256，明文仅创建/轮换时返回一次）。未知 token 404、停用 409；停用或删除钩子即吊销。
+  不做签名校验（HMAC / 防重放）：本机模式够用，对外暴露且载荷敏感时应在反向代理层加签。
+- 移除 `DAEMON_REGISTER_TOKEN` / `INTERNAL_CALLBACK_TOKEN` 两个环境变量（对应的协议入口已删除）。
 
 ## [0.2.0] - 2026-09-04
 

@@ -23,8 +23,9 @@ cd dagents
 pnpm install
 ```
 
-> `.npmrc` 设了 `ignore-scripts=true` —— 有意为之：vendored 的 `vendor/agentflow`
-> 包的 `husky install` postinstall 会失败（它没有 `.git`），因此全局跳过脚本。
+> `.npmrc` 设了 `ignore-scripts=true` —— 有意为之的供应链护栏（最初是为某个 vendored 包的
+> postinstall 而设；vendor 早已删除，护栏保留至今）。当前没有依赖需要构建脚本，
+> `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 为空。
 
 ## 启动开发栈
 
@@ -45,12 +46,8 @@ pnpm --filter @dagents/gateway dev
 pnpm --filter @dagents/console dev
 ```
 
-打开 http://localhost:3000。如需运行 daemon（仅 `remote` 类型 Agent 需要，
-默认执行路径是 inline）：
-
-```bash
-pnpm dev:daemon
-```
+打开 http://localhost:3000。没有单独的 daemon 要跑 —— 智能体是 `agents` 表里的行，
+按 kind（`claude` / `openclaw`）在本机执行。
 
 ### Docker 全栈（不需要 dev server）
 
@@ -66,7 +63,7 @@ docker compose up
 pnpm build          # turbo 构建（tsup → dist/，console 走 next build）
 pnpm test           # vitest run，按包执行
 pnpm typecheck      # tsc --noEmit
-pnpm lint           # eslint（vendored agentflow 不参与）
+pnpm lint           # eslint
 
 # 单文件 / 单测试
 pnpm --filter @dagents/gateway exec vitest run src/__tests__/cli-first.test.ts
@@ -96,19 +93,20 @@ pnpm --filter @dagents/db migration:revert     # 回滚最近一条
 ## 仓库结构
 
 ```
-apps/console        Next.js App Router 界面（Chat-First，中英双语）
-apps/gateway        Hono API 服务（认证、工作流、dispatch、LLM 代理）
+apps/console        Next.js App Router 界面（Workflow-First，中英双语）
+apps/gateway        Hono API 服务（认证、工作流、定时/Webhook、LLM 代理）
+apps/desktop        Electron 壳：编排 gateway + console 子进程
 packages/contracts  零依赖共享类型（agent、协议）—— 最先构建
-packages/agent-adapters  17 种 CLI agent 适配器（claude、codex、…）
-packages/daemon     pull-based daemon（register → heartbeat → claim → execute）
+packages/agent-adapters  2 个 CLI agent 适配器（claude、openclaw）+ backend 工厂
 packages/db         TypeORM entities + migrations
-packages/workflow   仓库内工作流引擎（14 节点、DAG 执行器、SSE）
+packages/workflow   仓库内工作流引擎（10 类节点、DB-free 的 DAG 执行器）
 packages/shared     OTel、日志、Langfuse 客户端
-vendor/agentflow    vendored Flowise Agentflow 画布（Apache-2.0，见 NOTICE）
 ```
 
-依赖方向无环：`contracts ← {agent-adapters, daemon, db} ← gateway`；
-`workflow ← gateway`；`vendor/agentflow ← console`。完整契约见 `CLAUDE.md`。
+依赖方向无环（靠约定维持）：`contracts` 在最底层（`db ← contracts`；
+`agent-adapters ← {contracts, shared}`）；`workflow` 同时被 `gateway` 与 `console` 消费
+（画布直接用它的节点注册表与拓扑校验器）；`gateway` 负责装配一切。全景见 `AGENTS.md` 与
+`docs/ARCHITECTURE.md`。
 
 ## 代码风格与提交
 

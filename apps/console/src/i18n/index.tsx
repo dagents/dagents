@@ -44,7 +44,7 @@ export function readLocalePreference(): Locale | null {
 
 type Dict = Record<string, string>
 
-// zh-CN 词典只收录英文源词条（Agent/Flow/Daemon 等）；中文源文案的 key
+// zh-CN 词典只收录英文源词条（Agent/Flow/Skills 等）；中文源文案的 key
 // 即译文，直接回退 key 本身。
 const DICTS: Record<Locale, Dict> = { 'zh-CN': zh, en }
 

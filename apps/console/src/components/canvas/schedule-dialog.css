@@ -1,0 +1,269 @@
+/* ScheduleDialog —— 画布「定时」对话框（2026-11 后台工作流）。
+ * 被 schedule-dialog.tsx 显式 import。外壳复用 dialog.css 的 modal-dialog
+ * （.lg 720px）与 shell.css 的 .field / .input / .select / .switch / .btn 原语；
+ * 这里只写调度清单、cron 预览块与表单排布。颜色一律走 tokens。 */
+
+.sched-head-text {
+  min-width: 0;
+}
+.sched-subtitle {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+/* 网关 400 的二级说明（detail）—— 跟在 modal-error 的一级原因后面 */
+.sched-error-detail {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  opacity: 0.85;
+  word-break: break-word;
+}
+
+.sched-section {
+  margin-bottom: 0;
+}
+.sched-empty {
+  padding: var(--space-2) 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+
+/* ── 调度清单 ───────────────────────────────────────────────────────── */
+.sched-list {
+  list-style: none;
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.sched-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.sched-item.is-off {
+  opacity: 0.72;
+}
+.sched-item-main {
+  flex: 1;
+  min-width: 0;
+}
+.sched-item-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.sched-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.sched-cron {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+.sched-tz {
+  font-size: var(--text-2xs);
+  color: var(--meta);
+}
+.sched-meta {
+  margin: var(--space-2) 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sched-meta-row {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+}
+.sched-meta-row dt {
+  flex-shrink: 0;
+  min-width: 60px;
+  color: var(--meta);
+}
+.sched-meta-row dd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+/* 上次触发结果五态：已起跑 / 补跑 / 已跳过（停机错过、上一轮仍在进行）/ 起跑失败 */
+.sched-last {
+  font-weight: 500;
+}
+.sched-last-started {
+  color: var(--success-text);
+}
+/* 交付了、但迟到——与准点区分开，又不按故障色报警 */
+.sched-last-catch_up {
+  color: var(--accent-hover);
+}
+.sched-last-skipped,
+.sched-last-skipped_overlap {
+  color: var(--warn-text);
+}
+.sched-last-failed {
+  color: var(--danger-text);
+}
+.sched-last-time,
+.sched-last-note {
+  color: var(--meta);
+}
+.sched-last-run {
+  color: var(--accent-hover);
+  text-decoration: none;
+}
+.sched-last-run:hover {
+  text-decoration: underline;
+}
+.sched-last-error,
+.sched-last-detail {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sched-last-error {
+  color: var(--danger-text);
+}
+.sched-last-detail {
+  color: var(--meta);
+}
+/* 非缺省的交付策略标签（缺省策略不加标签——清单保持安静） */
+.sched-tag {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-soft);
+  color: var(--meta);
+  font-size: var(--text-2xs);
+  white-space: nowrap;
+}
+.sched-item-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.sched-add {
+  margin-top: var(--space-1);
+}
+
+/* ── 新建 / 编辑表单 ────────────────────────────────────────────────── */
+.sched-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-soft);
+}
+/* dialog.css 给 .form-section .field 的下外边距在这里由 gap 承担 */
+.sched-form .field {
+  margin-bottom: 0;
+}
+.sched-form .form-section-label {
+  margin-bottom: 0;
+}
+.sched-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+/* ── cron 即时预览 ─────────────────────────────────────────────────── */
+.sched-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 34px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-xs);
+  color: var(--fg-2);
+}
+.sched-preview.is-valid {
+  background: var(--success-soft);
+}
+.sched-preview.is-invalid {
+  background: var(--danger-soft);
+}
+.sched-preview-error {
+  color: var(--danger-text);
+  word-break: break-word;
+}
+.sched-preview-label {
+  font-weight: 500;
+  color: var(--meta);
+}
+.sched-preview-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-4);
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 运行输入超限等字段级错误（shell 的 .field-error 默认 display:none，这里要常显） */
+.sched-field-error {
+  display: block;
+  font-size: var(--text-2xs);
+  color: var(--danger-text);
+}
+.sched-form-switch {
+  margin-top: calc(-1 * var(--space-1));
+}
+/* 交付策略：两条开关各带一行说明 */
+.sched-policies {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sched-policies .form-section-label {
+  margin-bottom: var(--space-1);
+}
+.sched-policies .sched-form-switch {
+  margin-top: 0;
+}
+.sched-policy-hint {
+  /* 左缘对齐开关文字（轨道 36px + 间距） */
+  margin: -2px 0 var(--space-1) calc(36px + var(--space-2));
+  font-size: var(--text-2xs);
+  color: var(--meta);
+  line-height: 1.5;
+}
+.sched-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 560px) {
+  .sched-grid {
+    grid-template-columns: 1fr;
+  }
+  .sched-item {
+    flex-direction: column;
+  }
+  .sched-item-actions {
+    align-self: flex-end;
+  }
+}

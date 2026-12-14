@@ -22,6 +22,7 @@ import type {
   TrialMockScriptSet,
 } from '@dagents/contracts'
 import type { IChatMessage, IStreamDelta, IToolCall, ITokenUsage } from '@dagents/workflow'
+import { matchTemplateVars } from '@dagents/workflow'
 import { declareCounter } from './metrics.js'
 
 // NFR-6 可观测：试运行量与 mock 命中率。
@@ -130,7 +131,16 @@ export function resolveMockResponse(
 
 const DEFAULT_USAGE: ITokenUsage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+/**
+ * 单次等待封顶 30s（server.mjs 同款）：时长来自试运行请求体里的脚本。超限的在
+ * 守卫里换成常量直接返回——setTimeout 拿到的要么是常量、要么是过了上限检查的值。
+ */
+const MAX_SLEEP_MS = 30_000
+const startTimer = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+const sleep = (ms: number): Promise<void> => {
+  if (ms > MAX_SLEEP_MS) return startTimer(MAX_SLEEP_MS)
+  return startTimer(ms)
+}
 
 /** OpenAI 形状 tool_calls → 引擎 IToolCall（server.mjs completionBody 同映射）。 */
 function toToolCalls(raw: unknown[] | undefined): IToolCall[] | undefined {
@@ -182,7 +192,7 @@ export function scanUnresolvedPlaceholders(messages: IChatMessage[]): string[] {
   const found: string[] = []
   for (const m of messages) {
     if (typeof m.content !== 'string') continue
-    for (const mt of m.content.matchAll(/\{\{([^}]+)\}\}/g)) {
+    for (const mt of matchTemplateVars(m.content)) {
       found.push(mt[1].trim())
     }
   }

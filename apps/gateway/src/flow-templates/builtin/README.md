@@ -1,6 +1,6 @@
 # 内置流程模板（Built-in Flow Templates）
 
-随仓库分发的官方流程模板，console `/flows` →「从模板创建」→「内置模板」tab 展示。
+随仓库分发的官方流程模板，console `/`（流程工作台）→「从模板创建」→「模板库」tab 展示。
 设计与契约见 `docs/flow-templates.md`。
 
 ## 新增一个内置模板（PR 指南）
@@ -12,7 +12,7 @@
   "name": "模板名（中文即可）",
   "description": "一句话说清场景；若含 agentRefs 注明需要人格库、未挂载时会降级",
   "icon": "🧩",
-  "category": "dev | research | content | ops",
+  "category": "dev | research | content | ops | team | custom",
   "flowData": {
     "nodes": [ /* 画布节点，平铺 data.<field>；platformAgent 节点 inputs.agentId 留空 */ ],
     "edges": [ /* 连线 */ ]
@@ -27,12 +27,17 @@
 3. 若模板含 `agentRefs`：`personaName` 必须与挂载人格库（如
    [agency-agents](https://github.com/msitarzewski/agency-agents)）的 frontmatter
    `name` **完全一致** —— 未挂库时该节点自动降级为 LLM 节点（任务指令当
-   systemPrompt），模板仍可运行。
+   systemPrompt），模板仍可运行；命中则复用已启用成员或自动 slim 启用。
 4. 节点类型与 `data.<field>` 约定参考现有模板或
    `apps/console/tests/e2e/helpers/flow-builder.ts`。
+5. 多人格协作剧本用 `category: "team"`（2026-11 起原「团队场景模板」并入此处，
+   `team-*.json`）：末阶段节点标 `"finalOutput": true`，`run.output` 即该阶段产出。
 
 ## 约束
 
 - 第一个节点必须是 `startAgentflow`；
 - 不写任何本机状态（agentId / 运行输出）—— 模板要能在任何环境实例化；
-- 节点任务指令用中文（与 @workflow 生成器的语言约定一致）。
+- 节点任务指令用中文（与生成器的语言约定一致）；
+- **LLM / Agent 节点必须显式写思考档位 `"thinkingLevel": "medium"`**（有 `inputs` 对象的写在里面，
+  平铺写法的纯 LLM 节点平铺在 data 上）：运行时默认档比 medium 慢一个数量级，而模板是用户第一次
+  跑的东西。`builtin-templates` 测试会把漏写或写成别的档位的模板拦下来（2026-12-14，案例盈利轮 R9）。

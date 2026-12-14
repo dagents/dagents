@@ -82,16 +82,15 @@ PATCH `/api/v1/agents/:id` `{ skills: string[] }`（去重、仅存名称引用�
 
 ## 执行侧消费（2026-08-17）
 
-挂载的技能在两条执行路径上都注入 system prompt（`skill-injection.ts`
+挂载的技能在工作流 PlatformAgent 节点路径上注入 system prompt（`skill-injection.ts`
 统一组装：instructions + `## Skills` 章节 + 各技能正文）：
+`createAgentFetcher` 在网关侧预解析正文组装进 instructions
+（`composeSystemPrompt(row.instructions, row.skills)`），传给节点的 `skills` 为空数组
+（节点层的技能名清单只作为未预解析 fetcher 的兜底，避免重复声明）。
 
-- **inline chat**（默认路径）：`inline-executor` 读取 `agents.instructions +
-  skills`，经 `ExecOptions.systemPrompt` 传给 CLI 适配器。claude/codebuddy/pi
-  走 `--append-system-prompt`，openclaw 内联进消息；不支持系统提示的 CLI
-  （cursor/antigravity/deveco）由适配器丢弃，行为与之前一致。
-- **workflow PlatformAgent 节点**：`createAgentFetcher` 在网关侧预解析正文
-  组装进 instructions，传给节点的 `skills` 为空数组（节点层的技能名清单
-  只作为未预解析 fetcher 的兜底，避免重复声明）。
+> 2026-11-29：原「inline chat」路径（`inline-executor` 读取 `agents.instructions +
+> skills`，经 `ExecOptions.systemPrompt` 传给 CLI 适配器）已随聊天面删除——Agent 详情页
+> 的技能挂载现只对工作流里的 platformAgent 节点生效。
 
 护栏：单技能正文 16k 字符、总计 48k 字符封顶（截断时标注来源目录）；
 声明的技能名在注册表里找不到则 warn 跳过，不让执行失败。正文每次

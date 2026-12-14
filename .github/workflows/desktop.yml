@@ -57,14 +57,6 @@ jobs:
           node-version: 22
           cache: pnpm
 
-      # linux 无 node-pty prebuild（tarball 只带 darwin/win），需要本地编译
-      # node-gyp 工具链——Dockerfile L47-48 同款；stage-stack 的 deploy 步骤对
-      # linux 自动加 --config.ignore-scripts=false（onlyBuiltDependencies=[node-pty]
-      # 白名单语义，供应链不放宽——其余包的 install script 仍被 .npmrc 阻断）。
-      - name: Install node-pty build toolchain (linux only)
-        if: matrix.platform == 'linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3 make g++
-
       # GH Windows runner 的 Defender 实时防护会在 pnpm install 落盘时误杀个别构建
       # 依赖文件（2026-10-07 三轮实证：builder-util 需要的 source-map-support 目录
       # 在而主文件消失 → node MODULE_NOT_FOUND；linux/mac 与本机均无此象）。构建目录

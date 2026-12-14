@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveVariables } from '../utils/variables.js'
+import { hasTemplateVar, matchTemplateVars, resolveVariables } from '../utils/variables.js'
 
 describe('resolveVariables', () => {
   it('returns non-string values unchanged', () => {
@@ -124,5 +124,44 @@ describe('resolveVariables (documented-syntax aliases)', () => {
     expect(
       resolveVariables('{{llm1.output}} + {{llm1.content}} + {{missing.x}}', state),
     ).toBe('关键词A, 关键词B + 关键词A, 关键词B + {{missing.x}}')
+  })
+})
+
+describe('模板变量匹配式（单源 + 线性）', () => {
+  it('matchTemplateVars：按出现顺序给出路径原文（未 trim）', () => {
+    const matches = matchTemplateVars('a {{ x.y }} b {{z}} c')
+    expect(matches.map((mt) => mt[1])).toEqual([' x.y ', 'z'])
+    expect(matches[0]![0]).toBe('{{ x.y }}')
+    expect(matchTemplateVars('no vars here')).toEqual([])
+  })
+
+  it('hasTemplateVar / matchTemplateVars 无状态：反复调用结果一致', () => {
+    // 共享一个带 g 标志的正则对象时，test 会把 lastIndex 留在命中处——
+    // 第二次 test 同一串会返回 false（这正是不导出正则对象的原因）。
+    expect(hasTemplateVar('{{a}}')).toBe(true)
+    expect(hasTemplateVar('{{a}}')).toBe(true)
+    expect(hasTemplateVar('plain')).toBe(false)
+    expect(matchTemplateVars('{{a}} b {{c}}')).toHaveLength(2)
+    expect(matchTemplateVars('{{a}} b {{c}}')).toHaveLength(2)
+  })
+
+  it('路径里带左花括号的写法不再当成变量', () => {
+    expect(hasTemplateVar('{{a{b}}')).toBe(false)
+    expect(matchTemplateVars('{{a{b}}')).toEqual([])
+    expect(resolveVariables('{{a{b}}', {})).toBe('{{a{b}}')
+    // 三层花括号：内层照常解析（原先整段按字面量保留）
+    expect(resolveVariables('{{{a}}}', { a: 'x' })).toBe('{x}')
+  })
+
+  it('长串 {{{{… 不退化成平方级（CodeQL polynomial-redos）', () => {
+    // 旧写法 `[^}]+` 是平方级：本机 4 万个 `{` 要 0.8 秒，Webhook 请求体上限
+    // 64 KB 全是 `{` 时 3 秒——解析后的 prompt 带着这些东西，每个 LLM 节点都要
+    // 复扫一遍，期间网关事件循环卡住。
+    const braces = '{'.repeat(200_000)
+    const started = Date.now()
+    expect(resolveVariables(braces, {})).toBe(braces)
+    expect(matchTemplateVars(braces)).toEqual([])
+    expect(hasTemplateVar(braces)).toBe(false)
+    expect(Date.now() - started).toBeLessThan(1000)
   })
 })

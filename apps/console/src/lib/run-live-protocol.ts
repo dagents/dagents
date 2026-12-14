@@ -2,9 +2,9 @@
  * run-live-protocol.ts — 运行实时终端 SSE 协议的纯逻辑层（无 DOM / 无网络）。
  *
  * 帧形状来自 @dagents/contracts（run-live.ts）—— 双端单一事实源的浏览器侧
- * 消费点。结构与 shell-protocol 同构（分块边界 / 多帧挤 chunk / keepalive
- * 注释行都是出过契约 bug 的缝），但事件族不同：hello（订阅确认 + 回放前缀）
- * 与 frame（nodeStart/nodeEnd/delta/runEnd/truncated）。
+ * 消费点。分块边界 / 多帧挤 chunk / keepalive 注释行都是 SSE 解析里出过
+ * 契约 bug 的缝；事件族：hello（订阅确认 + 回放前缀）与 frame
+ * （nodeStart/nodeEnd/delta/runEnd/truncated）。
  *
  * 使用：feed() 累积 chunk，返回本次新解出的事件；useRunLive 只管把事件
  * 交给 section 构建器 / 状态机，不自己碰字节。

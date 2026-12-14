@@ -26,6 +26,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "发布检查单",
           "model": "",
           "systemPrompt": "根据上游变更清单，生成{{版本号}}的发布检查单：发布前（构建/测试/配置/数据迁移）、发布中（灰度与观测指标）、发布后（验证与通报），每项可勾选。"
@@ -40,6 +41,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "风险与回滚",
           "model": "",
           "systemPrompt": "评估上游变更的发布风险（高/中/低逐条），给出每项风险的观测信号与应对动作，并产出可执行的回滚预案（触发条件、步骤、数据恢复）。"
