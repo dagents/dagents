@@ -131,12 +131,15 @@ export function resolveMockResponse(
 
 const DEFAULT_USAGE: ITokenUsage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
 
-/** 单次等待封顶 30s（server.mjs 同款）：时长来自试运行请求体里的脚本。 */
+/**
+ * 单次等待封顶 30s（server.mjs 同款）：时长来自试运行请求体里的脚本。超限的在
+ * 守卫里换成常量直接返回——setTimeout 拿到的要么是常量、要么是过了上限检查的值。
+ */
 const MAX_SLEEP_MS = 30_000
+const startTimer = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const sleep = (ms: number): Promise<void> => {
-  let bounded = ms
-  if (bounded > MAX_SLEEP_MS) bounded = MAX_SLEEP_MS
-  return new Promise((r) => setTimeout(r, bounded))
+  if (ms > MAX_SLEEP_MS) return startTimer(MAX_SLEEP_MS)
+  return startTimer(ms)
 }
 
 /** OpenAI 形状 tool_calls → 引擎 IToolCall（server.mjs completionBody 同映射）。 */

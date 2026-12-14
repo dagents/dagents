@@ -164,11 +164,13 @@ async function writeStream(res, model, resolved) {
 }
 
 // 单次等待封顶 30s：时长来自控制面请求体（脚本里的 delayMs / streamIntervalMs），
-// 不设上限时一份写错或恶意的脚本能把响应拖到任意久
+// 不设上限时一份写错或恶意的脚本能把响应拖到任意久。超限的在守卫里换成常量
+// 直接返回——setTimeout 拿到的要么是常量、要么是过了上限检查的值。
 const MAX_SLEEP_MS = 30_000
+const startTimer = (ms) => new Promise((r) => setTimeout(r, ms))
 const sleep = (ms) => {
-  if (ms > MAX_SLEEP_MS) ms = MAX_SLEEP_MS
-  return new Promise((r) => setTimeout(r, ms))
+  if (ms > MAX_SLEEP_MS) return startTimer(MAX_SLEEP_MS)
+  return startTimer(ms)
 }
 
 // ── HTTP server ──────────────────────────────────────────────────────────
