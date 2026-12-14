@@ -315,6 +315,27 @@ describe('案例模板：实证稿件 · 周更', () => {
     }
   })
 
+  it('事实核查拿得到证据清单（案例盈利轮 R7）：调研产出与稿件两路汇入，清单在前', () => {
+    // R5 两期实测：核查员只收到稿件 + 对照表（来源只有名称、没有链接），只能把
+    // 调研重做一遍——第 2 期 30 次工具调用里 16 次是重新搜索、10 次是翻空目录，
+    // 核查占当期 79% 的花销。
+    const edges = tpl().flowData.edges
+    expect(edges.filter((e) => e.target === 'node_4').map((e) => e.source)).toEqual([
+      'node_2',
+      'node_3',
+    ])
+    // 合并顺序 = 边序（executor.mergeInputs 按边序拼接 content）：证据清单在前、
+    // 稿件在后
+    const order = edges.map((e) => e.id)
+    expect(order.indexOf('edge_node_2_node_4')).toBeLessThan(order.indexOf('edge_node_3_node_4'))
+    // 指令认得这份清单，并把力气从「重找来源」挪到「核对断言」上
+    const verify = tpl().flowData.nodes.find((n) => n.id === 'node_4')!
+    const prompt = (verify.data as { inputs: { systemPrompt: string } }).inputs.systemPrompt
+    expect(prompt).toContain('工作目录里没有证据文件')
+    expect(prompt).toContain('直接抓取清单给出的地址')
+    expect(prompt).toContain('可信度不是「高」的')
+  })
+
   it('带运行输入引导；说明里点明定时与账本（案例的三件事：无人值守、准时、可算账）', () => {
     const start = nodeData()[0] as { inputHint?: string; inputExample?: string }
     expect(start.inputHint).toBeTruthy()
