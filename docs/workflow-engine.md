@@ -120,6 +120,7 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 |---|---|---|---|
 | run 并发闸（`apps/gateway/src/lib/run-gate.ts`，`DAGENTS_MAX_CONCURRENT_RUNS` 默认 8） | 准入型 | —（run 不创建，429） | 启动失败 toast（画布现状） |
 | CLI spawn 闸（`apps/gateway/src/lib/cli-spawn-gate.ts`，默认 16） | 资源型排队 | —（等待不失败） | 排队静默 + >5s warn 日志（现状） |
+| 模型侧限流（CLI 路径，`apps/gateway/src/lib/cli-rate-limit-retry.ts`：只认 429 / 速率限制 / overloaded，`DAGENTS_CLI_RATE_LIMIT_RETRIES` 默认 3、`DAGENTS_CLI_RATE_LIMIT_BACKOFF_MS` 默认 20 秒起指数退避、单次封顶 120 秒——案例盈利轮 R9） | 资源型等待 + 重跑（`chat` 整段重跑、`chatStream` 仅首增量前；失败那次的用量累进账单） | 预算耗尽后节点失败：`failed`（节点声明 `isolateFailure` 时 `partial_success`） | 过程流一行「模型侧限流（429）：N 秒后重试（第 k 次）」；`/metrics` 计数 `dagents_cli_rate_limit_retries_total` |
 | 迭代项上限 100（`iteration.node.ts` 主抛 + `executor.ts` runIterationBody 兜底） | **节点拒绝** | `partial_success` | 节点黄警徽章「已拒绝（可重试）」+ 错误带缩小列表指引 |
 | 子流程深度 3（`workflow-engine-service.ts` flowExecutor 守卫） | **节点拒绝** | `partial_success` | 同上（指引 = 减少嵌套） |
 | 节点重试耗尽（`executor.ts` runNode，**仅声明 `retries ≥ 1` 且耗尽**；缺省 retries=0 保持原错误直抛 = run failed） | **节点拒绝** | `partial_success` | 同上（指引 = 检查该节点后重跑） |
@@ -129,7 +130,7 @@ llm_providers 表 → OpenAI 兼容 API     Agent (CLI)（platformAgent）节点
 | platformAgent maxIterations 软截断（`platform-agent.node.ts`） | 软截断（非失败） | `completed`（现状） | 尾注文本照流（现状） |
 | run 级 tokenBudget（`executor.ts`，越线停机） | 预算型 | `budget_exceeded`（现状） | 红态 + 对账数字（现状） |
 
-归类原则：资源型排队等待不失败；声明型超限（迭代项上限、子流程深度、声明了 retries
+归类原则：资源型排队等待不失败（CLI spawn 闸；模型侧限流同理是等待后重跑，但预算有限，耗尽即节点失败）；声明型超限（迭代项上限、子流程深度、声明了 retries
 的重试耗尽、R4 权限声明白名单拒绝、R5 outputSchema 契约不符）= 节点拒绝档；预算型 =
 run 级 `budget_exceeded` 终态；准入型 = 429 拒新 run 不变。
 
