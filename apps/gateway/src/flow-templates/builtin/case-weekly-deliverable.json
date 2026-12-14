@@ -1,6 +1,6 @@
 {
   "name": "实证稿件 · 周更",
-  "description": "按周交付的实证稿件：调研取证 → 撰稿 → 事实核查 → 交付整形，run.output 即可直接发出的终稿。配「定时」（如每周一 09:00，开「错过的触发补跑一次」）与站外通知即可无人值守；成品率与每份成本看流程卡片的案例账本。",
+  "description": "按周交付的实证稿件：调研取证 → 撰稿 → 事实核查 → 交付整形。一期交三件（见产出清单）：终稿（run.output，可直接发出）、证据清单、核查报告——后两件是各阶段本来就产出的，由确定性节点切出，零模型成本。配「定时」（如每周一 09:00，开「错过的触发补跑一次」）与站外通知即可无人值守；成品率与每份成本看流程卡片的案例账本。",
   "icon": "📰",
   "category": "content",
   "flowData": {
@@ -93,7 +93,37 @@
         "data": {
           "name": "directReplyAgentflow",
           "label": "交付",
-          "content": "✅ 本期稿件已定稿——终稿即「交付整理」节点的产出（run.output）。"
+          "content": "✅ 本期稿件已定稿——终稿即「交付整理」节点的产出（run.output）；证据清单与核查报告见产出清单。"
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": -260
+        },
+        "data": {
+          "name": "customFunctionAgentflow",
+          "label": "证据清单",
+          "inputs": {
+            "code": "// 证据清单整形（确定性、零成本）：从「调研取证」的完整输出里切出证据清单，作为\n// 可单独交付的第二件产出。调研员用代理内置抓取工具时，最终消息的开头会夹着抓取\n// 过程的原始输出（Built-in Tool 的调用与返回）；清单本体从第一个 Markdown 标题开始\n// （「# 证据清单：…」或「## A. …」）。找不到标题就原样返回全文——宁可带着过程\n// 叙述，也不交出被截坏的清单。\nconst text = String($inputText ?? '')\nconst lines = text.split('\\n')\nlet start = -1\nfor (let i = 0; i < lines.length; i++) {\n  // 标题行可能被缩进（工具输出把正文挤进代码块时如此）——按去空白后的行判定\n  if (/^#{1,6}\\s+\\S/.test(lines[i].trim())) {\n    start = i\n    break\n  }\n}\nif (start < 0) return text.trim()\nconst body = lines.slice(start).join('\\n').trim()\nreturn body || text.trim()\n"
+          }
+        }
+      },
+      {
+        "id": "node_8",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 520
+        },
+        "data": {
+          "name": "customFunctionAgentflow",
+          "label": "核查报告",
+          "inputs": {
+            "code": "// 核查报告整形（确定性、零成本）：从「事实核查」的完整输出里切出核查说明，作为\n// 可单独交付的第三件产出。约定：核查员用「【名称】」一级标题分节；可能多轮修订，\n// 取最后一个「核查说明」节（括号偶尔会被写坏，如「【核查说明**」，只要以\n// 「【核查说明」起头就算）。节的边界是它之后的第一个「【」起头的标题（其后若又\n// 出现一版终稿），没有就到文末。找不到就原样返回全文。标题统一写成「# 核查报告」。\nconst text = String($inputText ?? '')\nconst lines = text.split('\\n')\nconst sections = []\nlines.forEach((line, i) => {\n  // 标题行可能被缩进（核查员把稿子放进代码块时如此）——按去空白后的行判定\n  const m = /^#{1,6}\\s+(.*\\S)\\s*$/.exec(line.trim())\n  if (!m) return\n  const title = m[1]\n  sections.push({\n    i,\n    notes: /^【\\s*核查说明/.test(title),\n    boundary: title.indexOf('【') === 0,\n  })\n})\nlet start = -1\nfor (let k = sections.length - 1; k >= 0; k--) {\n  if (sections[k].notes) {\n    start = sections[k].i\n    break\n  }\n}\nif (start < 0) return text.trim()\nconst after = sections.find((s) => s.i > start && s.boundary)\nconst body = lines.slice(start + 1, after ? after.i : lines.length).join('\\n').trim()\nreturn body ? `# 核查报告\\n\\n${body}` : text.trim()\n"
+          }
         }
       }
     ],
@@ -127,6 +157,16 @@
         "id": "edge_node_6_node_5",
         "source": "node_6",
         "target": "node_5"
+      },
+      {
+        "id": "edge_node_2_node_7",
+        "source": "node_2",
+        "target": "node_7"
+      },
+      {
+        "id": "edge_node_4_node_8",
+        "source": "node_4",
+        "target": "node_8"
       }
     ]
   },

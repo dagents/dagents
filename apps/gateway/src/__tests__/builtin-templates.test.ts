@@ -234,7 +234,7 @@ describe('案例模板：实证稿件 · 周更', () => {
       (n) => n.data as { name: string; label?: string; finalOutput?: boolean },
     )
 
-  it('以 content 类入库：调研取证 → 撰稿 → 事实核查 → 交付整理 → 交付', () => {
+  it('以 content 类入库：调研取证 → 撰稿 → 事实核查 → 交付整理 → 交付，另切出证据清单与核查报告', () => {
     expect(tpl().category).toBe('content')
     expect(nodeData().map((d) => d.label)).toEqual([
       '本期选题',
@@ -243,6 +243,8 @@ describe('案例模板：实证稿件 · 周更', () => {
       '事实核查',
       '交付整理',
       '交付',
+      '证据清单',
+      '核查报告',
     ])
     // 只有「交付整理」标 finalOutput——run.output 是剪干净的终稿，不是核查员的
     // 工作全文（过程叙述 + 两版稿子 + 核查说明），也不是「已完成」文案
@@ -290,6 +292,63 @@ describe('案例模板：实证稿件 · 周更', () => {
     expect(run('没有分段的全文')).toBe('没有分段的全文')
     // 终稿在最后一段（后面没有别的标题）
     expect(run('过程\n## 【终稿】\n正文')).toBe('正文')
+  })
+
+  it('一期交三件：证据清单与核查报告由确定性节点切出（案例盈利轮 R8）', () => {
+    // 这两份材料各阶段本来就产出，此前随工作全文一起被丢掉——四期真机里证据清单
+    // 5–6 千字符、核查说明 2–5 千字符交不出去。纯字符串整形，零模型成本。
+    const shaper = (id: string) => {
+      const data = tpl().flowData.nodes.find((n) => n.id === id)!.data as {
+        name: string
+        finalOutput?: boolean
+        inputs: { code: string }
+      }
+      expect(data.name).toBe('customFunctionAgentflow')
+      expect(data.inputs.code).not.toContain('$exec')
+      expect(data.finalOutput).toBeUndefined() // run.output 仍是终稿
+      const fn = new Function('$input', '$inputText', '$flow', '$exec', data.inputs.code)
+      return (text: string): unknown => fn(text, text, { state: {} }, undefined)
+    }
+    const edges = tpl().flowData.edges
+    expect(edges.filter((e) => e.target === 'node_7').map((e) => e.source)).toEqual(['node_2'])
+    expect(edges.filter((e) => e.target === 'node_8').map((e) => e.source)).toEqual(['node_4'])
+
+    // 证据清单：调研员的最终消息开头夹着抓取过程的原始输出，清单从第一个标题开始
+    const evidence = shaper('node_7')
+    expect(
+      evidence(
+        '我先做几轮检索。**🌐 Built-in Tool: webReader**\n\n**Input:**\n```json\n{"url":"https://a"}\n```\n' +
+          '*Executing on server...*\n\n# 证据清单：选题\n\n## A. 案例\n\n- 事实甲\n',
+      ),
+    ).toBe('# 证据清单：选题\n\n## A. 案例\n\n- 事实甲')
+    // 标题行被缩进也算；没有标题 → 原样返回
+    expect(evidence('过程\n        ## A. 案例\n正文')).toBe('## A. 案例\n正文')
+    expect(evidence('没有任何标题的全文')).toBe('没有任何标题的全文')
+
+    // 核查报告：取最后一个「核查说明」节（括号写坏也算）；其后再出现「【…】」标题即到边界
+    const report = shaper('node_8')
+    expect(
+      report(
+        [
+          '我先把核对工作做实。',
+          '# 【终稿全文】',
+          '初版稿子。',
+          '# 【核查说明】',
+          '第一轮说明。',
+          '# 【终稿全文（最终版）】',
+          '终稿正文。',
+          '# 【核查说明（最终）**',
+          '',
+          '## 改了什么',
+          '',
+          '- 删掉了站不住的那句。',
+        ].join('\n'),
+      ),
+    ).toBe('# 核查报告\n\n## 改了什么\n\n- 删掉了站不住的那句。')
+    expect(report('# 【核查说明】\n第一轮说明。\n# 【终稿全文】\n终稿')).toBe(
+      '# 核查报告\n\n第一轮说明。',
+    )
+    expect(report('没有分段的全文')).toBe('没有分段的全文')
   })
 
   it('三个阶段引用的人格都在内置人格库里（开箱即用不降级），任务与节点指令一致', () => {
