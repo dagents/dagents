@@ -86,11 +86,15 @@ prompt / 工具是否回灌 / 循环了几轮」的协作证据），不再依�
 > spec 成片挂。跑前先对目标库执行迁移；要彻底干净可整库重建：
 
 ```bash
+# 连接串别写死口令：infra 的缺省口令是 dagents_dev，但本机的 POSTGRES_PASSWORD 多半在 infra/.env
+# 里改过——写死会在 seed 直连时报 "password authentication failed for user dagents"，一批用例 0ms 失败、
+# 隔离网关也起不来（2026-12-14 实弹）。取仓库根 .env 的 POSTGRES_URL，只把库名换成 dagents_e2e：
+export E2E_PG_URL="$(grep -E '^POSTGRES_URL=' .env | cut -d= -f2-)"; export E2E_PG_URL="${E2E_PG_URL%/*}/dagents_e2e"
+
 # 0.（建议每次全量前）迁移/重建专用库：
 docker exec dagents-postgres-1 psql -U dagents -d postgres \
   -c "DROP DATABASE IF EXISTS dagents_e2e" -c "CREATE DATABASE dagents_e2e OWNER dagents"
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
-  pnpm --filter @dagents/db migration:run
+POSTGRES_URL="$E2E_PG_URL" pnpm --filter @dagents/db migration:run
 
 # 1. gateway 指向专用库重启（GATEWAY_PORT 可换端口并行跑）。
 #    DAGENTS_HTTP_ALLOW_PRIVATE=1：HTTP 节点用例指向 Mock :4010，SSRF 守卫
@@ -98,7 +102,7 @@ POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
 #    DAGENTS_DISABLE_LLM_FALLBACK=1（2026-10-04）：mock error 规则钉「节点
 #    失败」断言时，CLI 降级会把确定性失败变成真 claude 慢成功——关掉降级
 #    保持 e2e 确定性（生产不设）。
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
+POSTGRES_URL="$E2E_PG_URL" \
   DAGENTS_HTTP_ALLOW_PRIVATE=1 \
   DAGENTS_DISABLE_LLM_FALLBACK=1 \
   GATEWAY_PORT=8081 pnpm --filter @dagents/gateway dev &
@@ -106,9 +110,11 @@ POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
 # 2. 套件指向该 gateway + 专用库。⚠️ 换了网关端口时 GATEWAY_URL 必须同步
 #    （console BFF 只认 GATEWAY_URL，默认 :8080 —— 2026-09-17 全量重跑时
 #    84 例全灭即此因：E2E_GATEWAY_URL 只影响 seed 直连，BFF 路径全 502）。
-POSTGRES_URL=postgresql://dagents:dagents_dev@localhost:15432/dagents_e2e \
+#    控制台另起一个端口：3000 被 dev console 占着，3001 被 Langfuse 占着，用 3002。
+POSTGRES_URL="$E2E_PG_URL" \
   GATEWAY_URL=http://127.0.0.1:8081 \
-  E2E_GATEWAY_URL=http://127.0.0.1:8081 pnpm --filter @dagents/console test:e2e
+  E2E_GATEWAY_URL=http://127.0.0.1:8081 \
+  E2E_PORT=3002 pnpm --filter @dagents/console test:e2e
 ```
 
 不重启 gateway 时套件退化为 dev 库 + 全套 seed/cleanup（默认路径，已稳定）。

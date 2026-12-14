@@ -460,6 +460,23 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Changed
 
+- **Dagents 自己产出的节点缺省用 medium 思考档位（2026-12-14，案例盈利轮 R9 续）** —
+  运行时默认档比 medium 慢一个数量级。此前只有案例模板显式设了档位：其余 19 个内置模板、智能体工厂、
+  一句话生成出来的节点都在跑默认档；「一句话生成」与工厂的引擎调用本身也是——新用户点一下「生成」
+  要对着屏幕等 214 秒。现在一个产品缺省值（`DEFAULT_THINKING_LEVEL`，
+  `packages/workflow/src/utils/thinking-level.ts`）四处落地：
+  - 内置模板：19 个模板的 75 个 LLM / Agent 节点显式写 `thinkingLevel: "medium"`（格式保真的脚本插入；
+    新增模板漏写或写了别的档位，`builtin-templates` 测试会红）；
+  - 智能体工厂 `compilePlanToFlow`：编译出的 Agent 节点带档位；
+  - 一句话生成 `normalizeToCanonicalFlow`：生成的 LLM / Agent 节点补档位（模型自己写了的不动）；
+  - 画布调色板：LLM / Agent 节点的 `defaultData` 缺省 medium（「运行时默认」仍在下拉里）。
+  引擎调用（`defaultGenerateDeps.callEngine`，生成器与工厂共用）对 CLI 一律带 medium；HTTP provider
+  路径不认这个参数，不传。
+  - 实测：同一句话的「一句话生成」**214 秒 → 22 秒**（先后各一次通过、零修复轮），生成的 Agent
+    节点自带 medium。开发类模板「三步开发链」在 medium 下真跑一期：4 分 39 秒、$0.93，需求规划 /
+    实现方案 / 代码审查三份文档（合计约 34 KB）前后咬合，审查抓出读写校验口径不一致等 3 项修订。
+  - 边界：用户已有的流程不动（没有这个键 = 运行时默认），检查器里一眼可见、随时可改；长时间自主
+    工具循环的编码型 Agent 没有单独量过。
 - 调度的重叠保护缺省开启（`overlap=skip`，迁移 `1720000113000` 对存量行取缺省）：上一轮 run 仍在进行时
   不再叠新一轮——此前照常并行。需要并行的存量调度在「定时」对话框里关掉「上一轮没跑完就跳过本次」。
 - `ModelPrice` 新增可选 `cacheRead` / `cacheWrite`（`DAGENTS_PRICE_OVERRIDES` 同步支持）；Anthropic 基线条目补官方缓存
