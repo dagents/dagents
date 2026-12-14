@@ -280,6 +280,13 @@ export interface IExecutionContext {
        * 降级基线（CLI 第一性）。
        */
       modelPinned?: boolean
+      /**
+       * 思考档位（案例盈利轮 R9）：'low' | 'medium' | 'high' | 'xhigh' | 'max'；
+       * 缺省 = 运行时默认。来源 = 节点输入 `thinkingLevel`（LLM / PlatformAgent
+       * 节点，经 resolveThinkingLevel 归一）。CLI 宿主映射成 `--effort`；HTTP
+       * 路径可忽略。
+       */
+      thinkingLevel?: string
     }): Promise<{
       text: string
       tool_calls?: IToolCall[]
@@ -314,6 +321,8 @@ export interface IExecutionContext {
       ordinal?: number
       /** 同 chat.modelPinned（2026-10-07 R8.4）：pin 调用禁降级。 */
       modelPinned?: boolean
+      /** 同 chat.thinkingLevel（案例盈利轮 R9）：思考档位，缺省 = 运行时默认。 */
+      thinkingLevel?: string
     }): AsyncIterable<IChatStreamChunk>
   }
   /** Tool registry for Agent / Platform Agent nodes' tool-calling loop. */

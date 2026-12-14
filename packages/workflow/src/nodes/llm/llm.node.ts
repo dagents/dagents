@@ -3,6 +3,7 @@ import { resolveVariables } from '../../utils/variables.js'
 import { extractJsonFromText, validateAgainstSchema } from '../../utils/json-schema-lite.js'
 import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-budget.js'
 import { addTokenUsage } from '../../utils/token-usage.js'
+import { resolveThinkingLevel } from '../../utils/thinking-level.js'
 
 /**
  * LLM node — calls a large language model with system and user prompts.
@@ -52,6 +53,22 @@ export class LLMNode implements INode {
       default: 0.7,
     },
     {
+      label: '思考档位',
+      name: 'thinkingLevel',
+      type: 'options' as const,
+      default: 'default',
+      options: [
+        { label: '运行时默认', name: 'default' },
+        { label: 'low', name: 'low' },
+        { label: 'medium', name: 'medium' },
+        { label: 'high', name: 'high' },
+        { label: 'xhigh', name: 'xhigh' },
+        { label: 'max', name: 'max' },
+      ],
+      description:
+        '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
+    },
+    {
       label: 'Output Schema (JSON)',
       name: 'outputSchema',
       type: 'json' as const,
@@ -75,6 +92,8 @@ export class LLMNode implements INode {
     const systemPrompt = (nodeData.inputs?.systemPrompt as string) ?? ''
     const prompt = (nodeData.inputs?.prompt as string) ?? ''
     const temperature = (nodeData.inputs?.temperature as number) ?? 0.7
+    // 思考档位（案例盈利轮 R9）：节点输入 → CLI `--effort`；缺省 / 'default' 不传。
+    const thinkingLevel = resolveThinkingLevel(nodeData.inputs?.thinkingLevel, nodeData.id)
     // 输出契约（2026-10-04）：json 字符串或对象两种形态都收
     const schemaRaw = nodeData.inputs?.outputSchema
     let responseSchema: Record<string, unknown> | undefined
@@ -179,6 +198,7 @@ export class LLMNode implements INode {
         // pin 位（显式声明 model 时禁降级——空串 = 未声明，维持基线）。
         ordinal: options.nodeOrdinal,
         modelPinned: model !== '',
+        ...(thinkingLevel ? { thinkingLevel } : {}),
       })) {
         if (chunk.delta && chunk.delta.length > 0) {
           accumulated += chunk.delta
@@ -205,6 +225,7 @@ export class LLMNode implements INode {
           // R8（§3.6(a)(d)）：实例序号 + 模型 pin 位（同流式路径）。
           ordinal: options.nodeOrdinal,
           modelPinned: model !== '',
+          ...(thinkingLevel ? { thinkingLevel } : {}),
           ...(responseSchema ? { responseSchema } : {}),
         })
         text = result.text
@@ -228,6 +249,7 @@ export class LLMNode implements INode {
                 systemPrompt: resolvedSystemPrompt,
                 prompt: effectivePrompt,
                 temperature,
+                ...(thinkingLevel ? { thinkingLevel } : {}),
               },
               output: {
                 text,
@@ -290,7 +312,13 @@ export class LLMNode implements INode {
     return {
       id: nodeData.id,
       name: this.name,
-      input: { model, systemPrompt: resolvedSystemPrompt, prompt: effectivePrompt, temperature },
+      input: {
+        model,
+        systemPrompt: resolvedSystemPrompt,
+        prompt: effectivePrompt,
+        temperature,
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      },
       output: {
         text,
         content: text,

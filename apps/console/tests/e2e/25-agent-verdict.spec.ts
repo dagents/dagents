@@ -243,6 +243,14 @@ test.describe('R5 结构化提交裁决（platformAgent outputSchema 三值裁�
     const schemaField = inspector.locator('.fc-field', { hasText: 'Output Schema (JSON)' })
     await expect(schemaField).toBeVisible()
     await expect(schemaField.locator('textarea.fc-textarea')).toBeVisible()
+    // 思考档位（案例盈利轮 R9）：注册表驱动的下拉。这条流程由 API 直建，节点里没有
+    // thinkingLevel 键——显示「运行时默认」（运行时的真实语义），不是像漏填的「请选择」
+    const effortField = inspector.locator('.fc-field', { hasText: '思考档位' })
+    await expect(effortField).toBeVisible()
+    await expect(effortField.locator('select.fc-select')).toHaveValue('default')
+    await expect(effortField.locator('select.fc-select option', { hasText: 'medium' })).toHaveCount(
+      1,
+    )
 
     // AC-R5-5 后半：失败 run 摘要视图行内错误可读（含 path 违规定位）
     await page.goto(`/workflows/${flowId}/canvas?run=${runId}`)

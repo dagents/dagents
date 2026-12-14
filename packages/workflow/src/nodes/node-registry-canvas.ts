@@ -106,6 +106,22 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         default: 10,
       },
       {
+        label: '思考档位',
+        name: 'thinkingLevel',
+        type: 'options',
+        options: [
+          { label: '运行时默认', name: 'default' },
+          { label: 'low', name: 'low' },
+          { label: 'medium', name: 'medium' },
+          { label: 'high', name: 'high' },
+          { label: 'xhigh', name: 'xhigh' },
+          { label: 'max', name: 'max' },
+        ],
+        default: 'default',
+        description:
+          '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
+      },
+      {
         label: 'Output Schema (JSON)',
         name: 'outputSchema',
         type: 'json',
@@ -134,6 +150,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       agentId: '',
       systemPrompt: '',
       maxIterations: 10,
+      thinkingLevel: 'default',
       outputSchema: '',
       isolateFailure: false,
       finalOutput: false,
@@ -176,6 +193,22 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         default: 0.7,
       },
       {
+        label: '思考档位',
+        name: 'thinkingLevel',
+        type: 'options',
+        options: [
+          { label: '运行时默认', name: 'default' },
+          { label: 'low', name: 'low' },
+          { label: 'medium', name: 'medium' },
+          { label: 'high', name: 'high' },
+          { label: 'xhigh', name: 'xhigh' },
+          { label: 'max', name: 'max' },
+        ],
+        default: 'default',
+        description:
+          '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
+      },
+      {
         label: 'Output Schema (JSON)',
         name: 'outputSchema',
         type: 'json',
@@ -213,6 +246,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       systemPrompt: '',
       prompt: '',
       temperature: 0.7,
+      thinkingLevel: 'default',
       outputSchema: '',
       isolateFailure: false,
       finalOutput: false,

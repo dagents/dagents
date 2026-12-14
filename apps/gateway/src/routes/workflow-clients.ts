@@ -11,7 +11,13 @@ import { createHash } from 'node:crypto'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { createBackend } from '@dagents/agent-adapters'
-import { AgentStatus, type AgentEvent, type AgentSession, type AgentType } from '@dagents/contracts'
+import {
+  AgentStatus,
+  type AgentEvent,
+  type AgentSession,
+  type AgentType,
+  type ThinkingLevel,
+} from '@dagents/contracts'
 import type { IStreamDelta } from '@dagents/workflow'
 import { decryptSecret } from '../crypto.js'
 import { composeSystemPrompt } from '../skill-injection.js'
@@ -294,6 +300,12 @@ export interface CliChatParams {
    * 的适配器静默忽略（能力披露协议靠返回值 sessionId 兜底）。
    */
   resumeSessionId?: string
+  /**
+   * 思考档位（案例盈利轮 R9）：节点输入 thinkingLevel 经引擎归一后的值
+   * （low / medium / high / xhigh / max）；缺席 = 运行时默认。CLI 后端映射成
+   * `--effort`（claude；其余适配器按能力忽略）。HTTP 路径不读这个字段。
+   */
+  thinkingLevel?: string
 }
 
 /**
@@ -457,6 +469,8 @@ export function createCliLlmClient(
         // R5 会话延续 / R8 查表透传（同一取值单源）：非空 = CLI 后端以
         // --resume 恢复该真实会话；其余适配器忽略（能力披露靠返回值）。
         ...(resumeSessionId ? { resumeSessionId } : {}),
+        // R9（案例盈利）：节点声明的思考档位 → claude `--effort`（适配器内映射）
+        ...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel as ThinkingLevel } : {}),
       })
       void session.result
         .finally(() => release())

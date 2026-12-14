@@ -422,3 +422,61 @@ describe('PlatformAgentNode — 三值裁决（R5）', () => {
     expect(out.output.json).toEqual({ decision: 'accept', reason: 'looks good' })
   })
 })
+
+/**
+ * 思考档位（案例盈利轮 R9）：节点输入 `thinkingLevel` → llmClient.chat 参数 →
+ * CLI 宿主 `--effort`。契约层早有后两跳，此前节点从不传——每个节点都在用运行时
+ * 默认档（真机：同一个约 600 字的写作任务，默认档 268 秒 / 2.8 万输出 token 且
+ * 报错，medium 22 秒 / 2 千）。
+ */
+describe('PlatformAgentNode — 思考档位', () => {
+  function captureContext(seen: Array<Record<string, unknown>>): IExecutionContext {
+    return {
+      state: {},
+      agentFetcher: async () => ({
+        id: 'agent-1',
+        name: 'claude',
+        instructions: '你是平台 Agent。',
+        model: '',
+        kind: 'claude',
+        skills: [],
+      }),
+      llmClient: {
+        chat: async (params: Record<string, unknown>) => {
+          seen.push(params)
+          return { text: 'ok' }
+        },
+      },
+    } as unknown as IExecutionContext
+  }
+
+  it('节点输入 thinkingLevel 透传到 llmClient.chat；缺省 / default 不带该键', async () => {
+    const seen: Array<Record<string, unknown>> = []
+    const node = new PlatformAgentNode()
+    const run = (id: string, inputs: Record<string, unknown>) =>
+      node.run({ id, name: 'platformAgentAgentflow', inputs }, '输入', captureContext(seen))
+    await run('n1', { agentId: 'agent-1', thinkingLevel: 'medium' })
+    await run('n2', { agentId: 'agent-1' })
+    await run('n3', { agentId: 'agent-1', thinkingLevel: 'default' })
+    expect(seen[0]!.thinkingLevel).toBe('medium')
+    expect('thinkingLevel' in seen[1]!).toBe(false)
+    expect('thinkingLevel' in seen[2]!).toBe(false)
+  })
+
+  it('写错的档位在节点处失败（不放行到 CLI 当参数错误）', async () => {
+    const seen: Array<Record<string, unknown>> = []
+    const node = new PlatformAgentNode()
+    await expect(
+      node.run(
+        {
+          id: 'n9',
+          name: 'platformAgentAgentflow',
+          inputs: { agentId: 'agent-1', thinkingLevel: 'turbo' },
+        },
+        '输入',
+        captureContext(seen),
+      ),
+    ).rejects.toThrow(/n9.*思考档位配置无效/)
+    expect(seen).toHaveLength(0)
+  })
+})

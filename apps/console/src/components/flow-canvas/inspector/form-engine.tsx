@@ -127,13 +127,18 @@ function OptionsWidget({ param, value, onChange }: WidgetProps) {
           ? [{ value: current, label: current }]
           : []))
     : param.options!.map((o) => ({ value: String(o.name), label: String(o.label ?? o.name) }))
+  // 清单里明确给出 `default` 项的（思考档位）：空值在语义上就是它——旧流程的节点
+  // 没有这个键，下拉显示「运行时默认」，而不是像漏填一样的「请选择」。只管显示，
+  // 不回写数据。
+  const hasDefaultOption = !needsDynamic && param.options!.some((o) => String(o.name) === 'default')
+  const selected = current || (hasDefaultOption ? 'default' : '')
 
   return (
     <div className="fc-field">
       <Label param={param} />
       <select
         className="fc-select"
-        value={items.some((i) => i.value === current) ? current : ''}
+        value={items.some((i) => i.value === selected) ? selected : ''}
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="" disabled>

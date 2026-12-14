@@ -17,6 +17,7 @@ import {
 } from '../../utils/json-schema-lite.js'
 import { NodeRejectedError } from '../../engine/errors.js'
 import { addTokenUsage } from '../../utils/token-usage.js'
+import { resolveThinkingLevel } from '../../utils/thinking-level.js'
 
 /**
  * R5 三值裁决预算上限（PRD 定稿值，禁止实现层私调——见 requirements.md R5
@@ -78,6 +79,22 @@ export class PlatformAgentNode implements INode {
       name: 'maxIterations',
       type: 'number' as const,
       default: 10,
+    },
+    {
+      label: '思考档位',
+      name: 'thinkingLevel',
+      type: 'options' as const,
+      default: 'default',
+      options: [
+        { label: '运行时默认', name: 'default' },
+        { label: 'low', name: 'low' },
+        { label: 'medium', name: 'medium' },
+        { label: 'high', name: 'high' },
+        { label: 'xhigh', name: 'xhigh' },
+        { label: 'max', name: 'max' },
+      ],
+      description:
+        '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
     },
     {
       label: 'Output Schema (JSON)',
@@ -145,6 +162,8 @@ export class PlatformAgentNode implements INode {
     const maxIterationsRaw = (nodeData.inputs?.maxIterations as number) ?? 10
     const maxIterations =
       Number.isFinite(maxIterationsRaw) && maxIterationsRaw > 0 ? Math.floor(maxIterationsRaw) : 10
+    // 思考档位（案例盈利轮 R9）：节点输入 → CLI `--effort`；缺省 / 'default' 不传。
+    const thinkingLevel = resolveThinkingLevel(nodeData.inputs?.thinkingLevel, nodeData.id)
 
     // Build the tool schema list from the registry. Only tools present in the
     // registry are exposed; an empty registry yields no tools and the loop
@@ -200,6 +219,7 @@ export class PlatformAgentNode implements INode {
       systemPrompt,
       userMessage,
       maxIterations,
+      thinkingLevel,
       skills: agentConfig.skills ?? [],
       toolsAvailable: tools.map((t) => t.function.name),
     }
@@ -212,6 +232,7 @@ export class PlatformAgentNode implements INode {
       tools,
       toolRegistry,
       maxIterations,
+      thinkingLevel,
       signal: options.signal,
       onNodeDelta: options.onNodeDelta,
       nodeId: nodeData.id,
@@ -391,6 +412,8 @@ export class PlatformAgentNode implements INode {
     tools: IToolSchema[]
     toolRegistry: Record<string, IAgentTool>
     maxIterations: number
+    /** 思考档位（案例盈利轮 R9）：undefined = 运行时默认（不下发）。 */
+    thinkingLevel?: string
     signal?: AbortSignal
     onNodeDelta?: (chunk: IStreamDelta) => void
     nodeId: string
@@ -433,6 +456,8 @@ export class PlatformAgentNode implements INode {
         // pin 位（frozen agent 声明 model 时禁降级）。
         ordinal: args.nodeOrdinal,
         ...(args.model ? { modelPinned: true } : {}),
+        // R9（案例盈利）：节点声明的思考档位（CLI 宿主映射成 --effort）
+        ...(args.thinkingLevel ? { thinkingLevel: args.thinkingLevel } : {}),
       })
       if (result.sessionId) sessionId = result.sessionId
       if (result.model) resolvedModel = result.model

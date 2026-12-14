@@ -208,12 +208,13 @@ describe('LLMNode', () => {
     expect(node.type).toBe('LLM')
     expect(node.category).toBe('agent')
     expect(node.color).toBe('#8b5cf6')
-    expect(node.inputs).toHaveLength(6)
+    expect(node.inputs).toHaveLength(7)
     expect(node.inputs.map((i) => i.name)).toEqual([
       'model',
       'systemPrompt',
       'prompt',
       'temperature',
+      'thinkingLevel',
       'outputSchema',
       'contextCap',
     ])
@@ -306,5 +307,56 @@ describe('LLMNode (streaming)', () => {
     await expect(node.run(makeNodeData({ prompt: 'Hi' }), '', context)).rejects.toThrow(
       /返回空内容/,
     )
+  })
+})
+
+/** 思考档位（案例盈利轮 R9）：LLM 节点与 Agent 节点同一条通路（→ CLI --effort）。 */
+describe('LLMNode — 思考档位', () => {
+  it('非流式：节点输入 thinkingLevel 透传到 chat；缺省 / default 不带该键', async () => {
+    const node = new LLMNode()
+    const withLevel = makeMockLlmClient('ok')
+    const base = makeNodeData()
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'low' } },
+      '',
+      makeContext({ llmClient: withLevel }),
+    )
+    expect(withLevel.chat.mock.calls[0][0].thinkingLevel).toBe('low')
+    const plain = makeMockLlmClient('ok')
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'default' } },
+      '',
+      makeContext({ llmClient: plain }),
+    )
+    expect('thinkingLevel' in plain.chat.mock.calls[0][0]).toBe(false)
+  })
+
+  it('流式：chatStream 同样收到 thinkingLevel', async () => {
+    const node = new LLMNode()
+    const client = {
+      chat: vi.fn(),
+      chatStream: vi.fn().mockImplementation(async function* () {
+        yield { delta: 'ok' }
+      }),
+    }
+    const base = makeNodeData()
+    await node.run(
+      { ...base, inputs: { ...base.inputs, thinkingLevel: 'medium' } },
+      '',
+      makeContext({ llmClient: client }),
+    )
+    expect(client.chatStream.mock.calls[0][0].thinkingLevel).toBe('medium')
+  })
+
+  it('写错的档位在节点处失败', async () => {
+    const node = new LLMNode()
+    const base = makeNodeData()
+    await expect(
+      node.run(
+        { ...base, inputs: { ...base.inputs, thinkingLevel: 'turbo' } },
+        '',
+        makeContext({ llmClient: makeMockLlmClient('ok') }),
+      ),
+    ).rejects.toThrow(/n1.*思考档位配置无效/)
   })
 })
