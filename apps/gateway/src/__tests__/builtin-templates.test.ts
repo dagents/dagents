@@ -292,6 +292,15 @@ describe('案例模板：实证稿件 · 周更', () => {
     expect(run('没有分段的全文')).toBe('没有分段的全文')
     // 终稿在最后一段（后面没有别的标题）
     expect(run('过程\n## 【终稿】\n正文')).toBe('正文')
+    // 结构名小标题（案例盈利轮 R9 真机：撰稿员把「标题 / 导语 / 正文」原样写成小标题）：
+    // 删掉；「标题」下的加粗真实标题提成二级标题
+    expect(
+      run(
+        '# 【终稿全文】\n## 标题\n\n**真实的标题**\n\n## 导语\n\n导语段。\n\n## 正文\n\n### 一、甲\n\n正文。\n\n## 结语\n\n结语段。',
+      ),
+    ).toBe('## 真实的标题\n\n导语段。\n\n### 一、甲\n\n正文。\n\n结语段。')
+    // 「标题」下没有加粗标题：只删这一行；带冒号也算
+    expect(run('# 【终稿全文】\n## 标题：\n正文。')).toBe('正文。')
   })
 
   it('一期交三件：证据清单与核查报告由确定性节点切出（案例盈利轮 R8）', () => {
@@ -393,6 +402,15 @@ describe('案例模板：实证稿件 · 周更', () => {
     expect(prompt).toContain('工作目录里没有证据文件')
     expect(prompt).toContain('直接抓取清单给出的地址')
     expect(prompt).toContain('可信度不是「高」的')
+  })
+
+  it('三个 Agent 阶段都声明思考档位 medium（案例盈利轮 R9）', () => {
+    // 不声明 = 运行时默认档：真机同一个约 600 字的写作任务，默认档 268 秒 / 2.8 万
+    // 输出 token 且报错，medium 22 秒 / 2 千。档位是单期周期（吞吐）最大的一根杠杆。
+    const levels = tpl()
+      .flowData.nodes.filter((n) => (n.data as { name: string }).name === 'platformAgentAgentflow')
+      .map((n) => ((n.data as { inputs: { thinkingLevel?: string } }).inputs ?? {}).thinkingLevel)
+    expect(levels).toEqual(['medium', 'medium', 'medium'])
   })
 
   it('带运行输入引导；说明里点明定时与账本（案例的三件事：无人值守、准时、可算账）', () => {
