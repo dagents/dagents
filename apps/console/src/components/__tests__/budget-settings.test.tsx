@@ -11,8 +11,10 @@ import type { BudgetStatus } from '@/lib/budget'
  * 数据面是 GET/PUT /api/budget（BFF 薄代理），这里用 fetch 桩钉住请求体形状。
  */
 
-const RESETS_DAY = '2026-12-27T00:00:00.000+08:00'
-const RESETS_MONTH = '2027-01-01T00:00:00.000+08:00'
+// 重置时刻相对「现在」取：组件对一分钟之内的时刻改口说「即将」，写死的日期一过当天就红
+//（2026-12-27 零点后实测）。一小时后 / 四十天后落在「今天」还是「以后」都满足下面的断言。
+const RESETS_DAY = new Date(Date.now() + 3_600_000).toISOString()
+const RESETS_MONTH = new Date(Date.now() + 40 * 86_400_000).toISOString()
 
 function status(over: Partial<BudgetStatus> = {}): BudgetStatus {
   return {
