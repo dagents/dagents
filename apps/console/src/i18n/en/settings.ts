@@ -102,17 +102,25 @@ export const settings: Record<string, string> = {
   '按天成本': 'Cost by day',
   '{n} 天窗口': '{n}-day window',
   '（已删除）': '(deleted)',
-  // 站外通知（设置 → 通知：网关 DAGENTS_RUN_WEBHOOK_URL 的状态面）
+  // 站外通知（设置 → 通知：状态面 + 保存表单，2026-12-26 起配置存数据库、环境变量兜底）
   '站外通知': 'Outbound notifications',
   '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。':
     'When the app is closed, push run completion, failure and awaiting-input events to a webhook (a Slack, Lark or WeCom bot, n8n, anything that accepts JSON).',
   '已配置：{host}': 'Configured: {host}',
   '发送测试事件': 'Send test event',
-  '在网关的 .env 里设置 DAGENTS_RUN_WEBHOOK_URL（可选 DAGENTS_RUN_WEBHOOK_SECRET 启用签名）并重启网关。':
-    'Set DAGENTS_RUN_WEBHOOK_URL in the gateway .env (optionally DAGENTS_RUN_WEBHOOK_SECRET to enable signing) and restart the gateway.',
+  '当前用的是网关环境变量里的配置；在这里保存后以这里为准。':
+    'Currently using the gateway environment variable; saving here takes precedence.',
+  '签名密钥（可选）': 'Signing secret (optional)',
+  '已保存：{host}。输入新地址可替换': 'Saved: {host}. Type a new URL to replace it',
+  '已设置（不修改请留空）': 'Set (leave blank to keep)',
+  '清除': 'Clear',
+  '站外通知已保存': 'Outbound notifications saved',
+  '已清除保存的配置': 'Saved configuration cleared',
+  '填一个接收 JSON 的机器人地址即可。地址与密钥加密保存在本机数据库，保存后立即生效，不用重启。':
+    'Paste a bot URL that accepts JSON. The URL and secret are stored encrypted in the local database and take effect immediately — no restart needed.',
   '测试事件已送达': 'Test event delivered',
   '测试事件投递失败——查看网关日志': 'Test event delivery failed — check the gateway log',
-  '未配置 DAGENTS_RUN_WEBHOOK_URL': 'DAGENTS_RUN_WEBHOOK_URL is not configured',
+  '尚未配置站外通知地址': 'No outbound webhook URL configured yet',
   '按 Flow': 'By flow',
   '工作流 run 的执行用量': 'Workflow-run execution usage',
   'Token': 'Tokens',

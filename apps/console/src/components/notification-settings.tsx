@@ -42,7 +42,13 @@ import {
   playSoftBeep,
   setSoundEnabled,
 } from '@/lib/notification-sound'
-import { fetchRunEventsConfig, sendRunEventsTest, type RunEventsConfig } from '@/lib/run-events'
+import {
+  apiReason,
+  fetchRunEventsConfig,
+  saveRunEventsConfig,
+  sendRunEventsTest,
+  type RunEventsConfig,
+} from '@/lib/run-events'
 import { ApiError } from '@/lib/api'
 import '@/styles/notification-settings.css'
 
@@ -70,6 +76,11 @@ export function NotificationSettings(): React.ReactElement {
   const [outbound, setOutbound] = useState<RunEventsConfig | null>(null)
   const [outboundHint, setOutboundHint] = useState<string | null>(null)
   const [outboundBusy, setOutboundBusy] = useState(false)
+  // 设置页保存（2026-12-26）：地址与签名密钥的输入态。网关不回完整地址与密钥，
+  // 所以两个输入框始终从空开始——已保存时用占位说明「已保存到哪」「密钥已设置」。
+  // 此前这一段只有一行「去改网关 .env 并重启」的提示，桌面形态下等于配不了。
+  const [outboundUrl, setOutboundUrl] = useState('')
+  const [outboundSecret, setOutboundSecret] = useState('')
 
   // Hydrate from storage / browser AFTER mount (see SSR_DEFAULT_SETTINGS).
   useEffect(() => {
@@ -167,9 +178,45 @@ export function NotificationSettings(): React.ReactElement {
     } catch (err) {
       setOutboundHint(
         err instanceof ApiError && err.status === 409
-          ? t('未配置 DAGENTS_RUN_WEBHOOK_URL')
+          ? t('尚未配置站外通知地址')
           : t('测试事件投递失败——查看网关日志'),
       )
+    } finally {
+      setOutboundBusy(false)
+    }
+  }, [t])
+
+  const handleOutboundSave = useCallback(async (): Promise<void> => {
+    const url = outboundUrl.trim()
+    const secret = outboundSecret.trim()
+    if (!url && !secret) return
+    setOutboundBusy(true)
+    setOutboundHint(null)
+    try {
+      // 只发用户动过的字段：没输地址 = 保留现有地址（网关侧省略即保持），没输
+      // 密钥同理——输入框从不回填密钥，靠「省略」而不是回传占位来保持不变。
+      await saveRunEventsConfig(url ? { url, ...(secret ? { secret } : {}) } : { secret })
+      setOutbound(await fetchRunEventsConfig())
+      setOutboundUrl('')
+      setOutboundSecret('')
+      setOutboundHint(t('站外通知已保存'))
+    } catch (err) {
+      setOutboundHint(apiReason(err, t('保存失败')))
+    } finally {
+      setOutboundBusy(false)
+    }
+  }, [outboundSecret, outboundUrl, t])
+
+  const handleOutboundClear = useCallback(async (): Promise<void> => {
+    setOutboundBusy(true)
+    setOutboundHint(null)
+    try {
+      // 清的是设置页保存的那份；之后若网关环境变量里有配置会重新生效
+      await saveRunEventsConfig({ url: '' })
+      setOutbound(await fetchRunEventsConfig())
+      setOutboundHint(t('已清除保存的配置'))
+    } catch (err) {
+      setOutboundHint(apiReason(err, t('保存失败')))
     } finally {
       setOutboundBusy(false)
     }
@@ -265,33 +312,93 @@ export function NotificationSettings(): React.ReactElement {
           <div className="notif-settings-permission">
             <span className="notif-settings-permission-label">{t('状态')}</span>
             {outbound.configured ? (
-              <>
-                <span className="notif-perm-badge notif-perm-granted" role="status" data-testid="run-events-status">
-                  {t('已配置：{host}', { host: outbound.urlHost ?? '' })}
-                  {outbound.signed ? ' · HMAC' : ''}
-                </span>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm notif-perm-request"
-                  disabled={outboundBusy}
-                  onClick={() => void handleOutboundTest()}
-                >
-                  {t('发送测试事件')}
-                </button>
-              </>
+              <span className="notif-perm-badge notif-perm-granted" role="status" data-testid="run-events-status">
+                {t('已配置：{host}', { host: outbound.urlHost ?? '' })}
+                {outbound.signed ? ' · HMAC' : ''}
+              </span>
             ) : (
               <span className="notif-perm-badge notif-perm-default" role="status" data-testid="run-events-status">
                 {t('未配置')}
               </span>
             )}
+            {outbound.source === 'env' ? (
+            <span className="notif-perm-hint" data-testid="run-events-env-note">
+              {t('当前用的是网关环境变量里的配置；在这里保存后以这里为准。')}
+            </span>
+          ) : null}
+          {outbound.configured ? (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm notif-perm-request"
+              disabled={outboundBusy}
+              onClick={() => void handleOutboundTest()}
+            >
+              {t('发送测试事件')}
+            </button>
+          ) : null}
           </div>
-          {outbound.configured ? null : (
-            <div className="notif-perm-hint">
-              {t(
-                '在网关的 .env 里设置 DAGENTS_RUN_WEBHOOK_URL（可选 DAGENTS_RUN_WEBHOOK_SECRET 启用签名）并重启网关。',
-              )}
+          <form
+            className="notif-outbound-form"
+            data-testid="run-events-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void handleOutboundSave()
+            }}
+          >
+            <label className="notif-outbound-field">
+              <span>{t('Webhook 地址')}</span>
+              <input
+                type="text"
+                className="input"
+                inputMode="url"
+                autoComplete="off"
+                value={outboundUrl}
+                disabled={outboundBusy}
+                placeholder={
+                  outbound.configured
+                    ? t('已保存：{host}。输入新地址可替换', { host: outbound.urlHost ?? '' })
+                    : 'https://hooks.slack.com/services/…'
+                }
+                onChange={(e) => setOutboundUrl(e.target.value)}
+              />
+            </label>
+            <label className="notif-outbound-field">
+              <span>{t('签名密钥（可选）')}</span>
+              <input
+                type="password"
+                className="input"
+                autoComplete="off"
+                value={outboundSecret}
+                disabled={outboundBusy}
+                placeholder={outbound.signed ? t('已设置（不修改请留空）') : ''}
+                onChange={(e) => setOutboundSecret(e.target.value)}
+              />
+            </label>
+            <div className="notif-settings-actions notif-outbound-actions">
+              {outbound.source === 'db' ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={outboundBusy}
+                  onClick={() => void handleOutboundClear()}
+                >
+                  {t('清除')}
+                </button>
+              ) : null}
+              <button
+                type="submit"
+                className="btn btn-primary btn-sm"
+                disabled={outboundBusy || (!outboundUrl.trim() && !outboundSecret.trim())}
+              >
+                {t('保存')}
+              </button>
             </div>
-          )}
+          </form>
+          <div className="notif-perm-hint">
+            {t(
+              '填一个接收 JSON 的机器人地址即可。地址与密钥加密保存在本机数据库，保存后立即生效，不用重启。',
+            )}
+          </div>
           {outboundHint ? (
             <span className="notif-perm-hint notif-test-hint" role="status">{outboundHint}</span>
           ) : null}

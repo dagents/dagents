@@ -17,8 +17,10 @@ import {
   emitRunEvent,
   emitScheduleFailedEvent,
   runEventsWebhookStatus,
+  saveRunEventsWebhookConfig,
   sendRunEventPing,
 } from '../lib/run-events-webhook.js'
+import { deleteSetting, SETTING_KEYS } from '../repositories/app-settings.repo.js'
 import { assertTestDatabase } from '../test-support/gw-test-db.js'
 
 const URL_ENV = 'https://hooks.example.com/runs'
@@ -43,10 +45,12 @@ beforeEach(() => {
   vi.stubGlobal('fetch', fetchStub(200))
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals()
   delete process.env.DAGENTS_RUN_WEBHOOK_URL
   delete process.env.DAGENTS_RUN_WEBHOOK_SECRET
+  // 用例中途失败也不把库内出口留给后面的用例（配置是数据库优先）
+  await deleteSetting(SETTING_KEYS.runEventsWebhook).catch(() => {})
 })
 
 describe('deliverRunEvent — 投递语义', () => {
@@ -122,29 +126,55 @@ describe('deliverRunEvent — 投递语义', () => {
   })
 })
 
-describe('runEventsWebhookStatus / 环境配置', () => {
-  it('未配置 → configured=false；非法 URL 与非 http(s) 协议同样视为未配置', () => {
-    expect(runEventsWebhookStatus()).toEqual({ configured: false, urlHost: null, signed: false })
+describe('runEventsWebhookStatus / 配置来源（数据库优先，环境变量兜底）', () => {
+  const unconfigured = { configured: false, urlHost: null, signed: false, source: null }
+
+  it('未配置 → configured=false；非法 URL 与非 http(s) 协议同样视为未配置', async () => {
+    expect(await runEventsWebhookStatus()).toEqual(unconfigured)
     process.env.DAGENTS_RUN_WEBHOOK_URL = 'not a url'
-    expect(runEventsWebhookStatus().configured).toBe(false)
+    expect((await runEventsWebhookStatus()).configured).toBe(false)
     process.env.DAGENTS_RUN_WEBHOOK_URL = 'file:///etc/passwd'
-    expect(runEventsWebhookStatus().configured).toBe(false)
+    expect((await runEventsWebhookStatus()).configured).toBe(false)
   })
 
-  it('配置后只透出 host 与是否签名（完整 URL 不回给浏览器）', () => {
+  it('环境变量配置：只透出 host 与是否签名（完整 URL 不回给浏览器），来源 env', async () => {
     process.env.DAGENTS_RUN_WEBHOOK_URL = 'https://hooks.example.com/t/secret-path-token'
     process.env.DAGENTS_RUN_WEBHOOK_SECRET = 'k'
-    expect(runEventsWebhookStatus()).toEqual({
+    expect(await runEventsWebhookStatus()).toEqual({
       configured: true,
       urlHost: 'hooks.example.com',
       signed: true,
+      source: 'env',
     })
   })
 
-  it('未配置时发射是 no-op（不发请求）', () => {
+  it('设置页保存的配置优先于环境变量；清除后回落环境变量（2026-12-26）', async () => {
+    process.env.DAGENTS_RUN_WEBHOOK_URL = 'https://env.example.com/hook'
+    const saved = await saveRunEventsWebhookConfig({
+      url: 'https://db.example.com/t/token',
+      secret: 'signing-key',
+    })
+    expect(saved).toEqual({
+      configured: true,
+      urlHost: 'db.example.com',
+      signed: true,
+      source: 'db',
+    })
+
+    await saveRunEventsWebhookConfig({ url: '' })
+    expect(await runEventsWebhookStatus()).toEqual({
+      configured: true,
+      urlHost: 'env.example.com',
+      signed: false,
+      source: 'env',
+    })
+  })
+
+  it('未配置时发射是 no-op（不发请求）', async () => {
     const fetchMock = fetchStub(200)
-    emitRunEvent(randomUUID(), 'run.finished')
+    emitRunEvent(pricedRunId, 'run.finished')
     emitScheduleFailedEvent({ id: 's1', flow_id: 'f1', cron: '* * * * *' }, 'boom')
+    await new Promise((r) => setTimeout(r, 150))
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })
@@ -196,6 +226,8 @@ const runs = [pricedRunId, failedRunId, trialRunId, supersededRunId]
 beforeAll(async () => {
   if (!AppDataSource.isInitialized) await AppDataSource.initialize()
   assertTestDatabase(AppDataSource)
+  // 配置是数据库优先：先清掉设置页保存的出口，本套的用例才能由环境变量驱动
+  await deleteSetting(SETTING_KEYS.runEventsWebhook)
   await runQuery(
     `INSERT INTO flows (id, name, description, flow_data, status)
      VALUES ($1::uuid, 'gw-run-events', '', '{"nodes":[],"edges":[]}'::jsonb, 'draft')`,
@@ -237,6 +269,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await deleteSetting(SETTING_KEYS.runEventsWebhook).catch(() => {})
   await runQuery(`DELETE FROM usage_events WHERE run_id = ANY($1::uuid[])`, [runs]).catch(() => {})
   await runQuery(`DELETE FROM run_node_spans WHERE run_id = ANY($1::uuid[])`, [runs]).catch(
     () => {},
@@ -309,5 +342,19 @@ describe('emitRunEvent — fire-and-forget 外壳', () => {
     emitRunEvent(trialRunId, 'run.finished')
     await new Promise((r) => setTimeout(r, 150))
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('设置页保存的出口优先：环境变量指向别处时，事件发往库里保存的地址', async () => {
+    process.env.DAGENTS_RUN_WEBHOOK_URL = 'https://env.example.com/hook'
+    await saveRunEventsWebhookConfig({ url: 'https://db.example.com/hook', secret: 'db-key' })
+    const fetchMock = fetchStub(200)
+    vi.stubGlobal('fetch', fetchMock)
+    emitRunEvent(pricedRunId, 'run.finished')
+    await flushUntil(() => fetchMock.mock.calls.length > 0)
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://db.example.com/hook')
+    const body = String(init.body)
+    const expected = `sha256=${createHmac('sha256', 'db-key').update(body).digest('hex')}`
+    expect((init.headers as Record<string, string>)['x-dagents-signature']).toBe(expected)
   })
 })

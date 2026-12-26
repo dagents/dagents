@@ -6,10 +6,11 @@
  * 触发的运行没人看就是静默的：凌晨失败的交付、挂起到超时的待输入、被运行门
  * 拒绝的定时触发，都没有任何人会知道。
  *
- * 出口形态取最朴素的一种（与 error-sink 同款取舍，不引入通知 SDK）：
- * `DAGENTS_RUN_WEBHOOK_URL` 指向一个 HTTP 端点（Slack / 飞书 / 企业微信的
- * 机器人、n8n、自建收集器均可），每次事件 POST 一条 JSON。未配置 = 显式
- * no-op（本机模式默认）。
+ * 配置来源有两处，**数据库优先**（2026-12-26）：设置页「站外通知」保存的配置
+ * （`app_settings` 键 `run_events_webhook`，地址与签名密钥整体加密落库）优先；
+ * 没有保存过时回落环境变量 `DAGENTS_RUN_WEBHOOK_URL` / `DAGENTS_RUN_WEBHOOK_SECRET`
+ * （无界面的部署仍可用 env 配）。此前只有 env 一条路——桌面形态下用户碰不到
+ * 网关进程的环境，「应用没开着时有人知道」等于配不了。
  *
  * 事件：
  *   - `run.finished`               任何非试运行 run 到达终态（含应答窗超时收敛）
@@ -32,6 +33,12 @@ import { createLogger } from '@dagents/shared'
 import { extractDeliverableText } from '@dagents/contracts'
 import { declareCounter } from './metrics.js'
 import { RUN_BILL_LATERAL_SQL } from '../repositories/usage-events.repo.js'
+import {
+  deleteSetting,
+  getSetting,
+  setSetting,
+  SETTING_KEYS,
+} from '../repositories/app-settings.repo.js'
 
 const log = createLogger({ svc: 'gateway:run-events' })
 
@@ -87,27 +94,82 @@ interface RunEventsConfig {
   secret?: string
 }
 
-/** 配置在每次发射时现读（不像价格覆写那样模块加载时解析一次）——方便测试与热改。 */
-function readConfig(): RunEventsConfig | null {
-  const url = process.env.DAGENTS_RUN_WEBHOOK_URL?.trim()
-  if (!url) return null
+export type RunEventsConfigSource = 'db' | 'env'
+
+interface ResolvedConfig extends RunEventsConfig {
+  source: RunEventsConfigSource
+}
+
+/** 落库的密钥部分在加密前的形状：地址与签名密钥是整体。 */
+interface StoredWebhookConfig {
+  url: string
+  secret?: string
+}
+
+const WEBHOOK_URL_MAX = 2048
+const WEBHOOK_SECRET_MAX = 512
+
+/** 校验出口地址；合法返回 null，否则返回给用户看的原因。 */
+function describeUrlError(raw: string): string | null {
   let parsed: URL
   try {
-    parsed = new URL(url)
+    parsed = new URL(raw)
   } catch {
-    log.warn('DAGENTS_RUN_WEBHOOK_URL is not a valid URL — run events disabled')
-    return null
+    return '地址不是合法的 URL'
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    log.warn('DAGENTS_RUN_WEBHOOK_URL must be http(s) — run events disabled')
+    return '地址必须以 http:// 或 https:// 开头'
+  }
+  return null
+}
+
+function parseStored(raw: string | null): StoredWebhookConfig | null {
+  if (!raw) return null
+  try {
+    const obj = JSON.parse(raw) as Partial<StoredWebhookConfig>
+    return typeof obj.url === 'string'
+      ? { url: obj.url, ...(obj.secret ? { secret: obj.secret } : {}) }
+      : null
+  } catch {
     return null
   }
-  return {
-    url,
-    ...(process.env.DAGENTS_RUN_WEBHOOK_SECRET?.trim()
-      ? { secret: process.env.DAGENTS_RUN_WEBHOOK_SECRET!.trim() }
-      : {}),
+}
+
+/** 环境变量这一路（没有保存过库内配置时的回落）。 */
+function envConfig(): ResolvedConfig | null {
+  const url = process.env.DAGENTS_RUN_WEBHOOK_URL?.trim()
+  if (!url) return null
+  const urlError = describeUrlError(url)
+  if (urlError) {
+    log.warn(`DAGENTS_RUN_WEBHOOK_URL ${urlError} — run events disabled`)
+    return null
   }
+  const secret = process.env.DAGENTS_RUN_WEBHOOK_SECRET?.trim()
+  return { url, source: 'env', ...(secret ? { secret } : {}) }
+}
+
+/**
+ * 现读配置：每次发射时读，不做缓存——事件稀疏（一个 run 到终态才一条），一次
+ * 主键查询比缓存失效简单。数据库优先；没有保存过、或读库失败，回落环境变量。
+ */
+export async function readRunEventsConfig(): Promise<ResolvedConfig | null> {
+  try {
+    const setting = await getSetting(SETTING_KEYS.runEventsWebhook)
+    if (setting) {
+      const stored = parseStored(setting.secret)
+      if (stored && !describeUrlError(stored.url)) {
+        return {
+          url: stored.url,
+          source: 'db',
+          ...(stored.secret ? { secret: stored.secret } : {}),
+        }
+      }
+      log.warn('stored run events config is unusable — ignoring it')
+    }
+  } catch (err) {
+    log.warn('run events config read failed — falling back to env', { error: String(err) })
+  }
+  return envConfig()
 }
 
 export interface RunEventsWebhookStatus {
@@ -115,16 +177,63 @@ export interface RunEventsWebhookStatus {
   /** 只透出 host（完整 URL 可能带路径凭证，不回给浏览器）。 */
   urlHost: string | null
   signed: boolean
+  /** db = 设置页保存的；env = 环境变量；null = 未配置。 */
+  source: RunEventsConfigSource | null
 }
 
 /** 设置页「站外通知」状态行的数据源（只读，不含密钥与完整 URL）。 */
-export function runEventsWebhookStatus(): RunEventsWebhookStatus {
-  const config = readConfig()
+export async function runEventsWebhookStatus(): Promise<RunEventsWebhookStatus> {
+  const config = await readRunEventsConfig()
   return {
     configured: config !== null,
     urlHost: config ? new URL(config.url).host : null,
     signed: config?.secret !== undefined,
+    source: config?.source ?? null,
   }
+}
+
+/** 用户给的配置不合法（地址不是 http(s) URL 等）——路由回 400。 */
+export class InvalidRunEventsConfigError extends Error {}
+
+export interface RunEventsConfigInput {
+  /** 新地址；空串 = 清除保存的配置（此后回落环境变量）。 */
+  url?: string | null
+  /** 新签名密钥：省略 = 保持现有；空串 = 不签名；非空 = 设为该值。 */
+  secret?: string | null
+}
+
+/**
+ * 保存设置页的站外通知配置（整行覆盖）。地址与签名密钥作为整体加密落库；
+ * 「省略 secret = 保持现有」是为了让表单可以只显示一个「已设置」的占位而不回传密钥。
+ */
+export async function saveRunEventsWebhookConfig(
+  input: RunEventsConfigInput,
+): Promise<RunEventsWebhookStatus> {
+  const url = input.url?.trim() ?? ''
+  if (url.length > WEBHOOK_URL_MAX) {
+    throw new InvalidRunEventsConfigError(`地址过长（上限 ${WEBHOOK_URL_MAX} 字符）`)
+  }
+  if (!url) {
+    await deleteSetting(SETTING_KEYS.runEventsWebhook)
+    return runEventsWebhookStatus()
+  }
+  const urlError = describeUrlError(url)
+  if (urlError) throw new InvalidRunEventsConfigError(urlError)
+
+  let secret: string | undefined
+  if (input.secret === undefined) {
+    secret = parseStored((await getSetting(SETTING_KEYS.runEventsWebhook))?.secret ?? null)?.secret
+  } else {
+    const typed = input.secret?.trim()
+    secret = typed || undefined
+  }
+  if (secret && secret.length > WEBHOOK_SECRET_MAX) {
+    throw new InvalidRunEventsConfigError(`签名密钥过长（上限 ${WEBHOOK_SECRET_MAX} 字符）`)
+  }
+
+  const stored: StoredWebhookConfig = { url, ...(secret ? { secret } : {}) }
+  await setSetting(SETTING_KEYS.runEventsWebhook, {}, JSON.stringify(stored))
+  return runEventsWebhookStatus()
 }
 
 /** HMAC-SHA256 over 原始请求体 → `sha256=<hex>`（导出供接收端文档与测试对照）。 */
@@ -276,9 +385,9 @@ export async function deliverRunEvent(
 
 async function emit(payload: RunEventPayload | null): Promise<void> {
   if (!payload) return
-  const config = readConfig()
-  if (!config) return
   try {
+    const config = await readRunEventsConfig()
+    if (!config) return
     await deliverRunEvent(config, payload)
   } catch (err) {
     // deliverRunEvent 内部已逐项容错——这里兜住任何漏网异常
@@ -288,13 +397,19 @@ async function emit(payload: RunEventPayload | null): Promise<void> {
 
 /**
  * 发一个 run 事件（fire-and-forget）。**在落库之后调用**——载荷从库里读
- * 终值。未配置出口 / 试运行 / superseded = 静默 no-op。
+ * 终值。未配置出口 / 试运行 / superseded = 静默 no-op。先读配置再组装载荷：
+ * 未配置（本机模式的常态）时省掉一次 run 行查询。
  */
 export function emitRunEvent(runId: string, event: 'run.finished' | 'run.awaiting_input'): void {
-  if (!process.env.DAGENTS_RUN_WEBHOOK_URL?.trim()) return
-  void buildRunEvent(runId, event)
-    .then((payload) => emit(payload))
-    .catch((err) => log.warn('build run event failed', { runId, error: String(err) }))
+  void readRunEventsConfig()
+    .then((config) =>
+      config
+        ? buildRunEvent(runId, event).then((payload) =>
+            payload ? deliverRunEvent(config, payload) : false,
+          )
+        : false,
+    )
+    .catch((err) => log.warn('emit run event failed', { runId, error: String(err) }))
 }
 
 /** 定时触发没起来（运行门 429 / 预检 422 / 流程不存在 404）——没有 run 可挂，单独成事件。 */
@@ -302,15 +417,12 @@ export function emitScheduleFailedEvent(
   schedule: { id: string; flow_id: string; cron: string },
   error: string,
 ): void {
-  if (!process.env.DAGENTS_RUN_WEBHOOK_URL?.trim()) return
-  const config = readConfig()
-  if (!config) return
   void emit(buildScheduleFailedEvent(schedule, error))
 }
 
 /** 设置页「发送测试事件」：返回是否送达（未配置 = false）。 */
 export async function sendRunEventPing(fetchImpl: typeof fetch = fetch): Promise<boolean> {
-  const config = readConfig()
+  const config = await readRunEventsConfig()
   if (!config) return false
   return deliverRunEvent(config, buildPingEvent(), fetchImpl, async () => {})
 }
