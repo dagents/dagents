@@ -7,6 +7,10 @@
  *   §3 改名：行内输入，Enter → PATCH { name }；Esc 取消不发请求；失焦即确认
  *   §4 删除必须二次确认：先出 alertdialog（初始焦点在「取消」）、此前零 DELETE；
  *      「取消」不发请求；「确认删除」才发 DELETE 并移除该行
+ *   §5 手动输入路径（2026-12-26）：本机部署下是次入口——相对路径 / 已登记的
+ *      路径当场拦下不发 POST，绝对路径 POST 后新行出现；网关跑在 Docker 里
+ *      （/api/cli-runtimes 的 deployment = docker）时没有系统选择框，「添加目录」
+ *      直接走这条路，说明文字换成容器内路径
  *
  * fetch 经 `globalThis.fetch` 桩掉，套件无需网关（与 settings.test.tsx 同款）。
  */
@@ -61,11 +65,14 @@ const calls: Call[] = []
 /** /api/directories/pick 的返回路径；null = 用户在系统选择框里取消。 */
 let pickedPath: string | null = '/Users/dev/gamma'
 let listPayload: DirDTO[] = DIRS
+/** 网关的部署形态（/api/cli-runtimes 的 deployment 字段）。 */
+let deployment: 'native' | 'docker' = 'native'
 
 beforeEach(() => {
   calls.length = 0
   pickedPath = '/Users/dev/gamma'
   listPayload = DIRS
+  deployment = 'native'
   originalFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
@@ -78,6 +85,12 @@ beforeEach(() => {
     }
     if (path === '/api/directories/pick' && method === 'GET') {
       return jsonResponse({ success: true, data: { path: pickedPath } })
+    }
+    if (path === '/api/cli-runtimes' && method === 'GET') {
+      return jsonResponse({
+        success: true,
+        data: { deployment, runtimes: [{ kind: 'claude', available: false, path: null }] },
+      })
     }
     if (path === '/api/directories' && method === 'POST') {
       const body = init?.body ? (JSON.parse(init.body.toString()) as { path: string }) : null
@@ -263,5 +276,64 @@ describe('DirectoriesTab — §4 删除必须二次确认', () => {
     ])
     expect(screen.getByText('Beta 项目')).toBeInTheDocument()
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  })
+})
+
+describe('DirectoriesTab — §5 手动输入路径', () => {
+  it('本机部署：次入口；相对路径当场拦下、不发 POST', async () => {
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('dir-add-manual'))
+    const input = await screen.findByTestId('dir-manual-input')
+    fireEvent.change(input, { target: { value: 'relative/project' } })
+    fireEvent.click(screen.getByTestId('dir-manual-submit'))
+    expect(await screen.findByTestId('dir-manual-error')).toHaveTextContent('请填绝对路径')
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('已登记过的路径：提示重复，不发 POST', async () => {
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('dir-add-manual'))
+    const input = await screen.findByTestId('dir-manual-input')
+    fireEvent.change(input, { target: { value: '/Users/dev/alpha' } })
+    fireEvent.click(screen.getByTestId('dir-manual-submit'))
+    expect(await screen.findByTestId('dir-manual-error')).toHaveTextContent('这个目录已经登记过了')
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('绝对路径：POST { path } → 弹窗关闭、新行出现', async () => {
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('dir-add-manual'))
+    const input = await screen.findByTestId('dir-manual-input')
+    fireEvent.change(input, { target: { value: '  /srv/projects/delta  ' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(await screen.findByText('gamma')).toBeInTheDocument()
+    expect(screen.queryByTestId('dir-manual-modal')).toBeNull()
+    const post = calls.find((c) => c.method === 'POST')
+    expect(post?.body).toEqual({ path: '/srv/projects/delta' })
+  })
+
+  it('网关在 Docker 里：没有选择框按钮，「添加目录」直接开手动输入并说明填容器内路径', async () => {
+    deployment = 'docker'
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '添加目录' })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: '+ 添加目录' })).toBeNull()
+    expect(screen.queryByTestId('dir-add-manual')).toBeNull()
+    expect(screen.getByText(/系统文件夹选择框在容器里用不了/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '添加目录' }))
+    expect(await screen.findByTestId('dir-manual-modal')).toBeInTheDocument()
+    expect(screen.getByText(/填容器内的绝对路径/)).toBeInTheDocument()
+    fireEvent.change(screen.getByTestId('dir-manual-input'), {
+      target: { value: '/projects/alpha' },
+    })
+    fireEvent.click(screen.getByTestId('dir-manual-submit'))
+    expect(await screen.findByText('gamma')).toBeInTheDocument()
+    expect(calls.some((c) => c.path === '/api/directories/pick')).toBe(false)
   })
 })

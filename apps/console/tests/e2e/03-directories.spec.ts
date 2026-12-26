@@ -242,6 +242,37 @@ test.describe('Directories module (UC-DIR-01 ~ 04)', () => {
     ctx.directoryIds.push(registered!.id)
   })
 
+  test('UC-DIR-02b (UI): 手动输入路径 → 相对路径当场拦下；绝对路径 POST、新行出现', async ({
+    page,
+    request,
+  }) => {
+    // 2026-12-26 产品走查：容器里没有系统选择框，得有一条不靠选择框的路
+    const manualPath = `/e2e/ui-manual-${SUITE_TAG}`
+    await openDirectoriesTab(page)
+
+    await page.getByTestId('dir-add-manual').click()
+    const dialog = page.getByTestId('dir-manual-modal')
+    await expect(dialog).toBeVisible()
+    // 相对路径：不发 POST，原因显示在输入框下方
+    await page.getByTestId('dir-manual-input').fill('relative/project')
+    await page.getByTestId('dir-manual-submit').click()
+    await expect(page.getByTestId('dir-manual-error')).toHaveText(/绝对路径/)
+
+    await page.getByTestId('dir-manual-input').fill(manualPath)
+    await page.getByTestId('dir-manual-submit').click()
+    await expect(row(page, `ui-manual-${SUITE_TAG}`)).toContainText(manualPath, {
+      timeout: 15_000,
+    })
+    await expect(dialog).toHaveCount(0)
+
+    // 落库：真实 POST 已发生（经 API 反查，同时把 id 交给 dispose 清理）
+    const list = await request.get('/api/directories')
+    const items = ((await list.json()) as DirListEnvelope).data?.items ?? []
+    const registered = items.find((d) => d.path === manualPath)
+    expect(registered, 'manual path should be registered via POST /api/directories').toBeTruthy()
+    ctx.directoryIds.push(registered!.id)
+  })
+
   // ─── UC-DIR-03: 编辑目录名称 ───────────────────────────────────────────
 
   test('UC-DIR-03 (API): PATCH /api/directories/:id contract (name + settings)', async ({

@@ -68,14 +68,54 @@ Dependency direction is acyclic: `contracts ← {agent-adapters, db} ← gateway
 ```bash
 git clone https://github.com/dagents/dagents.git
 cd dagents
-docker compose up        # Postgres + gateway + console
+docker compose pull dagents   # optional: prebuilt multi-arch image instead of a local build
+docker compose up             # Postgres + gateway + console
 ```
 
-Open http://localhost:3000 — migrations run automatically on boot. Everything
-binds to `127.0.0.1` only. The compose file pairs
-`image: ghcr.io/dagents/dagents:latest` with `build: .`: run
-`docker compose pull dagents` first to fetch the prebuilt multi-arch image and
-skip the local build, which otherwise takes a few minutes.
+Open http://localhost:3000 — migrations run automatically on boot, and every
+port binds to `127.0.0.1` only. (The compose file pairs
+`image: ghcr.io/dagents/dagents:latest` with `build: .`; without the pull, `up`
+builds locally, which takes a few minutes.)
+
+**The image ships with no agent CLI — it needs one of two things before LLM / Agent nodes can run:**
+
+| | Provider mode (default) | CLI mode (optional) |
+|---|---|---|
+| How nodes run | an HTTP model provider you add in the console | a real `claude` / `openclaw` process inside the container |
+| What it takes | nothing to install — add a provider under **Settings → LLM Provider** | network at boot, a one-time CLI login inside the container, mounted project folders |
+
+**Provider mode** is the recommended way to run the containerized stack: add an
+LLM provider (base URL + API key) in the console and every node type runs. The
+gateway tells the console it is in a container (`deployment: docker`), so the
+first-run banner and the **CLI 运行时** page say "no CLI in here is expected"
+instead of "nothing is installed".
+
+**CLI mode** runs the actual CLI agents inside the container. In
+`docker-compose.yml`, on the `dagents` service:
+
+1. Set `DAGENTS_CLI_INSTALL: claude` (or `openclaw`, or both, comma-separated).
+   The entrypoint installs each from npm at boot when its binary is missing
+   (bounded to 5 minutes; raise `DAGENTS_CLI_INSTALL_TIMEOUT` on a slow link, or
+   set `npm_config_registry` to a mirror). A failed install is logged and the
+   stack still boots — CLI nodes then fail at run time, Provider mode is
+   unaffected.
+2. Keep the `claude-home:/root/.claude` mount so the login survives container
+   recreation.
+3. Mount your project folders where the container can see them (the example
+   mount maps `~/Projects` to `/projects`), then register the **container** path
+   (`/projects/foo`) under **Settings → 项目目录**. The native folder picker
+   cannot open inside a container, so **添加目录** asks for a path instead.
+4. Sign in once inside the container — `docker compose exec dagents claude`,
+   then approve in a browser on your host — or pass `ANTHROPIC_API_KEY`.
+
+Two things to know about CLI mode:
+
+- **Your host login does not carry over.** On macOS the CLI keeps its
+  credentials in the Keychain, which is not part of `~/.claude` — mounting that
+  directory brings settings, agents and memory, not the login.
+- **The container runs as root**, and Claude Code refuses root together with
+  permission bypass unless `IS_SANDBOX=1` is set (its escape hatch for
+  containers) — that is why the compose file lists it under CLI mode.
 
 ### Dev mode
 

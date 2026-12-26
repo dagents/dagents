@@ -67,13 +67,47 @@ console (Next.js :3000) → gateway (Hono :8080) → @dagents/workflow 引擎 �
 ```bash
 git clone https://github.com/dagents/dagents.git
 cd dagents
-docker compose up        # Postgres + gateway + console
+docker compose pull dagents   # 可选：拉预构建多架构镜像，免去本地构建
+docker compose up             # Postgres + gateway + console
 ```
 
 打开 http://localhost:3000 —— 迁移在启动时自动执行；所有端口只绑定
-`127.0.0.1`。compose 中 `image: ghcr.io/dagents/dagents:latest` 与 `build: .`
-并存：先 `docker compose pull dagents` 拉取预构建多架构镜像，`up` 即跳过本地
-构建（否则首次构建需要几分钟）。
+`127.0.0.1`。（compose 中 `image: ghcr.io/dagents/dagents:latest` 与 `build: .`
+并存；不先 pull 的话 `up` 会本地构建，首次需要几分钟。）
+
+**镜像里不带任何 agent CLI —— LLM / Agent 节点要跑起来，二选一：**
+
+| | Provider 模式（默认） | CLI 模式（可选） |
+|---|---|---|
+| 节点怎么跑 | 你在控制台里添加的 HTTP 模型服务 | 容器内真实的 `claude` / `openclaw` 进程 |
+| 需要什么 | 什么都不用装 —— 在「设置 → LLM Provider」里加一个 | 启动时能联网、在容器里登录一次 CLI、把项目目录挂进去 |
+
+**Provider 模式**是容器化部署的推荐方式：在控制台里添加一个 LLM Provider
+（地址 + API Key），所有节点类型都能跑。网关会告诉控制台「我在容器里」
+（`deployment: docker`），所以首启提示与「CLI 运行时」页说的是「容器里没有
+CLI 是正常的」，而不是「什么都没装」。
+
+**CLI 模式**在容器里跑真正的 CLI agent。在 `docker-compose.yml` 的 `dagents`
+服务上：
+
+1. 设 `DAGENTS_CLI_INSTALL: claude`（或 `openclaw`，或两个都写、逗号分隔）。
+   启动时入口脚本发现二进制不在就从 npm 装（最多等 5 分钟；网络慢就调大
+   `DAGENTS_CLI_INSTALL_TIMEOUT`，或用 `npm_config_registry` 指到镜像源）。
+   装失败只记日志、照常启动——CLI 节点会在运行时失败，Provider 模式不受影响。
+2. 保留 `claude-home:/root/.claude` 挂载，重建容器后登录态还在。
+3. 把项目目录挂到容器里看得见的位置（示例把 `~/Projects` 挂到 `/projects`），
+   然后在「设置 → 项目目录」里登记**容器内**的路径（`/projects/foo`）。容器里
+   打不开系统文件夹选择框，所以「添加目录」在这里改为直接填路径。
+4. 在容器里登录一次：`docker compose exec dagents claude`，再在电脑上的浏览器
+   里完成授权；或者直接给 `ANTHROPIC_API_KEY`。
+
+CLI 模式有两点要知道：
+
+- **电脑上的登录态带不进来。** macOS 上 CLI 的凭据存在钥匙串里，不在
+  `~/.claude` 目录下——挂载它带来的是设置、agent 与记忆，不包括登录。
+- **容器以 root 运行**，而 Claude Code 拒绝「root + 跳过权限确认」，除非设了
+  `IS_SANDBOX=1`（它给容器留的口子）——compose 文件里把它列在 CLI 模式下
+  就是这个原因。
 
 ### 开发模式
 

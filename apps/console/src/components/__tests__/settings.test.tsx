@@ -245,11 +245,11 @@ describe('SettingsView — LLM Provider tab CRUD', () => {
 
 describe('SettingsView — CLI 运行时 tab', () => {
   /** Override the suite fetch stub for `/api/cli-runtimes` (gateway rows). */
-  function stubRuntimes(runtimes: unknown[]): void {
+  function stubRuntimes(runtimes: unknown[], deployment: 'native' | 'docker' = 'native'): void {
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
       if (url.pathname === '/api/cli-runtimes') {
-        return jsonResponse({ success: true, data: { runtimes } })
+        return jsonResponse({ success: true, data: { runtimes, deployment } })
       }
       return jsonResponse({ success: false, error: 'not found' }, 404)
     }) as typeof globalThis.fetch
@@ -300,5 +300,23 @@ describe('SettingsView — CLI 运行时 tab', () => {
     expect(within(section).queryByText('Codex')).not.toBeInTheDocument()
     expect(within(section).queryByText('/usr/bin/codex')).not.toBeInTheDocument()
     expect(within(section).getByText('1 个已安装')).toBeInTheDocument()
+  })
+
+  // ── 部署形态说明（2026-12-26）：网关在 Docker 里时，检测的是容器内的 PATH ──
+
+  it('deployment = docker：表头上方多一段说明，指向 compose 里装 CLI 的做法', async () => {
+    stubRuntimes([CLAUDE, OPENCLAW], 'docker')
+    const section = await openRuntimesTab()
+    const note = section.querySelector('.settings-docker-note')
+    expect(note).not.toBeNull()
+    expect(note).toHaveTextContent('Dagents 正运行在 Docker 容器里')
+    expect(note).toHaveTextContent('DAGENTS_CLI_INSTALL')
+    expect(within(section).getAllByRole('row')).toHaveLength(3) // 表格本身不受影响
+  })
+
+  it('deployment = native：没有这段说明（沉默即常态）', async () => {
+    stubRuntimes([CLAUDE, OPENCLAW], 'native')
+    const section = await openRuntimesTab()
+    expect(section.querySelector('.settings-docker-note')).toBeNull()
   })
 })

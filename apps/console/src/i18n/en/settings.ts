@@ -66,6 +66,8 @@ export const settings: Record<string, string> = {
     ' — installed ones can be used directly by Agent nodes in workflows.',
   '{n} 个已安装': '{n} installed',
   '重新检测': 'Re-detect',
+  'Dagents 正运行在 Docker 容器里：这里检测的是容器内的 PATH，不是你电脑上装了什么。镜像缺省不带 CLI，用 Provider 模式不需要它；要用 CLI 模式，在 docker-compose.yml 里打开 DAGENTS_CLI_INSTALL 并挂载登录目录——步骤见 README 的 Docker 一节。':
+    'Dagents is running in a Docker container: what is detected here is the PATH inside the container, not what is installed on your computer. The image ships without a CLI and Provider mode does not need one; for CLI mode, enable DAGENTS_CLI_INSTALL in docker-compose.yml and mount the login directory — see the Docker section of the README.',
   '二进制': 'Binary',
   '协议': 'Protocol',
   '说明': 'Description',
@@ -217,6 +219,19 @@ export const settings: Record<string, string> = {
   '添加时间': 'Added',
   '还没有项目目录。点击右上角「+ 添加目录」选择一个本地文件夹。':
     'No project directories yet. Click “+ 添加目录” in the top-right corner to pick a local folder.',
+  '还没有项目目录。点击右上角「添加目录」，填一个容器内的路径（例如 /projects/我的项目）。':
+    'No project directories yet. Click “添加目录” in the top-right corner and enter a path inside the container (e.g. /projects/my-project).',
+  '手动输入路径': 'Enter a path',
+  '输入目录路径': 'Enter directory path',
+  '目录路径': 'Directory path',
+  '填容器内的绝对路径，例如 /projects/我的项目（对应 docker-compose.yml 里挂载进来的目录）。':
+    'Enter an absolute path inside the container, e.g. /projects/my-project (a directory mounted in via docker-compose.yml).',
+  '填网关所在这台机器上的绝对路径，例如 /Users/me/code/my-project。':
+    'Enter an absolute path on the machine running the gateway, e.g. /Users/me/code/my-project.',
+  '请填绝对路径（以 / 开头；Windows 以盘符开头）':
+    'Enter an absolute path (starting with / — or a drive letter on Windows)',
+  '这个目录已经登记过了': 'This directory is already registered',
+  '添加中…': 'Adding…',
   '已添加目录「{name}」': 'Added directory “{name}”',
   '添加项目目录失败：{error}': 'Failed to add project directory: {error}',
   '重命名目录「{name}」': 'Rename directory “{name}”',
@@ -226,8 +241,10 @@ export const settings: Record<string, string> = {
   '即将删除目录「{name}」。': 'About to delete directory “{name}”.',
   '只会移除 Dagents 中的目录登记，磁盘上的文件不会被删除；引用该目录的历史运行记录会保留。':
     'This only removes the directory registration from Dagents — files on disk are not deleted, and past runs that referenced it are kept.',
-  '「+ 添加目录」会打开系统原生的文件夹选择框（由本机网关拉起）。删除只移除 Dagents 里的登记，不会动磁盘上的文件。':
-    '“+ 添加目录” opens the native folder picker (launched by the local gateway). Deleting only removes the registration in Dagents; files on disk are untouched.',
+  '「+ 添加目录」会打开系统原生的文件夹选择框（由本机网关拉起）；选不了的时候用「手动输入路径」直接登记。删除只移除 Dagents 里的登记，不会动磁盘上的文件。':
+    '“+ 添加目录” opens the native folder picker (launched by the local gateway); when the picker is unavailable, use “手动输入路径” to register a path directly. Deleting only removes the registration in Dagents; files on disk are untouched.',
+  'Dagents 正运行在 Docker 容器里：系统文件夹选择框在容器里用不了，「添加目录」改为直接填路径——填容器内的路径（对应 docker-compose.yml 里挂载进来的目录），不是你电脑上的路径。删除只移除 Dagents 里的登记，不会动磁盘上的文件。':
+    'Dagents is running in a Docker container: the native folder picker cannot work there, so “添加目录” asks for a path instead — a path inside the container (a directory mounted in via docker-compose.yml), not a path on your computer. Deleting only removes the registration in Dagents; files on disk are untouched.',
 
   // ── 审计日志 ──
   '全部目标': 'All targets',

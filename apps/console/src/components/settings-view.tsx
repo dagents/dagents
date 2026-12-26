@@ -29,6 +29,7 @@ import { DirectoriesTab } from '@/components/directories-tab'
 import { ThemeSettingControl } from '@/components/theme-toggle'
 import { LocaleSettingControl } from '@/components/locale-toggle'
 import { AGENT_KINDS } from '@/lib/agents-catalog'
+import type { DeploymentKind } from '@/lib/deployment'
 import {
   createLlmProvider,
   deleteLlmProvider,
@@ -625,6 +626,9 @@ function RuntimesTab(): React.ReactElement {
   const [loading, setLoading] = useState(true)
   // Detection failure must not render as「未安装」.
   const [detectError, setDetectError] = useState<string | null>(null)
+  // 网关跑在容器里时检测的是容器内的 PATH（不是用户电脑上的）——表头下
+  // 多一段说明，并指向 Docker 下装 CLI 的做法（2026-12-26 产品走查）
+  const [deployment, setDeployment] = useState<DeploymentKind>('native')
 
   const loadDetections = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -637,6 +641,7 @@ function RuntimesTab(): React.ReactElement {
           map[r.kind] = r
         }
         setDetections(map)
+        setDeployment(json.data.deployment === 'docker' ? 'docker' : 'native')
         setDetectError(null)
       } else {
         setDetectError(`HTTP ${resp.status}`)
@@ -693,6 +698,16 @@ function RuntimesTab(): React.ReactElement {
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => void loadDetections()}>
             {t('重试')}
           </button>
+        </div>
+      ) : null}
+      {deployment === 'docker' ? (
+        <div className="settings-docker-note" role="note">
+          <Icon name="info" className="ic-14" />
+          <span>
+            {t(
+              'Dagents 正运行在 Docker 容器里：这里检测的是容器内的 PATH，不是你电脑上装了什么。镜像缺省不带 CLI，用 Provider 模式不需要它；要用 CLI 模式，在 docker-compose.yml 里打开 DAGENTS_CLI_INSTALL 并挂载登录目录——步骤见 README 的 Docker 一节。',
+            )}
+          </span>
         </div>
       ) : null}
       <div className="table-wrap">

@@ -80,6 +80,37 @@ services:
       # Gateway binds 0.0.0.0 inside the container (also set as an ENV in the
       # Dockerfile); repeated here so it's visible in `docker compose config`.
       GATEWAY_HOST: 0.0.0.0
+      # Tells the gateway it runs in a container: /api/cli-runtimes reports
+      # deployment=docker and the console explains that its CLI detection looks
+      # at the container's PATH, not at your computer's.
+      DAGENTS_DEPLOYMENT: docker
+      # ── CLI mode (optional) ──────────────────────────────────────────────
+      # Default is Provider mode: add an HTTP LLM provider in the console and
+      # everything runs — the image ships without any agent CLI. To use CLI
+      # mode (Agent nodes = a real `claude` / `openclaw` process), uncomment
+      # the next line to install the CLI from npm at boot (needs network), and
+      # mount the login + project directories below. Login does not carry over
+      # from a macOS host (its credentials live in the Keychain): run
+      # `docker compose exec dagents claude` once to sign in inside the
+      # container, or provide ANTHROPIC_API_KEY instead.
+      # DAGENTS_CLI_INSTALL: claude
+      # The install waits at most DAGENTS_CLI_INSTALL_TIMEOUT (default 300s)
+      # before booting without the CLI. On a slow link, point npm at a mirror:
+      # npm_config_registry: https://registry.npmmirror.com
+      # The container runs as root, which Claude Code refuses together with
+      # permission bypass; IS_SANDBOX=1 is its documented escape hatch for
+      # containers. Only needed in CLI mode.
+      # IS_SANDBOX: 1
+    # ── Volumes for CLI mode (optional) ────────────────────────────────────
+    # - claude-home keeps `~/.claude` (login, settings, agents, memory) across
+    #   container recreation. Without it, a `docker compose up --force-recreate`
+    #   forgets the login you did via `exec`.
+    # - Project directories must be visible *inside* the container at the path
+    #   you register in Settings → 项目目录. The mount below is an example: a
+    #   folder ~/Projects/foo on your computer is /projects/foo to the gateway.
+    volumes:
+      - claude-home:/root/.claude
+      # - ${HOME:-/home}/Projects:/projects
     restart: unless-stopped
 
   # ──────────────────────────────────────────────────────────────────────────
@@ -113,3 +144,5 @@ services:
 
 volumes:
   pgdata:
+  # Only materialised by the mount on the dagents service (keeps ~/.claude for CLI mode).
+  claude-home:

@@ -125,6 +125,8 @@ export const common: Record<string, string> = {
 
   // ── 首次运行环境自检（first-run-readiness） ──
   '未检测到任何 CLI 运行时，也未配置 LLM Provider —— LLM/Agent 节点将无法运行': 'No CLI runtime detected and no LLM provider configured — LLM/Agent nodes will not run',
+  'Dagents 正运行在 Docker 容器里：容器内没有 CLI 运行时，也没有配置 LLM Provider。在「设置」里添加一个 LLM Provider 就能开始；想用 CLI 模式请看 README 的 Docker 一节':
+    'Dagents is running in a Docker container: there is no CLI runtime inside it and no LLM provider configured. Add an LLM provider in Settings to get started; for CLI mode see the Docker section of the README.',
   '去设置': 'Open settings',
   '不再提示': "Don't show again",
 
