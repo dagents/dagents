@@ -6,7 +6,9 @@
  * 这里用**修改时间落在运行时间段内**推断：窗口 = [started_at − 2s, finished_at + 2s]。
  * 代价如实写在界面上：同一段时间里你自己改的文件也会列进来，被删掉的看不到。
  *
- * 有界：跳过依赖 / 构建目录，扫描上限 6 万项、结果上限 200 条，超限如实标 truncated。
+ * 有界：跳过依赖 / 构建 / 测试产物目录，扫描上限 6 万项、结果上限 200 条。命中超过上限时
+ * 按「markdown → 文本 → 其余」挑——被挤掉的是图片与二进制，不是 Agent 写的文档；
+ * 超限如实标 truncated。
  * 不跟随、不列出符号链接（目录项类型不是普通文件就跳过）。
  *
  * 两条边界：
@@ -51,7 +53,10 @@ export const RUN_FILE_CONTENT_MAX_BYTES = 256 * 1024
 const WINDOW_SLACK_MS = 2000
 const MAX_DEPTH = 32
 
-/** 依赖与构建产物目录：文件多、与这次运行的产出无关。 */
+/**
+ * 依赖、构建与测试产物的目录：文件多、与这次运行的产出无关。实测一个正在跑 e2e 的
+ * 仓库：Playwright 的 trace 分块几分钟就写上千个文件，不跳过就把 200 条上限占满。
+ */
 const SKIP_DIRS = new Set([
   'node_modules',
   '.git',
@@ -63,6 +68,7 @@ const SKIP_DIRS = new Set([
   '.next',
   '.nuxt',
   '.svelte-kit',
+  '.next',
   '.turbo',
   '.cache',
   '.parcel-cache',
@@ -75,7 +81,12 @@ const SKIP_DIRS = new Set([
   'coverage',
   '.gradle',
   '.idea',
+  'test-results',
+  'playwright-report',
+  '.nyc_output',
 ])
+/** 带后缀的产物目录：Playwright 的 trace 分块、Next 的自定义构建目录（.next-e2e 之类）。 */
+const SKIP_DIR_PREFIXES = ['.playwright-artifacts', '.next']
 const SKIP_FILES = new Set(['.DS_Store', 'Thumbs.db'])
 
 const MARKDOWN_EXT = new Set(['.md', '.mdx', '.markdown'])
@@ -162,6 +173,11 @@ const SECRETISH_RE =
   /(^|\/)\.env($|\.)|(^|\/)\.(npmrc|pypirc|netrc|htpasswd)$|\.(pem|key|p12|pfx|keystore|jks)$|(^|\/)id_(rsa|ecdsa|ed25519)(\.pub)?$|(^|\/)credentials(\.json)?$/i
 
 /** 按路径（相对项目目录）分三类：给不给预览、怎么渲染由它决定。 */
+const isSkippedDir = (name: string): boolean =>
+  SKIP_DIRS.has(name) || SKIP_DIR_PREFIXES.some((p) => name.startsWith(p))
+
+const KIND_RANK: Record<RunFileKind, number> = { markdown: 0, text: 1, other: 2 }
+
 export function classifyRunFile(path: string): RunFileKind {
   const lower = path.toLowerCase()
   if (SECRETISH_RE.test(lower)) return 'other'
@@ -177,7 +193,8 @@ export function classifyRunFile(path: string): RunFileKind {
 
 /**
  * 扫出修改时间落在窗口内的文件。遍历顺序确定（目录项按名字排），同样的目录每次
- * 停在同一个地方；结果按修改时间新 → 旧，同刻按路径排。
+ * 停在同一个地方；结果按修改时间新 → 旧，同刻按路径排。命中超过 maxFiles 时先按
+ * 「markdown → 文本 → 其余、新 → 旧」挑满上限——文档优先留下。
  */
 export async function scanRunFiles(opts: {
   root: string
@@ -185,7 +202,7 @@ export async function scanRunFiles(opts: {
   limits?: Partial<ScanLimits>
 }): Promise<{ files: RunFile[]; truncated: boolean }> {
   const limits: ScanLimits = { ...RUN_FILE_LIMITS, ...opts.limits }
-  const files: RunFile[] = []
+  let matched: RunFile[] = []
   let entries = 0
   let truncated = false
   const stack: Array<{ dir: string; depth: number }> = [{ dir: opts.root, depth: 0 }]
@@ -207,7 +224,7 @@ export async function scanRunFiles(opts: {
       entries++
       const full = join(dir, d.name)
       if (d.isDirectory()) {
-        if (!SKIP_DIRS.has(d.name) && depth < MAX_DEPTH) stack.push({ dir: full, depth: depth + 1 })
+        if (!isSkippedDir(d.name) && depth < MAX_DEPTH) stack.push({ dir: full, depth: depth + 1 })
         continue
       }
       // 符号链接的目录项类型既不是文件也不是目录 → 不跟随、不列出
@@ -220,11 +237,7 @@ export async function scanRunFiles(opts: {
       }
       const ms = st.mtimeMs
       if (ms < opts.window.from || ms > opts.window.to) continue
-      if (files.length >= limits.maxFiles) {
-        truncated = true
-        break outer
-      }
-      files.push({
+      matched.push({
         path: relative(opts.root, full).split(sep).join('/'),
         kind: classifyRunFile(d.name),
         size: st.size,
@@ -232,11 +245,18 @@ export async function scanRunFiles(opts: {
       })
     }
   }
-  files.sort((a, b) => {
+  const newest = (a: RunFile, b: RunFile): number => {
     if (a.modifiedAt !== b.modifiedAt) return a.modifiedAt < b.modifiedAt ? 1 : -1
     return a.path < b.path ? -1 : a.path > b.path ? 1 : 0
-  })
-  return { files, truncated }
+  }
+  // 超限：先按「markdown → 文本 → 其余、新 → 旧」挑满上限；最后统一按新 → 旧排
+  if (matched.length > limits.maxFiles) {
+    truncated = true
+    matched.sort((a, b) => KIND_RANK[a.kind] - KIND_RANK[b.kind] || newest(a, b))
+    matched = matched.slice(0, limits.maxFiles)
+  }
+  matched.sort(newest)
+  return { files: matched, truncated }
 }
 
 // ── 运行 → 目录与窗口 ──────────────────────────────────────────────────────

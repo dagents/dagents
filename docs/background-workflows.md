@@ -418,7 +418,9 @@ export function verify(req, rawBody) {
 - **「运行期间改动的文件」是按修改时间推断的**：引擎不记文件改动（两种 CLI 的工具事件都被环形
   缓冲截断，不可靠）。同一段时间里你自己（或别的进程）改的文件也会列进来；运行结束后被删掉、
   或又被改过的文件不会出现；时钟不准的机器上窗口会对不上。只列 200 条、只扫 6 万项（跳过
-  node_modules / .git / dist 等依赖与构建目录），超限如实标 `truncated`。正文只给窗口内的
+  node_modules / .git / dist / test-results / `.next*` 等依赖、构建与测试产物目录——实测一个正在
+  跑 e2e 的仓库，Playwright 的 trace 分块几分钟就写上千个文件）；超限按「markdown → 文本 →
+  其余」挑满 200 条，被挤掉的是图片与二进制，如实标 `truncated`。正文只给窗口内的
   markdown / 文本，像密钥的文件（`.env`、`*.pem`、`id_rsa`…）只列路径。
 
 ## 测试

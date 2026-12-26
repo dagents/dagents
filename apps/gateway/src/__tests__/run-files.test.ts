@@ -49,6 +49,12 @@ beforeAll(async () => {
   await put('docs/.DS_Store', 'junk', FRESH)
   await put('node_modules/pkg/index.js', 'module.exports = {}\n', FRESH)
   await put('dist/out.js', 'built\n', FRESH)
+  // 测试与工具产物：正在跑的 e2e 几分钟就能写上千个 trace 文件
+  await put('test-results/a.trace', 'trace', FRESH)
+  await put('playwright-report/index.html', '<html></html>', FRESH)
+  await put('.playwright-artifacts-1/traces/recording88.network', 'net', FRESH)
+  // Next 的自定义构建目录（e2e 用 .next-e2e）：`.next` 的前缀规则
+  await put('.next-e2e/server/app.js', 'built', FRESH)
   await put('.git/HEAD', 'ref: refs/heads/main\n', FRESH)
   // 项目里一个指向外面的符号链接：不跟随、不列出
   await writeFile(join(outside, 'secret.md'), 'outside')
@@ -109,10 +115,15 @@ describe('scanRunFiles', () => {
     expect(Math.abs(new Date(files[0]!.modifiedAt).getTime() - (FRESH + 1000))).toBeLessThan(5)
   })
 
-  it('结果上限：到 maxFiles 就停，如实标 truncated', async () => {
+  it('结果上限：超过 maxFiles 如实标 truncated；优先留下 markdown 与文本，挤掉的是其余类型', async () => {
+    // 窗口内有四个：md / ts / png / .env（后两个是 other）
     const { files, truncated } = await scanRunFiles({ root, window, limits: { maxFiles: 2 } })
     expect(truncated).toBe(true)
-    expect(files).toHaveLength(2)
+    expect(files.map((f) => f.path)).toEqual(['src/app.ts', 'docs/requirements.md'])
+    // 没超限：不标、不挑
+    const full = await scanRunFiles({ root, window, limits: { maxFiles: 4 } })
+    expect(full.truncated).toBe(false)
+    expect(full.files).toHaveLength(4)
   })
 
   it('遍历上限：目录项数到 maxEntries 就停，如实标 truncated', async () => {

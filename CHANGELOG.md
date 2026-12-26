@@ -70,8 +70,10 @@ All notable changes to Dagents are documented here. The format follows
   一键打开项目目录的 reveal）。**口径是推断**：引擎不记文件改动，清单取「修改时间
   落在这次运行的时间段里」的文件（`[开始 − 2s, 结束 + 2s]`），界面写明代价——同一
   时段里你自己改的文件也会列进来，运行后被删掉或又改过的不会出现。网关新增
-  `GET /api/v1/runs/:runId/files`（有界扫描：跳过 node_modules / .git / dist 等依赖
-  与构建目录、6 万项与 200 条上限、超限如实标 `truncated`；前提不满足回 200 +
+  `GET /api/v1/runs/:runId/files`（有界扫描：跳过 node_modules / .git / dist / .next* /
+  test-results 等依赖、构建与测试产物目录，6 万项与 200 条上限；超限按「markdown →
+  文本 → 其余」挑、如实标 `truncated`——实测一个正在跑 e2e 的仓库，trace 分块几分钟
+  就写上千个文件，不挑的话被挤掉的是 Agent 写的文档；前提不满足回 200 +
   `available:false` 与原因：在跑 / 没登记目录 / 登记已注销 / 目录不在磁盘上）与
   `GET /api/v1/runs/:runId/files/content?path=`（256KB 截断）。内容接口**只能读到
   窗口内的 markdown / 文本**：`..` / 绝对路径 / 符号链接逃逸 400，窗口外 404，
