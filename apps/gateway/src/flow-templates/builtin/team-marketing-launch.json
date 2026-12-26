@@ -1,6 +1,6 @@
 {
   "name": "营销活动发布",
-  "description": "内容策划 → Twitter → Instagram → Reddit 社区 → 数据看板，多平台协同的活动发布流水线。",
+  "description": "策划一次活动并准备多平台发布：内容策划、Twitter、Instagram、Reddit 社区各出一套方案，最后汇总成数据看板建议。",
   "icon": "📣",
   "category": "team",
   "flowData": {

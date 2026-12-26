@@ -126,9 +126,7 @@ export function FlowRunDialog({
                 rows={5}
                 autoFocus
                 value={input}
-                placeholder={inputHint ?? t(
-                  '输入将作为 {{$start.input}}（等价 {{input}}）传入；节点里可用 {{<节点id>.output}} 或 {{<节点id>.content}} 引用上游产出',
-                )}
+                placeholder={inputHint ?? t('描述这次要做的事，它会作为任务的起点交给第一个节点')}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -142,6 +140,9 @@ export function FlowRunDialog({
                   {t('示例')}：{inputExample}
                 </div>
               ) : null}
+              {/* 模板变量语法是说给要自己连节点的人听的（2026-12-26 产品走查：此前它就是
+                  占位文字，普通用户面对一个空框和一段引擎语法，不知道该写什么）。 */}
+              <div className="modal-hint">{t('高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出')}</div>
             </div>
           </div>
           <div className="form-section">

@@ -579,7 +579,7 @@ function ScheduleForm({
           className="textarea"
           rows={3}
           value={input}
-          placeholder={t('起跑时作为 {{$start.input}} 传入；留空则不带输入')}
+          placeholder={t('每次起跑时交给流程的任务内容；留空则不带输入')}
           onChange={(e) => setInput(e.target.value)}
         />
         {inputError ? (

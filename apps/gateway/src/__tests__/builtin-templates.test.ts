@@ -63,6 +63,36 @@ describe('BUILTIN_FLOW_TEMPLATES gate', () => {
     }
   })
 
+  // 运行输入引导（2026-12-26 产品走查）：模板是用户第一次跑的东西。start 节点没有
+  // inputHint / inputExample 时，运行对话框是一个空框加一段模板变量语法，用户不知道
+  // 该写什么——此前 10 个通用模板里只有案例模板带引导。
+  it('every template ships run-input guidance on its start node', () => {
+    for (const tpl of BUILTIN_FLOW_TEMPLATES) {
+      const start = tpl.flowData.nodes[0]!.data as { inputHint?: string; inputExample?: string }
+      expect(String(start.inputHint).length, `${tpl.id} inputHint`).toBeGreaterThan(8)
+      expect(String(start.inputExample).length, `${tpl.id} inputExample`).toBeGreaterThan(0)
+    }
+  })
+
+  // 模板卡片上的名称与描述是说给用户听的（2026-12-26 产品走查）：引擎术语不进卡片。
+  const CARD_JARGON = [
+    'DirectReply',
+    'fan-out',
+    'run.output',
+    '思考档位',
+    '零依赖',
+    'CLI 兜底',
+    '人格库',
+    '{{',
+  ]
+  it('template names and descriptions avoid engine jargon', () => {
+    for (const tpl of BUILTIN_FLOW_TEMPLATES) {
+      for (const term of CARD_JARGON) {
+        expect(`${tpl.name}\n${tpl.description}`, `${tpl.id} 含「${term}」`).not.toContain(term)
+      }
+    }
+  })
+
   it('parameterized templates scan their {{var}} params', () => {
     const byId = new Map(BUILTIN_FLOW_TEMPLATES.map((t) => [t.id, t]))
     const docs = byId.get('builtin/docs-readme')!

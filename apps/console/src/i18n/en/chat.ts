@@ -45,8 +45,10 @@ export const chat: Record<string, string> = {
 
   // ── 画布运行输入/结果面板 ──
   '运行输入': 'Run input',
-  '输入将作为 {{$start.input}}（等价 {{input}}）传入；节点里可用 {{<节点id>.output}} 或 {{<节点id>.content}} 引用上游产出':
-    'Passed in as {{$start.input}} (equivalent to {{input}}); nodes can reference upstream output via {{<nodeId>.output}} or {{<nodeId>.content}}',
+  '描述这次要做的事，它会作为任务的起点交给第一个节点':
+    'Describe what to do this time — it is handed to the first node as the starting point',
+  '高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出':
+    'Advanced: a node can reference an upstream node’s output via {{<nodeId>.output}}',
   '开始运行': 'Start run',
   '运行结果': 'Run results',
   '运行结果（{n}）': 'Results ({n})',

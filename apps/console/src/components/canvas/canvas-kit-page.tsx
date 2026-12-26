@@ -1214,10 +1214,7 @@ export function CanvasKitPage({
                 autoFocus
                 value={runInput}
                 placeholder={
-                  startInputHint.hint ??
-                  t(
-                    '输入将作为 {{$start.input}}（等价 {{input}}）传入；节点里可用 {{<节点id>.output}} 或 {{<节点id>.content}} 引用上游产出',
-                  )
+                  startInputHint.hint ?? t('描述这次要做的事，它会作为任务的起点交给第一个节点')
                 }
                 onChange={(e) => setRunInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1232,6 +1229,11 @@ export function CanvasKitPage({
                   {t('示例')}：{startInputHint.example}
                 </div>
               ) : null}
+              {/* 与列表页运行对话框同款（2026-12-26 产品走查）：占位文字说人话，模板变量
+                  语法降为一行高级提示。 */}
+              <div className="canvas-run-dir-hint">
+                {t('高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出')}
+              </div>
               <div className="canvas-run-panel-actions">
                 <span className="canvas-run-panel-hint">
                   <kbd className="kbd" aria-hidden="true">

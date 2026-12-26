@@ -1,6 +1,6 @@
 {
   "name": "技术选型：三路并行调研 → 对比推荐",
-  "description": "输入待选型的技术问题与候选（可写「帮我比较 A / B / C」），三路并行调研各候选 → 汇总为对比矩阵与推荐结论。纯 LLM 节点零依赖，并行波次执行。",
+  "description": "把几个候选技术放在一起比较：每个候选各调研一路，最后给出对比矩阵和推荐结论。可以直接写「帮我比较 A / B / C」。",
   "icon": "⚖️",
   "category": "research",
   "flowData": {
@@ -14,7 +14,9 @@
         },
         "data": {
           "name": "startAgentflow",
-          "label": "Start"
+          "label": "任务输入",
+          "inputHint": "写明要选型的问题和候选技术，以及你看重的方面",
+          "inputExample": "帮我比较 PostgreSQL / MySQL / SQLite：单人维护的小型 SaaS，看重运维简单和数据可靠。"
         }
       },
       {

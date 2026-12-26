@@ -114,8 +114,8 @@ export const runs: Record<string, string> = {
   '校验中…': 'Checking…',
   '预览不可用 —— 提交时由网关校验。': 'Preview unavailable — the gateway validates on submit.',
   '接下来 {n} 次': 'Next {n}',
-  '起跑时作为 {{$start.input}} 传入；留空则不带输入':
-    'Passed in as {{$start.input}} when the run starts; leave blank for no input',
+  '每次起跑时交给流程的任务内容；留空则不带输入':
+    'Task content handed to the flow on each start; leave blank for no input',
   '（已删除的目录）': '(deleted directory)',
   创建后立即启用: 'Enable right away',
   交付策略: 'Delivery policy',

@@ -284,7 +284,6 @@ export const flows: Record<string, string> = {
   '试运行': 'Trial run',
   '试运行此节点': 'Trial-run this node',
   '试运行全图': 'Trial-run the whole flow',
-  '运行输入（{{$start.input}}）': 'Run input ({{$start.input}})',
   '试运行的模拟输入': 'Simulated input for the trial run',
   '外部上游输入（选中集外的入边来源）': 'External upstream inputs (incoming-edge sources outside the selection)',
   '正在查找最近一次运行的输出…': 'Looking up the latest run output…',

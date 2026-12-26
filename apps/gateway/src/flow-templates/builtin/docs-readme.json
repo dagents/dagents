@@ -1,6 +1,6 @@
 {
-  "name": "README 生成器：职责提取 → 草稿（{{项目名}}）",
-  "description": "输入项目/模块的代码或结构描述，先提取模块职责，再生成 README 草稿（项目名用{{项目名}}参数回填，留空则按输入推断）。纯 LLM 节点零依赖。",
+  "name": "README 生成器：职责提取 → 草稿",
+  "description": "给它项目的代码或结构描述，先提炼出各模块的职责，再生成一份 README 草稿。项目名直接写在输入里即可。",
   "icon": "📘",
   "category": "content",
   "flowData": {
@@ -14,7 +14,9 @@
         },
         "data": {
           "name": "startAgentflow",
-          "label": "Start"
+          "label": "任务输入",
+          "inputHint": "贴上项目的代码或目录结构，并写明项目名与一句话定位",
+          "inputExample": "项目名 dagents-cli。这是一个把本地 CLI agent 编排成工作流的命令行工具，目录结构如下：……"
         }
       },
       {
