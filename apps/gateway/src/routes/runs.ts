@@ -36,6 +36,8 @@ import {
   type RunHistoryRow,
 } from '../repositories/runs.repo.js'
 import { getRunDeliverables } from '../repositories/run-deliverables.repo.js'
+import { summarizeTriggersByFlow } from '../repositories/flow-triggers.repo.js'
+import { buildOutputPreview } from '../lib/output-preview.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { getFlowEconomics } from '../repositories/flow-economics.repo.js'
 import { deleteOrphanRunArtifacts, deleteRunsByIds } from '../retention.js'
@@ -342,6 +344,16 @@ runsRoutes.get('/stats', async (c) => {
  * 次数 / 最近时间）应该一次请求拉齐。DISTINCT ON 单查询取每流最新一条
  * run，次数用子查询聚合。body: `{ flowIds: string[] }`（≤200 个）。
  * 每行另带 `economics`（案例账本：成品率 / 单位成品成本；没有运行的流程不带）。
+ *
+ * 首页以结果为中心（2026-12-26）再带两组——卡片此前只说「跑过几次、成没成」，
+ * 不说**交了什么**、下次**什么时候自己跑**：
+ *   - `latestOutputRunId` / `latestOutputAt` / `latestOutputPreview`：最近一次
+ *     留下产出的运行（已收尾、非试运行）及其两行预览（lib/output-preview.ts）；
+ *     没有 → 三项皆 null。最新一次失败时仍指向更早那次有产出的——状态徽章与
+ *     「上次产出」各说各的。
+ *   - `scheduleCount` / `scheduleName` / `scheduleCron` / `scheduleTimezone` /
+ *     `nextRunAt` / `webhookEnabled`：启用中的触发源（flow-triggers.repo 的
+ *     summarizeTriggersByFlow）；没配触发源 → 0 / null / false。
  */
 runsRoutes.post('/summary', async (c) => {
   let body: unknown
@@ -364,6 +376,18 @@ runsRoutes.post('/summary', async (c) => {
     // 案例账本（案例盈利轮 R5）：卡片面一眼可见的成品率 / 单位成品成本。
     // 口径单源 flow-economics.repo（与 /workflows/:id/analytics 同一段 SQL）。
     const economics = await getFlowEconomics(flowIds)
+    const triggers = await summarizeTriggersByFlow(flowIds)
+    const withTriggers = (id: string): Record<string, unknown> => {
+      const t = triggers.get(id)
+      return {
+        scheduleCount: Number(t?.schedule_count ?? 0),
+        scheduleName: t?.schedule_name ?? null,
+        scheduleCron: t?.schedule_cron ?? null,
+        scheduleTimezone: t?.schedule_timezone ?? null,
+        nextRunAt: t?.next_run_at ?? null,
+        webhookEnabled: t?.webhook_enabled === true,
+      }
+    }
     const byFlow = new Map(
       records.map((r) => [
         r.flow_id,
@@ -373,7 +397,11 @@ runsRoutes.post('/summary', async (c) => {
           latestRunId: r.latest_run_id,
           latestRunAt: r.latest_at,
           runCount: Number(r.run_count),
+          latestOutputRunId: r.output_run_id,
+          latestOutputAt: r.output_at,
+          latestOutputPreview: buildOutputPreview(toResultText(r.output)?.text),
           ...(economics.has(r.flow_id) ? { economics: economics.get(r.flow_id) } : {}),
+          ...withTriggers(r.flow_id),
         },
       ]),
     )
@@ -386,7 +414,11 @@ runsRoutes.post('/summary', async (c) => {
             latestRunId: null,
             latestRunAt: null,
             runCount: 0,
+            latestOutputRunId: null,
+            latestOutputAt: null,
+            latestOutputPreview: null,
             ...(economics.has(id) ? { economics: economics.get(id) } : {}),
+            ...withTriggers(id),
           },
       ),
     })

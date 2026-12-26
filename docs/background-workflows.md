@@ -216,6 +216,25 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   `usage_events` 与 `audit_log` 永不删——成本历史不因删记录而改写；删序单源
   `retention.ts` 的 `deleteRunsByIds`，与保留清理共用。
 
+### 首页卡片以结果为中心（`/`，2026-12-26）
+
+首页的流程卡片此前只说「跑过几次、成没成」。现在标题行下面多一行
+（`components/flow-card-result.tsx`），打开首页第一眼看到两件事：
+
+- **上次交了什么**：「上次产出 · 3 小时前」+ 两行预览，点进那次运行的现场页看全文。
+  取的是最近一次**留下产出**的运行（已收尾、非试运行）；最新一次失败时徽章说「失败」、
+  这里仍是上一次的产出——两件事不互相冒充。
+- **下次什么时候自己跑**：「定时 · 下次 今天 09:00」（按调度自己的时区算日历；多个调度
+  带总数；游标已到说「已到点，等调度器起跑」）与「Webhook」两个标签，悬停带调度名 /
+  cron / 时区。停用的调度不算。
+
+数据在 `POST /api/v1/runs/summary` 每行（`latestOutputRunId` / `latestOutputAt` /
+`latestOutputPreview` + `scheduleCount` / `scheduleName` / `scheduleCron` /
+`scheduleTimezone` / `nextRunAt` / `webhookEnabled`）。产出在 SQL 侧截短（摘要接口是
+轮询热路径），正文提取与运行页同一口径。卡片随全局 run 活动刷新：任何运行起跑 /
+收尾都重拉摘要——定时 / Webhook 在后台起跑时，开着首页的人看得到。没跑过也没配触发源
+的流程不加这一行。e2e：`31-say-and-get-result.spec.ts`（SR-07 / SR-08）。
+
 ### 运行现场页（`/runs/:runId`，2026-12-26：说需求 → 直接出结果）
 
 画布旁观（`canvas?run=`）是给搭流程的人看的。从「一句话生成」进来的人要的是结果——所以
@@ -242,7 +261,7 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   改好了但起跑被拒（说清「已改好、只是没起来」）。新运行的现场页页头留一条交代
   （sessionStorage，读一次即清）。没跑成的运行也能提意见（「第二步总失败，换一种做法」）。
 - 不在本页：应答挂起的 HumanInput、运行中插话——都回画布（那边有完整面板）。e2e：
-  `31-say-and-get-result.spec.ts`（SR-01~06）。
+  `31-say-and-get-result.spec.ts`（SR-01~08）。
 
 ## 出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3）
 

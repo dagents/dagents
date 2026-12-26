@@ -157,6 +157,71 @@ export async function deleteSchedule(id: string): Promise<boolean> {
   return (affected ?? 0) > 0
 }
 
+// ── 卡片面：每流程的触发摘要（2026-12-26 首页以结果为中心）────────────────
+
+export interface FlowTriggerSummaryRow {
+  flow_id: string
+  /** 启用中的调度数（停用的不算——它不会起跑）。 */
+  schedule_count: string | number
+  /** 启用调度里最早的游标；没有启用中的调度 = null。 */
+  next_run_at: Date | null
+  /** 游标最早的那条调度（卡片上显示它的名字，悬停说明带 cron 与时区）。 */
+  schedule_name: string | null
+  schedule_cron: string | null
+  schedule_timezone: string | null
+  /** 该流程的入站 Webhook 是否启用。 */
+  webhook_enabled: boolean
+}
+
+/**
+ * 批量：这些流程各自「下一次会自己起跑是什么时候」。首页每张卡一行——此前
+ * 下了首页就不知道哪些流程挂了定时、下次几点跑，得逐个进画布开对话框。
+ * 两条轻量查询（调度聚合 + Webhook 启用清单），没有触发源的流程不在结果里。
+ */
+export async function summarizeTriggersByFlow(
+  flowIds: string[],
+): Promise<Map<string, FlowTriggerSummaryRow>> {
+  const out = new Map<string, FlowTriggerSummaryRow>()
+  if (flowIds.length === 0) return out
+  const { records } = await runQuery<Omit<FlowTriggerSummaryRow, 'webhook_enabled'>>(
+    `SELECT s.flow_id,
+            COUNT(*)::int AS schedule_count,
+            MIN(s.next_run_at) AS next_run_at,
+            (ARRAY_AGG(s.name ORDER BY s.next_run_at ASC NULLS LAST, s.created_at ASC))[1]
+              AS schedule_name,
+            (ARRAY_AGG(s.cron ORDER BY s.next_run_at ASC NULLS LAST, s.created_at ASC))[1]
+              AS schedule_cron,
+            (ARRAY_AGG(s.timezone ORDER BY s.next_run_at ASC NULLS LAST, s.created_at ASC))[1]
+              AS schedule_timezone
+       FROM flow_schedules s
+      WHERE s.flow_id = ANY($1::uuid[]) AND s.enabled
+      GROUP BY s.flow_id`,
+    [flowIds],
+  )
+  for (const r of records) out.set(r.flow_id, { ...r, webhook_enabled: false })
+  const hooks = await runQuery<{ flow_id: string }>(
+    `SELECT flow_id FROM flow_webhooks
+      WHERE flow_id = ANY($1::uuid[]) AND enabled`,
+    [flowIds],
+  )
+  for (const h of hooks.records) {
+    const row = out.get(h.flow_id)
+    if (row) row.webhook_enabled = true
+    else {
+      out.set(h.flow_id, {
+        flow_id: h.flow_id,
+        schedule_count: 0,
+        next_run_at: null,
+        schedule_name: null,
+        schedule_cron: null,
+        schedule_timezone: null,
+        webhook_enabled: true,
+      })
+    }
+  }
+  return out
+}
+
 /** 到期的启用调度（游标 ≤ now），最早到期优先。 */
 export async function listDueSchedules(now: Date): Promise<FlowScheduleRow[]> {
   const { records } = await runQuery<FlowScheduleRow>(

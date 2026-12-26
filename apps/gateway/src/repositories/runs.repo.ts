@@ -278,25 +278,73 @@ export interface RunFlowSummaryRow {
   latest_run_id: string | null
   latest_at: Date | null
   run_count: string | number
+  /**
+   * 最近一次**留下了产出**的运行（2026-12-26 首页以结果为中心）：已收尾、非
+   * 试运行（试运行产物隔离，不上卡片）、output 非空，按 created_at 取最新。
+   * 最新一次运行失败时这里仍指向更早那次有产出的——卡片的状态徽章说「失败」，
+   * 「上次产出」说上一次交了什么，两件事不互相冒充。没有 → 三项皆 null。
+   */
+  output_run_id: string | null
+  /** 产出时间：收尾时刻，缺则取创建时刻。 */
+  output_at: Date | null
+  /** 已在 SQL 侧截短（OUTPUT_PREVIEW_SQL）的产出；正文提取仍走 toResultText。 */
+  output: unknown
 }
 
-/** 批量每-flow 运行摘要（DISTINCT ON 取最新一条 + 次数聚合）。 */
+/**
+ * 产出预览的保险丝：卡片只要两行字，而 runs.output 可能是几十 KB 的报告——摘要
+ * 在有运行进行时每 3s 轮询一次，200 张卡整篇带走受不了。顶层字符串一律截到
+ * 2000 字符，结构与键原样保留（extractDeliverableText 的几种形状都落在顶层
+ * 字符串上）；整体超过 1 MiB 的只带 JSON 文本头。全文在运行现场页。
+ */
+const OUTPUT_PREVIEW_SQL = `CASE
+            WHEN pg_column_size(s.output) > 1048576
+              THEN jsonb_build_object('text', LEFT(s.output::text, 2000))
+            WHEN jsonb_typeof(s.output) = 'string'
+              THEN to_jsonb(LEFT(s.output #>> '{}', 2000))
+            WHEN jsonb_typeof(s.output) = 'object' THEN (
+              SELECT COALESCE(jsonb_object_agg(e.key,
+                       CASE WHEN jsonb_typeof(e.value) = 'string'
+                                 AND length(e.value #>> '{}') > 2000
+                            THEN to_jsonb(LEFT(e.value #>> '{}', 2000))
+                            ELSE e.value END), '{}'::jsonb)
+                FROM jsonb_each(s.output) e)
+            ELSE s.output
+          END`
+
+/** 批量每-flow 运行摘要（DISTINCT ON 取最新一条 + 次数聚合 + 最近一次有产出的运行）。 */
 export async function summarizeRunsByFlow(flowIds: string[]): Promise<RunFlowSummaryRow[]> {
   const { records } = await runQuery<RunFlowSummaryRow>(
     `SELECT r.pipeline_id AS flow_id,
             latest.status AS latest_status,
             latest.id AS latest_run_id,
             latest.created_at AS latest_at,
-            COUNT(r.id)::text AS run_count
+            COUNT(r.id)::text AS run_count,
+            produced.id AS output_run_id,
+            produced.output_at,
+            produced.output
        FROM runs r
        LEFT JOIN LATERAL (
          SELECT id, status, created_at FROM runs s
           WHERE s.pipeline_id = r.pipeline_id
           ORDER BY s.created_at DESC LIMIT 1
        ) latest ON true
+       LEFT JOIN LATERAL (
+         SELECT s.id,
+                COALESCE(s.finished_at, s.created_at) AS output_at,
+                ${OUTPUT_PREVIEW_SQL} AS output
+           FROM runs s
+          WHERE s.pipeline_id = r.pipeline_id
+            AND s.status = ANY($2::text[])
+            AND (s.source IS DISTINCT FROM 'trial' OR s.source IS NULL)
+            AND s.output IS NOT NULL
+            AND s.output <> 'null'::jsonb
+          ORDER BY s.created_at DESC LIMIT 1
+       ) produced ON true
       WHERE r.pipeline_id = ANY($1::text[])
-      GROUP BY r.pipeline_id, latest.id, latest.status, latest.created_at`,
-    [flowIds],
+      GROUP BY r.pipeline_id, latest.id, latest.status, latest.created_at,
+               produced.id, produced.output_at, produced.output`,
+    [flowIds, [...TERMINAL_RUN_STATUSES]],
   )
   return records
 }

@@ -28,6 +28,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *   SR-05  再跑一次：同输入 + 暖缓存起一条新运行，落到它的现场页
  *   SR-06  对结果提意见：走**真实的**网关修改管线（模型由 Mock LLM 的脚本顶替）——
  *          旧结构进版本快照、流程被改、同输入 + 暖缓存重跑、新运行页头有交代
+ *   SR-07  首页卡片以结果为中心：上次产出两行预览，点进那次运行的现场页
+ *   SR-08  首页卡片带触发源：挂了定时的流程显示「定时 · 下次 …」，摘下就没有
  *
  * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
  * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
@@ -282,6 +284,7 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
     await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
   })
+
   test('SR-06: 对结果提意见 → 真实修改管线：版本快照 + 流程被改 + 暖缓存重跑 + 新运行页有交代', async ({
     page,
     request,
@@ -373,5 +376,74 @@ test.describe('说需求 → 直接出结果（SR）', () => {
       FINAL_TEXT,
     )
     await resetMockLlm()
+  })
+
+  test('SR-07: 首页卡片以结果为中心 —— 上次产出两行预览，点进那次运行的现场页', async ({
+    page,
+    request,
+  }) => {
+    // 起一条真实的运行（种子流程：start → directReply，即时收尾）
+    const started = await request.post(`/api/workflows/${seededFlowId}/run?async=1`, {
+      data: { input: 'e2e-say-home-card' },
+    })
+    expect(started.ok()).toBe(true)
+    const runId = ((await started.json()) as { data: { runId: string } }).data.runId
+    ctx.runIds.push(runId)
+
+    await page.goto('/')
+    const card = page.locator(`.flow-card[data-flow-id="${seededFlowId}"]`)
+    const output = card.getByTestId('flow-card-latest-output')
+    // 同一个流程此前几次运行也交过东西——以「指向这次运行」为准等摘要追上来
+    await expect(output).toHaveAttribute('href', `/runs/${runId}`, { timeout: 30_000 })
+    await expect(output).toContainText('上次产出')
+    await expect(output).toContainText(FINAL_TEXT)
+    // 预览是卡头的兄弟，不在「点开运行记录」的按钮里
+    expect(await output.evaluate((el) => el.closest('[role="button"]') === null)).toBe(true)
+    // 卡片没有展开（点预览之前），点预览 → 运行现场页
+    await expect(card).not.toHaveClass(/expanded/)
+    await output.click()
+    await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`), { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+  })
+
+  test('SR-08: 首页卡片带触发源 —— 挂了定时的流程显示「定时 · 下次 …」，摘下就没有', async ({
+    page,
+    request,
+  }) => {
+    const gateway = process.env.E2E_GATEWAY_URL ?? 'http://localhost:8080'
+    const card = page.locator(`.flow-card[data-flow-id="${seededFlowId}"]`)
+    await page.goto('/')
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card.getByTestId('flow-card-next-run')).toHaveCount(0)
+
+    // 每天 05:00（UTC）：挂上 → 卡片说下次几点（按调度自己的时区）
+    const created = await request.post(`/api/workflows/${seededFlowId}/schedules`, {
+      data: {
+        name: 'e2e-home-card-schedule',
+        cron: '0 5 * * *',
+        timezone: 'UTC',
+        input: '',
+        enabled: true,
+      },
+    })
+    expect(created.ok()).toBe(true)
+    const scheduleId = ((await created.json()) as { data: { schedule: { id: string } } }).data
+      .schedule.id
+    try {
+      await page.reload()
+      const chip = card.getByTestId('flow-card-next-run')
+      await expect(chip).toHaveText(/^定时 · 下次 (今天|明天) 05:00$/, { timeout: 30_000 })
+      await expect(chip).toHaveAttribute(
+        'title',
+        /^e2e-home-card-schedule · 0 5 \* \* \*（UTC） · 下次运行 /,
+      )
+    } finally {
+      const removed = await request.delete(`${gateway}/api/v1/schedules/${scheduleId}`)
+      expect(removed.ok()).toBe(true)
+    }
+    // 摘下之后卡片不再说它有定时
+    await page.reload()
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card.getByTestId('flow-card-next-run')).toHaveCount(0)
   })
 })

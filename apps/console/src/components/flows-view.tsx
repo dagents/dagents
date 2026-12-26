@@ -53,10 +53,17 @@ import { GenerateFlowDialog } from '@/components/generate-flow-dialog'
 import { FlowsEmptyHero } from '@/components/flows-empty-hero'
 import { FlowRunDialog } from '@/components/flow-run-dialog'
 import { FirstRunReadiness } from '@/components/first-run-readiness'
+import { FlowCardResult } from '@/components/flow-card-result'
 import { FlowRunsPanel } from '@/components/flow-runs-panel'
 import { SkeletonList } from '@/components/skeleton'
 import { useToast } from '@/components/toast'
 import { fetchDirectories, type Directory } from '@/lib/directories'
+import {
+  normalizeLatestOutput,
+  normalizeTriggerInfo,
+  type FlowLatestOutput,
+  type FlowTriggerInfo,
+} from '@/lib/flow-card-result'
 import {
   LOW_YIELD,
   normalizeFlowEconomics,
@@ -67,6 +74,7 @@ import {
 import { type FlowSummary } from '@/lib/flows'
 import { truncateMiddle } from '@/lib/format'
 import { usePolling } from '@/lib/use-polling'
+import { useRunActivity } from '@/lib/use-run-activity'
 import { useI18n } from '@/i18n'
 import '@/styles/flows.css'
 
@@ -82,6 +90,9 @@ interface RunSummary {
   runCount: number
   /** 案例账本（案例盈利轮 R5）：卡片面的成品率 / 单位成品成本；没有运行的流程不带。 */
   economics?: FlowEconomics
+  /** 上次产出与触发源（2026-12-26 首页以结果为中心）；字段缺席 / 为空 = null。 */
+  latestOutput?: FlowLatestOutput | null
+  triggers?: FlowTriggerInfo
 }
 
 /** A single row in the gateway's `/api/v1/workflows` list response. */
@@ -388,6 +399,11 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   // stale-closure —— 此前 load 闭包读 effect 建立时的旧 runSummaries，
   // anyRunning 永远基于旧值，「running 时轮询到终态」实际只在
   // visibilitychange 触发一次）。
+  // 2026-12-26：轮询「没有在跑的就停」对首页不够——定时 / Webhook 在后台起跑时
+  // 没人打开任何页面，卡片会一直停在旧状态。接上全局 run 活动订阅（useRunActivity，
+  // 与侧栏同一个单例：一份通配 WS + 一份水位轮询）：任何运行起跑 / 收尾的帧都让
+  // 这里重入一轮摘要，首页以结果为中心的那一行（上次产出 / 下次触发）跟着变。
+  const { tick: runTick } = useRunActivity()
   const [runSummaries, setRunSummaries] = useState<Record<string, RunSummary>>({})
   const loadRunSummaries = useCallback(async (): Promise<boolean> => {
     if (flows.length === 0) return false
@@ -402,7 +418,15 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         const next = Object.fromEntries(
           (json.data.summaries as Array<RunSummary & { economics?: unknown }>).map((s) => {
             const economics = normalizeFlowEconomics(s.economics)
-            return [s.flowId, { ...s, ...(economics ? { economics } : {}) }]
+            return [
+              s.flowId,
+              {
+                ...s,
+                ...(economics ? { economics } : {}),
+                latestOutput: normalizeLatestOutput(s),
+                triggers: normalizeTriggerInfo(s),
+              },
+            ]
           }),
         )
         setRunSummaries(next)
@@ -417,8 +441,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   usePolling(loadRunSummaries, {
     intervalMs: 3000,
     visibilityPause: true,
-    // 列表重拉（重试 tick）或 flow 集合变化时重入一轮
-    restartKey: `${reloadListTick}:${flows.map((f) => f.id).join(',')}`,
+    // 列表重拉（重试 tick）、flow 集合变化、或有运行起跑 / 收尾（全局帧）时重入一轮
+    restartKey: `${reloadListTick}:${flows.map((f) => f.id).join(',')}:${runTick}`,
   })
 
   // Scope counts — all / archived over the full flow set. FR-14（PRD 决议
@@ -765,6 +789,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                       </button>
                     </div>
                   </div>
+                  {/* 上次产出 + 下次触发（2026-12-26 首页以结果为中心）。卡头的
+                      兄弟：预览是链接，不能嵌在 role="button" 的卡头里。 */}
+                  <FlowCardResult
+                    output={runSummaries[f.id]?.latestOutput ?? null}
+                    triggers={runSummaries[f.id]?.triggers ?? null}
+                  />
                   {deletingFlowId === f.id ? (
                     <div
                       className="chat-nav-chat-delete-confirm flow-delete-confirm"

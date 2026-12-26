@@ -30,6 +30,17 @@ export const flows: Record<string, string> = {
   '{n} 节点': '{n} nodes',
   '1 次运行': '1 run',
   '{n} 次运行': '{n} runs',
+  // ── 列表页：卡片面的「上次产出 + 下次触发」（2026-12-26 首页以结果为中心）──
+  上次产出: 'Last output',
+  '查看这次运行的完整结果': 'Open the full result of this run',
+  '下次 {when}': 'Next {when}',
+  '今天 {time}': 'Today {time}',
+  '明天 {time}': 'Tomorrow {time}',
+  '{weekday} {time}': '{weekday} {time}',
+  '等 {n} 个定时': '{n} schedules in total',
+  '已到点，等调度器起跑': 'Due — waiting for the scheduler',
+  '已启用入站 Webhook：外部系统 POST 这个地址时运行':
+    'Inbound webhook enabled — runs when an external system POSTs to its URL',
   // ── 案例账本（案例盈利轮 R5）：卡片面 + 展开区 ──
   '成品率 {rate}': 'Yield {rate}',
   '{cost}/份': '{cost} each',
