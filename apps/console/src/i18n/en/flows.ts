@@ -173,8 +173,10 @@ export const flows: Record<string, string> = {
 '（已删除的 Flow）': '(deleted flow)',
 
 // ── 2026-09-04 像素级设计修复（PX-F01~F09）新增词条 ──
-// generate-flow-dialog：引擎管线次级行 + 生成中步骤文案轮换（PX-F06）
-'CLI 优先执行 · 自动拓扑校验 · 失败显式报错': 'CLI-first execution · automatic topology validation · explicit failures',
+// generate-flow-dialog：说明行 + 生成中步骤文案轮换（PX-F06）
+// 2026-12-26：说明行从引擎术语（CLI 优先 / 拓扑校验）改成「按下去会发生什么」
+'生成后直接用这句话跑一次，带你到运行现场看结果':
+  'Runs once with this sentence right away and takes you to the result',
 '正在理解你的描述…': 'Understanding your description…',
 '正在编排节点与连线…': 'Composing nodes and edges…',
 '正在做拓扑校验…': 'Validating the topology…',

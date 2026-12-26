@@ -1,0 +1,341 @@
+/**
+ * RunDetail —— 运行现场页 `/runs/:runId`（2026-12-26，说需求 → 直接出结果的落点）。
+ *
+ * 钉住三种形态与三个动作：
+ *   运行中   → 直播区（在跑的节点名）+ 停止；没有结果区、没有「再跑一次」；
+ *   已完成   → 终稿与产出清单在上、「查看过程」折叠在下；再跑一次 = 同输入 +
+ *              暖缓存（warmFromRunId），落到新运行的现场页；
+ *   失败     → 失败原因（run 级错误 > 首个失败节点 > 元信息摘要）+ 断点可续时
+ *              「从这里继续」；
+ *   找不到   → 404 进「找不到这次运行」空态，不装作在加载。
+ * 直播 SSE 在桩里一律 404（历史运行 / 不可用）—— 终端走 node-spans 回放，这正是
+ * 降级路径。fetch 按 URL 打桩并记录调用。
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+
+const pushMock = vi.fn()
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/runs/run-1',
+}))
+
+const toastSpy = vi.hoisted(() => ({
+  show: vi.fn(),
+  success: vi.fn(),
+  error: vi.fn(),
+  info: vi.fn(),
+  warning: vi.fn(),
+}))
+vi.mock('@/components/toast', () => ({ useToast: () => toastSpy }))
+
+import { RunDetail, pickRunError, shouldShowInput } from '@/components/run-detail'
+import type { RunItem, RunResult } from '@/lib/runs'
+import type { RunNodeSpansResult } from '@/lib/node-spans'
+
+const RUN_ID = '11111111-1111-4111-8111-111111111111'
+
+const meta = (partial: Partial<RunItem> = {}): RunItem => ({
+  runId: RUN_ID,
+  flowId: 'flow-1',
+  flowName: '调研竞品定价',
+  status: 'completed',
+  source: 'canvas',
+  startedAt: '2026-12-26T10:00:00.000Z',
+  finishedAt: '2026-12-26T10:02:00.000Z',
+  durationMs: 120_000,
+  inputPreview: '调研三个竞品',
+  input: '调研三个竞品的定价策略，给我一份对比报告',
+  error: null,
+  directoryId: 'd1',
+  createdAt: '2026-12-26T10:00:00.000Z',
+  resumedFromRunId: null,
+  stopReason: null,
+  cost: 0.12,
+  priced: true,
+  tokens: 3000,
+  ...partial,
+})
+
+const span = (nodeId: string, status: string, extra: Record<string, unknown> = {}) => ({
+  nodeId,
+  nodeLabel: nodeId.toUpperCase(),
+  nodeType: 'platformAgent',
+  ordinal: 0,
+  status,
+  error: null,
+  startedAt: '2026-12-26T10:00:01.000Z',
+  finishedAt: '2026-12-26T10:01:00.000Z',
+  durationMs: 59_000,
+  tokens: null,
+  cost: null,
+  traceId: null,
+  input: null,
+  output: { text: `${nodeId} 的产出` },
+  ...extra,
+})
+
+const spansEnvelope = (
+  runStatus: string,
+  spans: unknown[],
+  extra: Record<string, unknown> = {},
+) => ({
+  success: true,
+  data: { runId: RUN_ID, spans, runStatus, runDurationMs: 120_000, ...extra },
+})
+
+const result = (partial: Partial<RunResult> = {}): RunResult => ({
+  runId: RUN_ID,
+  flowId: 'flow-1',
+  flowName: '调研竞品定价',
+  status: 'completed',
+  final: { text: '# 对比报告\n竞品 A 最便宜', truncated: false, chars: 14 },
+  finalNote: null,
+  deliverables: [
+    {
+      nodeId: 'writer',
+      nodeLabel: '撰写',
+      ordinal: 0,
+      status: 'done',
+      subflowName: null,
+      text: { text: '# 对比报告\n竞品 A 最便宜', truncated: false, chars: 14 },
+    },
+  ],
+  deliverablesTruncated: false,
+  ...partial,
+})
+
+const json = (status: number, body: unknown): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+
+interface Reply {
+  status: number
+  body: unknown
+}
+
+describe('RunDetail（运行现场页）', () => {
+  let originalFetch: typeof globalThis.fetch
+  let originalConfirm: typeof window.confirm
+  let calls: Array<{ url: string; method: string; body: unknown }>
+  let metaReply: Reply
+  let spansReply: Reply
+  let resultReply: Reply
+  let checkpointReply: Reply
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    originalConfirm = window.confirm
+    calls = []
+    pushMock.mockReset()
+    for (const fn of Object.values(toastSpy)) fn.mockReset()
+    metaReply = { status: 200, body: { success: true, data: meta() } }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('completed', [span('writer', 'done')]),
+    }
+    resultReply = { status: 200, body: { success: true, data: result() } }
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: { runId: RUN_ID, status: 'consumed', completedNodeCount: 1, awaiting: null },
+      },
+    }
+    window.confirm = vi.fn(() => true)
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const method = init?.method ?? 'GET'
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null })
+      if (url === `/api/runs/${RUN_ID}`) return json(metaReply.status, metaReply.body)
+      if (url.endsWith('/node-spans')) return json(spansReply.status, spansReply.body)
+      if (url === `/api/runs/${RUN_ID}/result`) return json(resultReply.status, resultReply.body)
+      if (url.endsWith('/checkpoint')) return json(checkpointReply.status, checkpointReply.body)
+      if (url.endsWith('/live')) return json(404, { success: false, error: 'not live' })
+      if (url.endsWith('/cancel')) {
+        return json(200, { success: true, data: { runId: RUN_ID, cancelled: true } })
+      }
+      if (url.endsWith('/resume')) {
+        return json(200, { success: true, data: { runId: 'run-3' } })
+      }
+      if (url === '/api/workflows/flow-1/run?async=1') {
+        return json(200, { success: true, data: { runId: 'run-2', async: true } })
+      }
+      return json(404, { success: false, error: `not stubbed: ${method} ${url}` })
+    }) as typeof globalThis.fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    window.confirm = originalConfirm
+  })
+
+  const callsTo = (suffix: string, method = 'GET') =>
+    calls.filter((c) => c.url.endsWith(suffix) && c.method === method)
+
+  it('已完成：终稿与产出清单在上、「查看过程」折叠在下，画布入口指向这次运行', async () => {
+    render(<RunDetail runId={RUN_ID} />)
+    expect(await screen.findByTestId('runs-final-text')).toHaveTextContent('竞品 A 最便宜')
+    expect(screen.getByTestId('run-detail-title')).toHaveTextContent('调研竞品定价')
+    expect(screen.getByTestId('run-detail-status')).toHaveTextContent('已完成')
+    // 输入与流程名不同 → 显示「这次给的输入」
+    expect(screen.getByTestId('run-detail-input')).toHaveTextContent('调研三个竞品的定价策略')
+    // 画布旁观是「查看是怎么做的」；产出区不再重复一个「在画布中打开」
+    expect(screen.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      `/workflows/flow-1/canvas?run=${RUN_ID}`,
+    )
+    expect(screen.queryByText('在画布中打开')).not.toBeInTheDocument()
+    // 运行中才有的动作不出现；已完成的运行不可续跑
+    expect(screen.queryByTestId('run-detail-cancel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-detail-resume')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-detail-error')).not.toBeInTheDocument()
+    // 过程折叠：摘要带节点数
+    const process = screen.getByTestId('run-detail-process')
+    expect(process).not.toHaveAttribute('open')
+    expect(within(process).getByText('查看过程')).toBeInTheDocument()
+    expect(within(process).getByText(/1 个节点/)).toBeInTheDocument()
+    // 终态只读一次产出（收尾 effect 只在进入终态时跑一次）
+    expect(callsTo('/result')).toHaveLength(1)
+  })
+
+  it('再跑一次：同输入 + 暖缓存（warmFromRunId）起一条新运行，落到它的现场页', async () => {
+    const user = userEvent.setup()
+    render(<RunDetail runId={RUN_ID} />)
+    const rerun = await screen.findByTestId('run-detail-rerun')
+    await user.click(rerun)
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/runs/run-2'))
+    const starts = callsTo('/run?async=1', 'POST')
+    expect(starts).toHaveLength(1)
+    expect(starts[0]!.body).toEqual({
+      input: '调研三个竞品的定价策略，给我一份对比报告',
+      directoryId: 'd1',
+      warmFromRunId: RUN_ID,
+    })
+  })
+
+  it('运行中：直播区显示在跑的节点、可停止；没有结果区与「再跑一次」', async () => {
+    metaReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: meta({ status: 'running', finishedAt: null, durationMs: null }),
+      },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('running', [span('writer', 'running'), span('planner', 'done')]),
+    }
+    const user = userEvent.setup()
+    render(<RunDetail runId={RUN_ID} />)
+    expect(await screen.findByTestId('run-detail-running-nodes')).toHaveTextContent('WRITER')
+    expect(screen.getByText('已完成 1 个节点')).toBeInTheDocument()
+    expect(screen.getByTestId('run-detail-status')).toHaveTextContent('运行中')
+    expect(screen.queryByTestId('run-detail-settled')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('run-detail-rerun')).not.toBeInTheDocument()
+    // 没收尾就不读产出
+    expect(callsTo('/result')).toHaveLength(0)
+
+    await user.click(screen.getByTestId('run-detail-cancel'))
+    await waitFor(() => expect(callsTo('/cancel', 'POST')).toHaveLength(1))
+    expect(window.confirm).toHaveBeenCalledTimes(1)
+    expect(toastSpy.info).toHaveBeenCalledWith('已请求停止，等待运行收敛…', 4000)
+  })
+
+  it('失败：显示原因（首个失败节点的错误），断点可续时给「从这里继续」', async () => {
+    const user = userEvent.setup()
+    metaReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: meta({
+          status: 'failed',
+          finishedAt: null,
+          durationMs: 30_000,
+          error: 'writer: boom',
+        }),
+      },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('failed', [
+        span('planner', 'done'),
+        span('writer', 'failed', { error: 'CLI 退出码 1：boom' }),
+      ]),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: { runId: RUN_ID, status: 'resumable', completedNodeCount: 1, awaiting: null },
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const errorBox = await screen.findByTestId('run-detail-error')
+    expect(errorBox).toHaveTextContent('运行没跑成')
+    expect(errorBox).toHaveTextContent('CLI 退出码 1：boom')
+    expect(screen.getByTestId('run-detail-status')).toHaveTextContent('失败')
+    // 断点探测是收尾后的一次异步 GET /checkpoint —— 入口随它出现
+    await user.click(await screen.findByTestId('run-detail-resume'))
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/runs/run-3'))
+    expect(callsTo('/resume', 'POST')).toHaveLength(1)
+  })
+
+  it('找不到：404 进空态，不装作在加载', async () => {
+    metaReply = { status: 404, body: { success: false, error: 'run not found' } }
+    render(<RunDetail runId={RUN_ID} />)
+    expect(await screen.findByTestId('run-detail-missing')).toHaveTextContent('找不到这次运行')
+    expect(screen.queryByTestId('run-detail')).not.toBeInTheDocument()
+  })
+
+  it('pickRunError：run 级错误 > 首个失败节点 > 元信息摘要', () => {
+    const partial = (extra: Partial<RunNodeSpansResult>): RunNodeSpansResult => ({
+      ok: true,
+      httpStatus: 200,
+      spans: [],
+      runStatus: 'failed',
+      runError: null,
+      runDurationMs: null,
+      runDirectoryId: null,
+      runSource: null,
+      runStopReason: null,
+      lineageTokens: null,
+      deliverables: null,
+      ...extra,
+    })
+    expect(pickRunError(partial({ runError: '拓扑成环' }), meta({ error: '摘要' }))).toBe(
+      '拓扑成环',
+    )
+    // 首个**失败的**节点（前面的成功节点不算）
+    const failedSpan = { ...span('writer', 'failed', { error: '节点错误' }), input: null }
+    expect(
+      pickRunError(
+        partial({ spans: [{ ...span('planner', 'done'), input: null }, failedSpan] }),
+        meta({ error: '摘要' }),
+      ),
+    ).toBe('节点错误')
+    expect(pickRunError(partial({}), meta({ error: '摘要' }))).toBe('摘要')
+    expect(pickRunError(null, null)).toBeNull()
+  })
+
+  it('shouldShowInput：一句话生成的流程名就是那句话时不重复显示', () => {
+    const sentence = '调研三个竞品的定价策略，给我一份对比报告'
+    expect(shouldShowInput(sentence, sentence)).toBe(false)
+    // 超过 60 字的句子被截成流程名 → 全句仍然值得显示
+    const long = `${sentence}。${'再补一句背景说明，让整段话超过六十个字。'.repeat(4)}`
+    expect(long.length).toBeGreaterThan(60)
+    expect(shouldShowInput(long, long.slice(0, 60))).toBe(true)
+    expect(shouldShowInput(null, '某流程')).toBe(false)
+    expect(shouldShowInput('   ', '某流程')).toBe(false)
+  })
+})

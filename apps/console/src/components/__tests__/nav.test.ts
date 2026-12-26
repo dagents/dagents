@@ -19,12 +19,13 @@ describe('NAV_ITEMS', () => {
   })
 
   // 2026-11 后台工作流：全局运行页回归主导航，紧跟工作流。
-  it('/runs sits right after the workflows home and is exact-matched (it has no children)', () => {
+  // 2026-12-26 起不再精确匹配：/runs/:runId（运行现场页）是它的子路由。
+  it('/runs sits right after the workflows home and prefix-matches its run pages', () => {
     const hrefs = NAV_ITEMS.map((i) => i.href)
     expect(hrefs[0]).toBe('/')
     expect(hrefs[1]).toBe('/runs')
     const runs = NAV_ITEMS.find((i) => i.href === '/runs')
-    expect(runs?.exact).toBe(true)
+    expect(runs?.exact).toBeUndefined()
     expect(runs?.label).toBe('运行')
     // 「运行」不落回 2026-08-30 退役的旧名（08-sidebar-nav 钉住导航里没有「运行历史」）
     expect(runs?.label).not.toBe('运行历史')
@@ -58,14 +59,17 @@ describe('isActive', () => {
     expect(isActive('/', agents)).toBe(false)
   })
 
-  it('/runs highlights only on the exact route (every real NAV_ITEMS entry is active on its own href)', () => {
+  it('/runs highlights on the list and on a single run page; siblings stay dark', () => {
     for (const item of NAV_ITEMS) {
       expect(isActive(item.href, item), item.href).toBe(true)
     }
     const runs = NAV_ITEMS.find((i) => i.href === '/runs')
     expect(runs).toBeDefined()
     expect(isActive('/runs', runs!)).toBe(true)
-    expect(isActive('/runs/abc', runs!)).toBe(false)
+    // 运行现场页（说需求 → 直接出结果的落点）站在「运行」下面
+    expect(isActive('/runs/6f1c2a34-0000-4000-8000-000000000001', runs!)).toBe(true)
+    // 前缀只认整段：/runs-x 不是它的子路由
+    expect(isActive('/runs-x', runs!)).toBe(false)
     // 兄弟路由互不点亮
     expect(isActive('/', runs!)).toBe(false)
     expect(isActive('/agents', runs!)).toBe(false)

@@ -22,13 +22,12 @@ export interface NavItem {
 
 export const NAV_ITEMS: readonly NavItem[] = [
   { href: '/', label: '工作流', icon: 'flows', exact: true, keywords: 'flow flows workflow' },
-  // 2026-11 后台工作流：全局运行页回归主导航（紧随工作流）。exact —— 它没有
-  // 子路由，/runs/… 不该点亮它。
+  // 2026-11 后台工作流：全局运行页回归主导航（紧随工作流）。前缀匹配——
+  // /runs/:runId 是它的子路由（运行现场页），站在某次运行里也点亮「运行」。
   {
     href: '/runs',
     label: '运行',
     icon: 'terminal',
-    exact: true,
     keywords: 'run runs history 运行记录',
   },
   { href: '/agents', label: '智能体', icon: 'agents', keywords: 'agent agents' },

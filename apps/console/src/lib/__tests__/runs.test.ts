@@ -11,6 +11,7 @@ import {
   canCancelRun,
   cancelRun,
   fetchRunCheckpoint,
+  fetchRunItem,
   fetchRunStats,
   fetchRunsPage,
   fetchRunsTop,
@@ -25,6 +26,9 @@ import {
   rerunRunWarm,
   resumeRun,
   runCanvasHref,
+  RunStartError,
+  runPageHref,
+  startRun,
   runSourceLabel,
   runStatusGroup,
   runStatusLabel,
@@ -780,5 +784,84 @@ describe('runCostLabel（案例盈利轮）', () => {
       createdAt: '2026-11-01T00:00:00.000Z',
     })!
     expect(bare).toMatchObject({ cost: null, priced: null, tokens: null })
+  })
+})
+
+describe('startRun / fetchRunItem / runPageHref（运行现场页，2026-12-26）', () => {
+  it('startRun：?async=1 + 预生成 x-run-id；空输入 / 空目录不带字段；回包缺 runId 回落预生成 id', async () => {
+    const calls = stubFetch({
+      '/run?async=1': () =>
+        jsonResponse({ success: true, data: { runId: 'run-9', async: true } }, 200),
+    })
+    const runId = await startRun(
+      'f1',
+      { input: '  做一份报告  ', directoryId: 'd1' },
+      () => 'client-id',
+    )
+    expect(runId).toBe('run-9')
+    expect(calls).toEqual(['/api/workflows/f1/run?async=1'])
+    const init = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit
+    expect(init.method).toBe('POST')
+    expect((init.headers as Record<string, string>)['x-run-id']).toBe('client-id')
+    expect(JSON.parse(init.body as string)).toEqual({ input: '做一份报告', directoryId: 'd1' })
+
+    stubFetch({ '/run?async=1': () => jsonResponse({ success: true, data: {} }) })
+    expect(await startRun('f1', { input: '  ', directoryId: null }, () => 'fallback-id')).toBe(
+      'fallback-id',
+    )
+  })
+
+  it('startRun：被运行门拒绝时抛 RunStartError —— 带上给用户看的原因、机器码与状态码', async () => {
+    stubFetch({
+      '/run?async=1': () =>
+        jsonResponse(
+          { success: false, error: '今日花费已达上限（$5）', code: 'budget_exceeded' },
+          402,
+        ),
+    })
+    const err = await startRun('f1', { input: 'x' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(RunStartError)
+    expect(err).toMatchObject({
+      status: 402,
+      reason: '今日花费已达上限（$5）',
+      code: 'budget_exceeded',
+    })
+    // 网关没给 error 文案时原因回落状态码，code 为 null（不编造）
+    stubFetch({ '/run?async=1': () => jsonResponse({ success: false }, 429) })
+    await expect(startRun('f1', {})).rejects.toMatchObject({
+      status: 429,
+      reason: 'HTTP 429',
+      code: null,
+    })
+  })
+
+  it('fetchRunItem：解信封并归一成 RunItem；404 / 坏行抛 ApiError', async () => {
+    stubFetch({
+      '/api/runs/run-9': () =>
+        jsonResponse({
+          success: true,
+          data: row({ runId: 'run-9', status: 'failed', error: '节点 X 失败', input: '全文' }),
+        }),
+    })
+    const item = await fetchRunItem('run-9')
+    expect(item).toMatchObject({
+      runId: 'run-9',
+      status: 'failed',
+      error: '节点 X 失败',
+      input: '全文',
+    })
+
+    stubFetch({
+      '/api/runs/run-404': () => jsonResponse({ success: false, error: 'run not found' }, 404),
+    })
+    await expect(fetchRunItem('run-404')).rejects.toMatchObject({ status: 404 })
+
+    stubFetch({ '/api/runs/run-bad': () => jsonResponse({ success: true, data: { nope: 1 } }) })
+    await expect(fetchRunItem('run-bad')).rejects.toMatchObject({ message: /malformed row/ })
+  })
+
+  it('runPageHref：/runs/:runId（画布旁观之外的另一个家）', () => {
+    expect(runPageHref('run-9')).toBe('/runs/run-9')
+    expect(runPageHref('a/b')).toBe('/runs/a%2Fb')
   })
 })

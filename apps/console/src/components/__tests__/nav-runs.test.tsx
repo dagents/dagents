@@ -77,10 +77,16 @@ describe('AppNavSidebar — 「运行」导航项', () => {
     }
   })
 
-  it('§2 精确匹配：/runs/… 不点亮「运行」，首页只点亮「工作流」', () => {
-    mocks.pathname = '/runs/something'
+  it('§2 前缀匹配：/runs/:runId（运行现场页）也点亮「运行」且只有它；首页只点亮「工作流」', () => {
+    // 2026-12-26：/runs/:runId 成为「运行」的子路由（说需求 → 直接出结果的落点）
+    mocks.pathname = '/runs/6f1c2a34-0000-4000-8000-000000000001'
     const { unmount } = render(<AppNavSidebar collapsed={false} onToggle={() => {}} />)
-    expect(navLinks()[1]).not.toHaveAttribute('aria-current')
+    const inRun = navLinks()
+    expect(inRun[1]!).toHaveAttribute('aria-current', 'page')
+    for (const [i, a] of inRun.entries()) {
+      if (i === 1) continue
+      expect(a).not.toHaveAttribute('aria-current')
+    }
     unmount()
 
     mocks.pathname = '/'

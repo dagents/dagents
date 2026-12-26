@@ -14,6 +14,7 @@
 
 import Link from 'next/link'
 import { Icon } from '@/components/icon'
+import { MarkdownView } from '@/components/markdown-view'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
 import { runCanvasHref, type RunResult, type RunResultItem } from '@/lib/runs'
@@ -67,9 +68,14 @@ export function RunResultDetail(props: {
   flowId: string
   flowName: string | null
   runId: string
+  /** 收起头部那个「在画布中打开」——运行现场页自己的页头已有「查看是怎么做的」。 */
+  hideOpenLink?: boolean
+  /** 终稿按 Markdown 渲染（运行现场页：结果是主角，报告要有标题和表格）。
+   *  运行页的展开行空间局促，保持原文。全文查看与复制仍是原始文本。 */
+  markdown?: boolean
 }): React.ReactElement {
   const { t } = useI18n()
-  const { loaded, flowId, flowName, runId } = props
+  const { loaded, flowId, flowName, runId, hideOpenLink = false, markdown = false } = props
 
   if (loaded.state === 'loading') {
     return (
@@ -102,9 +108,11 @@ export function RunResultDetail(props: {
             {t('产出清单')} · {groups.length}
           </span>
         ) : null}
-        <Link className="btn btn-ghost btn-sm runs-detail-open" href={canvasHref}>
-          {t('在画布中打开')}
-        </Link>
+        {hideOpenLink ? null : (
+          <Link className="btn btn-ghost btn-sm runs-detail-open" href={canvasHref}>
+            {t('在画布中打开')}
+          </Link>
+        )}
       </div>
 
       {result.finalNote === 'running' ? (
@@ -119,9 +127,15 @@ export function RunResultDetail(props: {
         <section className="runs-result-final" aria-label={t('终稿')}>
           <div className="runs-result-label">{t('终稿')}</div>
           <ResultViewer title={flowName ?? t('终稿')} text={result.final.text}>
-            <pre className="runs-result-pre" data-testid="runs-final-text">
-              {result.final.text}
-            </pre>
+            {markdown ? (
+              <div data-testid="runs-final-text">
+                <MarkdownView text={result.final.text} className="md-report" />
+              </div>
+            ) : (
+              <pre className="runs-result-pre" data-testid="runs-final-text">
+                {result.final.text}
+              </pre>
+            )}
           </ResultViewer>
           {result.final.truncated ? (
             <div className="runs-result-note muted">

@@ -200,6 +200,42 @@ describe('GET /runs/:runId/result', () => {
   })
 })
 
+describe('GET /runs/:runId（运行现场页的元信息，2026-12-26）', () => {
+  it('单行与列表行同一形状：归属、输入全文、状态、谱系、账单', async () => {
+    const res = await call('GET', `/api/v1/runs/${RUN_DONE}`)
+    expect(res.status).toBe(200)
+    const single = (await json(res)).data
+    expect(single).toMatchObject({
+      runId: RUN_DONE,
+      flowId: FLOW_A,
+      flowName: 'run-page-probe',
+      status: 'completed',
+      source: 'canvas',
+      input: 'x',
+      inputPreview: 'x',
+      directoryId: null,
+      resumedFromRunId: null,
+      stopReason: null,
+      priced: true,
+    })
+    expect(Number(single.cost)).toBeCloseTo(0.01)
+    // 与列表里的同一行逐字段一致（同一份映射，两处不许漂）
+    const list = await json(await call('GET', `/api/v1/runs?flowId=${FLOW_A}&limit=50`))
+    const row = (list.data as Array<Record<string, unknown>>).find((r) => r.runId === RUN_DONE)
+    expect(row).toEqual(single)
+  })
+
+  it('不存在 404；id 不合法 400', async () => {
+    expect((await call('GET', `/api/v1/runs/${randomUUID()}`)).status).toBe(404)
+    expect((await call('GET', '/api/v1/runs/not-a-uuid')).status).toBe(400)
+  })
+
+  it('参数路由排在静态路径之后：/stats 与 /orphans/count 不会被 /:runId 吃掉', async () => {
+    expect((await call('GET', '/api/v1/runs/stats')).status).toBe(200)
+    expect((await call('GET', '/api/v1/runs/orphans/count')).status).toBe(200)
+  })
+})
+
 describe('DELETE /runs/:runId', () => {
   it('已收尾：删除运行与轨迹；账单行保留；写审计（目标类型 run）', async () => {
     expect(await rowExists('run_node_spans', RUN_DONE)).toBe(true)

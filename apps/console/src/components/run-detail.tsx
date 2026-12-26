@@ -1,0 +1,542 @@
+'use client'
+
+/**
+ * RunDetail —— 运行现场页 `/runs/:runId`（2026-12-26，说需求 → 直接出结果）。
+ *
+ * 此前「一次运行的家」只有画布旁观（`canvas?run=`）——那是给搭流程的人看的：
+ * 节点徽章、连线、结果面板。从「一句话生成」进来的人要的是结果，不该先学会
+ * 读一张图。这里是同一事件的另一个投影：运行中看直播终端，结束后结果在上、
+ * 过程折叠在下；停止 / 再跑一次 / 查看是怎么做的（回画布旁观）。
+ *
+ * 数据三条线（都是画布旁观已经在用的端点，只新增了单行读取）：
+ *   - `GET /api/runs/:id`   元信息（问的是什么、状态、错误、耗时、成本）；
+ *   - node-spans 轮询（900ms，页面可见时）—— 终态判据 + 直播不可用时终端的回放源；
+ *   - useRunLive（SSE）     直播终端；收尾后内容保留，历史运行走 journal 回放。
+ * 终态时一次性拉 `GET /api/runs/:id/result`（终稿 + 产出清单，与运行页展开行
+ * 同一组件 RunResultDetail）。
+ *
+ * 内层按 runId 作 key：「再跑一次 / 从这里继续」落到同一路由的另一个 id，
+ * 不重挂的话上一条运行的状态会串过来。
+ *
+ * 不在本页：应答挂起的 HumanInput、运行中插话 —— 都回画布（画布有完整的
+ * 应答与 stdin 面板），这里只给出明确的入口。
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { Icon } from '@/components/icon'
+import { PageShell } from '@/components/page-shell'
+import { RunTerminal } from '@/components/run-terminal'
+import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
+import { useToast } from '@/components/toast'
+import { useI18n } from '@/i18n'
+import { ApiError } from '@/lib/api'
+import { formatDateTime, formatDuration } from '@/lib/format'
+import { fetchRunNodeSpans, type RunNodeSpansResult } from '@/lib/node-spans'
+import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
+import {
+  cancelRun,
+  fetchRunCheckpoint,
+  fetchRunItem,
+  fetchRunResult,
+  isLiveRun,
+  isResumeCandidate,
+  rerunRunWarm,
+  resumeRun,
+  runCanvasHref,
+  runCostLabel,
+  runPageHref,
+  runSourceLabel,
+  runStatusLabel,
+  runStatusTone,
+  type RunItem,
+} from '@/lib/runs'
+import { spanToTerminalSection, type TerminalSection } from '@/lib/run-terminal-format'
+import { usePolling } from '@/lib/use-polling'
+import { useRunLive } from '@/lib/use-run-live'
+// 产出区复用运行页展开行的样式（.runs-detail*），本页自己的样式在 run-detail.css
+import './runs-view.css'
+import './run-detail.css'
+
+/** node-spans 轮询间隔（画布旁观同值）。 */
+const POLL_MS = 900
+/** node-spans 连续读不到这么多次就停轮询（约 7 秒）——不让人对着永远「加载中」。 */
+export const SPAN_FAIL_LIMIT = 8
+
+/** 这些终态要给用户看「为什么没跑成」（已停止 / 已取消是用户自己的决定，不算失败）。 */
+const FAILURE_STATUSES: ReadonlySet<string> = new Set([
+  'failed',
+  'partial_success',
+  'budget_exceeded',
+])
+
+/** 没跑成时给用户看的原因：run 级错误优先（零 span 的整体失败只有它），其次首个
+ *  失败节点，最后回落元信息里的错误摘要。导出供测试直测。 */
+export function pickRunError(spans: RunNodeSpansResult | null, run: RunItem | null): string | null {
+  return (
+    spans?.runError ??
+    spans?.spans.find((s) => s.status === 'failed' && s.error)?.error ??
+    run?.error ??
+    null
+  )
+}
+
+/** 要不要显示「这次给的输入」：一句话生成的流程名就是那句话的前 60 字，原样
+ *  重复一遍是噪音——只在输入与流程名不同（被截断的长句 / 模板与定时给的输入）
+ *  时显示。导出供测试直测。 */
+export function shouldShowInput(
+  input: string | null | undefined,
+  flowName: string | null,
+): boolean {
+  const text = input?.trim()
+  if (!text) return false
+  return text !== (flowName ?? '').trim()
+}
+
+function errMsg(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
+export function RunDetail({ runId }: { runId: string }): React.ReactElement {
+  return <RunDetailBody key={runId} runId={runId} />
+}
+
+type MetaState = 'loading' | 'ready' | 'missing' | 'error'
+
+function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
+  const router = useRouter()
+  const { t } = useI18n()
+  const toast = useToast()
+
+  const [run, setRun] = useState<RunItem | null>(null)
+  const [metaState, setMetaState] = useState<MetaState>('loading')
+  const [metaTick, setMetaTick] = useState(0)
+  const [spans, setSpans] = useState<RunNodeSpansResult | null>(null)
+  const [polling, setPolling] = useState(true)
+  const [pollFailed, setPollFailed] = useState(false)
+  const [result, setResult] = useState<LoadedRunResult | null>(null)
+  const [resumable, setResumable] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
+  const failStreak = useRef(0)
+
+  const live = useRunLive(runId || null)
+
+  // 元信息：只在打开与收尾时各读一次（中间态靠 node-spans 的 runStatus）。
+  useEffect(() => {
+    if (!runId) {
+      setMetaState('missing')
+      return
+    }
+    const controller = new AbortController()
+    void fetchRunItem(runId, controller.signal)
+      .then((item) => {
+        if (controller.signal.aborted) return
+        setRun(item)
+        setMetaState('ready')
+      })
+      .catch((err: unknown) => {
+        if (controller.signal.aborted) return
+        setMetaState(err instanceof ApiError && err.status === 404 ? 'missing' : 'error')
+      })
+    return () => controller.abort()
+  }, [runId, metaTick])
+
+  // 过程轮询：终态即停；待输入不是终态，继续等（应答回流是同一个 runId 原地续跑）。
+  const tick = useCallback(async (): Promise<boolean> => {
+    const r = await fetchRunNodeSpans(runId)
+    setSpans(r)
+    if (!r.ok) {
+      failStreak.current += 1
+      if (failStreak.current < SPAN_FAIL_LIMIT) return true
+      setPolling(false)
+      setPollFailed(true)
+      return false
+    }
+    failStreak.current = 0
+    setPollFailed(false)
+    if (isTerminalRunStatus(r.runStatus)) {
+      setPolling(false)
+      return false
+    }
+    return true
+  }, [runId])
+  usePolling(runId && polling ? tick : null, {
+    intervalMs: POLL_MS,
+    visibilityPause: true,
+    restartKey: runId,
+  })
+
+  const status = spans?.runStatus ?? run?.status ?? null
+  const isLive = status != null && isLiveRun({ status })
+  const isAwaiting = status === 'awaiting_input'
+  const terminalStatus = status != null && isTerminalRunStatus(status) ? status : null
+  const flowId = run?.flowId || ''
+  const flowGone = run != null && !run.flowName
+
+  // 运行中每秒走表（已用时长）；收尾后停。
+  useEffect(() => {
+    if (!isLive) return
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [isLive])
+
+  // 收尾：元信息重读（最终错误 / 耗时 / 成本）、拉产出、探一次断点（「从这里继续」）。
+  useEffect(() => {
+    if (!terminalStatus || !runId) return
+    let cancelled = false
+    void fetchRunItem(runId)
+      .then((item) => {
+        if (!cancelled) setRun(item)
+      })
+      .catch(() => {
+        /* 重读失败就用手上的旧值——产出与状态另有来源 */
+      })
+    setResult({ state: 'loading' })
+    void fetchRunResult(runId)
+      .then((r) => {
+        if (!cancelled) setResult({ state: 'ready', result: r })
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setResult({ state: 'error', error: errMsg(err, t('未知错误')) })
+      })
+    if (isResumeCandidate({ status: terminalStatus })) {
+      void fetchRunCheckpoint(runId)
+        .then((cp) => {
+          if (!cancelled) setResumable(cp?.status === 'resumable')
+        })
+        .catch(() => {
+          /* checkpoint 不可达 = 不可续跑（诚实不假承诺） */
+        })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [terminalStatus, runId, t])
+
+  // 直播可用就用直播段（帧流驱动、保真）；否则用 node-spans 摘要级回放。
+  const liveActive = (live.mode === 'live' || live.mode === 'closed') && live.sections.length > 0
+  const sections: TerminalSection[] = useMemo(
+    () => (liveActive ? live.sections : (spans?.spans ?? []).map(spanToTerminalSection)),
+    [liveActive, live.sections, spans],
+  )
+
+  const stopReason = run?.stopReason ?? spans?.runStopReason ?? null
+  const statusLabel =
+    terminalStatus === 'stopped' && stopReason === 'interrupted'
+      ? stoppedStatusLabel(stopReason, resumable)
+      : runStatusLabel(status ?? 'pending', stopReason)
+  const tone = runStatusTone(status ?? 'pending')
+  const costLabel = run ? runCostLabel(run) : null
+  const startedMs = run?.startedAt ? Date.parse(run.startedAt) : NaN
+  const elapsedMs = isLive && Number.isFinite(startedMs) ? Math.max(0, now - startedMs) : null
+  const durationLabel = elapsedMs ?? run?.durationMs ?? spans?.runDurationMs ?? null
+  const errorText = pickRunError(spans, run)
+  const showFailure =
+    terminalStatus != null && FAILURE_STATUSES.has(terminalStatus) && errorText != null
+  // 没跑成且什么都没留下：失败原因已经把话说完，不再叠一块「没有留下产出」
+  const emptyResult =
+    result?.state === 'ready' &&
+    result.result.final == null &&
+    result.result.deliverables.length === 0
+  const runningLabels = (spans?.spans ?? [])
+    .filter((s) => s.status === 'running')
+    .map((s) => s.nodeLabel || s.nodeId)
+  const doneCount =
+    spans?.spans.filter((s) => s.status === 'done' || s.status === 'cached').length ?? 0
+  const canvasHref = flowId && runId ? runCanvasHref(flowId, runId) : null
+
+  const onCancel = useCallback(async (): Promise<void> => {
+    if (busy) return
+    if (!window.confirm(t('取消这次运行？正在执行的节点会被中止。'))) return
+    setBusy(true)
+    try {
+      await cancelRun(runId)
+      toast.info(t('已请求停止，等待运行收敛…'), 4000)
+    } catch (err) {
+      toast.error(errMsg(err, t('停止失败')), 6000)
+    } finally {
+      setBusy(false)
+    }
+  }, [busy, runId, toast, t])
+
+  const onRerun = useCallback(async (): Promise<void> => {
+    if (busy || !run || !flowId) return
+    setBusy(true)
+    try {
+      const newRunId = await rerunRunWarm(flowId, {
+        input: run.input,
+        directoryId: run.directoryId,
+        warmFromRunId: run.runId,
+      })
+      router.push(runPageHref(newRunId))
+    } catch (err) {
+      toast.error(t('重跑失败：{reason}', { reason: errMsg(err, t('未知错误')) }), 8000)
+      setBusy(false)
+    }
+  }, [busy, run, flowId, router, toast, t])
+
+  const onResume = useCallback(async (): Promise<void> => {
+    if (busy || !run) return
+    setBusy(true)
+    try {
+      const newRunId = await resumeRun(run.runId)
+      toast.info(t('已从断点继续'), 4000)
+      router.push(runPageHref(newRunId))
+    } catch (err) {
+      // 断点已被消费 / 失效：撤掉入口，如实回执
+      setResumable(false)
+      toast.error(t('续跑失败：{reason}', { reason: errMsg(err, t('未知错误')) }), 8000)
+      setBusy(false)
+    }
+  }, [busy, run, router, toast, t])
+
+  if (metaState === 'missing') {
+    return (
+      <PageShell>
+        <div className="empty-state rd-empty" data-testid="run-detail-missing">
+          <div className="h">{t('找不到这次运行')}</div>
+          <div className="d">{t('它可能已被删除，或链接不对。')}</div>
+          <Link href="/runs" className="btn btn-secondary btn-sm">
+            {t('去运行页')}
+          </Link>
+        </div>
+      </PageShell>
+    )
+  }
+
+  return (
+    <PageShell>
+      <div
+        className="rd"
+        data-testid="run-detail"
+        data-run-id={runId}
+        data-status={status ?? 'unknown'}
+        data-meta={metaState}
+      >
+        <header className="rd-head">
+          <div className="rd-head-main">
+            <Link href="/runs" className="rd-back" aria-label={t('回到运行页')}>
+              <Icon name="chevronLeft" className="ic-12" aria-hidden="true" />
+              {t('运行页')}
+            </Link>
+            <h1 className="rd-title" data-testid="run-detail-title">
+              {run ? (run.flowName ?? t('（已删除的 Flow）')) : t('运行')}
+            </h1>
+            <span
+              className={`runs-status rd-status runs-st-${tone}`}
+              data-testid="run-detail-status"
+            >
+              <span className={`runs-dot${isLive ? ' breathe' : ''}`} aria-hidden="true" />
+              {statusLabel}
+            </span>
+          </div>
+          <div className="rd-meta tnum">
+            {run ? (
+              <>
+                <span>{runSourceLabel(run.source)}</span>
+                <span title={run.startedAt ?? run.createdAt}>
+                  {formatDateTime(run.startedAt ?? run.createdAt)}
+                </span>
+              </>
+            ) : null}
+            {durationLabel != null ? <span>{formatDuration(durationLabel)}</span> : null}
+            {costLabel ? (
+              <span title={costLabel.unpriced ? t('有 token 用量但单价未知') : undefined}>
+                {costLabel.unpriced ? t(costLabel.text) : costLabel.text}
+              </span>
+            ) : null}
+          </div>
+          <div className="rd-actions">
+            {canvasHref ? (
+              <Link
+                className="btn btn-ghost btn-sm"
+                href={canvasHref}
+                data-testid="run-detail-canvas"
+              >
+                {t('查看是怎么做的')}
+              </Link>
+            ) : null}
+            {isLive || isAwaiting ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={busy}
+                onClick={() => void onCancel()}
+                data-testid="run-detail-cancel"
+              >
+                <Icon name="stop" className="ic-12" aria-hidden="true" />
+                {t('停止')}
+              </button>
+            ) : null}
+            {terminalStatus ? (
+              <>
+                {resumable && flowId ? (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={busy}
+                    onClick={() => void onResume()}
+                    data-testid="run-detail-resume"
+                  >
+                    {t('从这里继续')}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busy || !flowId}
+                  title={t('同样的输入再跑一遍；没变的节点直接复用上次的结果')}
+                  onClick={() => void onRerun()}
+                  data-testid="run-detail-rerun"
+                >
+                  {busy ? t('提交中…') : t('再跑一次')}
+                </button>
+              </>
+            ) : null}
+          </div>
+        </header>
+
+        {shouldShowInput(run?.input, run?.flowName ?? null) ? (
+          <div className="rd-ask" data-testid="run-detail-input">
+            <div className="rd-ask-label">{t('这次给的输入')}</div>
+            <pre className="rd-ask-text">{run?.input}</pre>
+          </div>
+        ) : null}
+
+        {isAwaiting ? (
+          <div className="rd-banner" role="status" data-testid="run-detail-awaiting">
+            <Icon name="info" className="ic-14" aria-hidden="true" />
+            <span>{t('流程在等你的输入——到画布里应答，它会接着跑。')}</span>
+            {canvasHref ? (
+              <Link className="btn btn-primary btn-sm" href={canvasHref}>
+                {t('去应答')}
+              </Link>
+            ) : null}
+          </div>
+        ) : null}
+
+        {metaState === 'error' && !spans?.ok ? (
+          <div className="rd-banner rd-banner-danger" role="alert">
+            <Icon name="alertCircle" className="ic-14" aria-hidden="true" />
+            <span>{t('这次运行读不出来——网关可能暂时不可用。')}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setMetaState('loading')
+                setMetaTick((n) => n + 1)
+              }}
+            >
+              {t('刷新')}
+            </button>
+          </div>
+        ) : null}
+
+        {!terminalStatus ? (
+          <section className="rd-live" aria-label={t('运行过程')}>
+            <div className="rd-live-head">
+              <span className="rd-pulse" aria-hidden="true" />
+              {runningLabels.length > 0 ? (
+                <span data-testid="run-detail-running-nodes">
+                  {t('正在跑：{nodes}', { nodes: runningLabels.join('、') })}
+                </span>
+              ) : (
+                <span>{t('正在启动，等第一个节点开始…')}</span>
+              )}
+              {doneCount > 0 ? (
+                <span className="muted">{t('已完成 {n} 个节点', { n: doneCount })}</span>
+              ) : null}
+            </div>
+            {sections.length > 0 ? (
+              <RunTerminal sections={sections} running ariaLabel={t('运行过程')} />
+            ) : (
+              <div className="rd-wait muted">
+                {t('还没有输出——节点一开始工作，这里就会滚动显示。')}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {pollFailed && !terminalStatus ? (
+          <div className="rd-banner rd-banner-danger" role="alert">
+            <Icon name="alertCircle" className="ic-14" aria-hidden="true" />
+            <span>{t('过程读取失败——运行可能还在后台跑。')}</span>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                failStreak.current = 0
+                setPollFailed(false)
+                setPolling(true)
+              }}
+            >
+              {t('重试')}
+            </button>
+          </div>
+        ) : null}
+
+        {terminalStatus ? (
+          <div className="rd-settled" data-testid="run-detail-settled">
+            {showFailure ? (
+              <div className="rd-error" role="alert" data-testid="run-detail-error">
+                <div className="rd-error-head">
+                  <Icon name="alertCircle" className="ic-14" aria-hidden="true" />
+                  {terminalStatus === 'partial_success'
+                    ? t('有节点没跑成，其余产出如下')
+                    : terminalStatus === 'budget_exceeded'
+                      ? t('花费超出这次运行的预算，已停机')
+                      : t('运行没跑成')}
+                </div>
+                <pre className="rd-error-text">{errorText}</pre>
+                {canvasHref ? (
+                  <div className="rd-error-hint muted">
+                    {t('是哪个节点出的问题，在「查看是怎么做的」里能看到。')}
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+            {result && !(showFailure && emptyResult) ? (
+              <div className="rd-result">
+                <RunResultDetail
+                  loaded={result}
+                  flowId={flowId}
+                  flowName={run?.flowName ?? null}
+                  runId={runId}
+                  hideOpenLink
+                  markdown
+                />
+              </div>
+            ) : null}
+            <details className="rd-process" data-testid="run-detail-process">
+              <summary className="rd-process-summary">
+                <Icon name="chevronRight" className="ic-12 rd-process-chevron" aria-hidden="true" />
+                <span>{t('查看过程')}</span>
+                {sections.length > 0 ? (
+                  <span className="rd-process-meta muted">
+                    {t('{n} 个节点', { n: sections.length })}
+                    {durationLabel != null ? ` · ${formatDuration(durationLabel)}` : ''}
+                  </span>
+                ) : null}
+              </summary>
+              <div className="rd-process-body">
+                {sections.length > 0 ? (
+                  <RunTerminal sections={sections} ariaLabel={t('运行过程')} />
+                ) : (
+                  <p className="muted rd-process-empty">{t('没有留下过程记录')}</p>
+                )}
+              </div>
+            </details>
+            {flowGone ? (
+              <p className="rd-note muted">
+                {t('这个流程已经被删除——产出还在，但没法再跑或查看过程。')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    </PageShell>
+  )
+}
+
+export default RunDetail

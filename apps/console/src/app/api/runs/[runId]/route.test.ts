@@ -2,7 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest'
 import { NextRequest } from 'next/server'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { DELETE } from './route'
+import { DELETE, GET } from './route'
 import { GET as getResult } from './result/route'
 
 /**
@@ -96,6 +96,24 @@ describe('/api/runs/[runId] 代理', () => {
     expect(res.status).toBe(200)
     expect(((await res.json()) as { data: unknown }).data).toEqual(data)
     expect(seen).toEqual(['GET /api/v1/runs/run-9/result'])
+  })
+
+  it('GET：打到 /api/v1/runs/:id（运行现场页的元信息），行原样透传；404 透传', async () => {
+    const seen: string[] = []
+    const data = { runId: 'run-9', flowId: 'flow-1', flowName: 'Alpha', status: 'completed' }
+    await withStub((req, res) => {
+      seen.push(`${req.method} ${req.url}`)
+      reply(res, 200, { success: true, data })
+    })
+    const res = await GET(new NextRequest('http://localhost/api/runs/run-9'), ctx('run-9'))
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as { data: unknown }).data).toEqual(data)
+    expect(seen).toEqual(['GET /api/v1/runs/run-9'])
+
+    await withStub((_req, res) => reply(res, 404, { success: false, error: 'run not found' }))
+    const missing = await GET(new NextRequest('http://localhost/api/runs/run-404'), ctx('run-404'))
+    expect(missing.status).toBe(404)
+    expect(((await missing.json()) as { success: boolean }).success).toBe(false)
   })
 
   it('网关不可达 → 502（信封，不是裸文本）', async () => {

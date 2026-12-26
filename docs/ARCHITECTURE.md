@@ -11,7 +11,7 @@
 ```
 console (Next.js App Router, :3000)
    │  /api/* BFF 直转发网关（gateway URL 只在服务端，单源 lib/gateway-proxy）
-   │  自研 Canvas Kit 画布（flow-canvas/）· 运行中心 /runs · 智能体工厂
+   │  自研 Canvas Kit 画布（flow-canvas/）· 运行中心 /runs · 运行现场页 /runs/:runId · 智能体工厂
    ▼
 gateway (Hono, :8080)                    装配一切：路由/执行/持久化/触发源
    │  routes/ HTTP 关注点 + repositories/ 表访问单源
@@ -64,6 +64,8 @@ Webhook（routes/webhooks.ts） ─┘      → 执行引擎（异步，立即�
   `usage_events.cost` 自网关本地日历窗口起算；超限回 402 `budget_exceeded`（手动 / 续跑 /
   应答三处入口，试运行豁免）。只拦新的起跑，在途不受影响；读库出错放行。调度器被拒记
   `skipped_budget`。
+- **运行现场页的读源（2026-12-26）**：`GET /runs/:runId`（一条运行的元信息，与列表行同一份
+  映射 `toRunItemDto`；**注册在全部静态 GET 之后**——Hono 按注册顺序匹配）。
 - **运行记录删除（2026-12-26）**：`DELETE /runs/:runId`（在途 409）、`DELETE /runs/orphans`
   （已删流程留下的记录）、`DELETE /workflows/:id?deleteRuns=1`（级联删已收尾的运行）。删序
   单源 `retention.ts` 的 `deleteRunsByIds`；`usage_events` 与 `audit_log` 永不删。
@@ -141,6 +143,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | **模板中心**（流程页「从模板开始」） | 静态图：11 个通用内置（含案例模板 `case-weekly-deliverable`）+ 9 个团队剧本（`category: team`）+ 用户另存的模板；实例化时按人格名重绑（复用已启用 → 库内自动启用 → 缺失降级 LLM 节点） | 开箱即用的成熟剧本 |
 | **智能体工厂** `/factory` | 圈人 + 任务 → LLM 产出协作方案（stages 引用 roster 短键）→ `compilePlanToFlow` 确定性编译 → 带反馈反复优化 | 专属协作流水线 |
 | **画布** | 手画，或工具栏「一句话生成」（`flow-generator.ts`，LLM 画图 + 一轮修复） | 任意流程起稿 |
+| **一句话生成**（首页工具栏 / 空态 Hero） | 说需求 → `flow-generator.ts` 生成 → 落库 → **用这句话当输入直接起跑** → 运行现场页 `/runs/:runId`（起跑被拒回画布并说明原因；「只生成，先看画布」保留旧路径） | 要结果，不要先学画图 |
 
 共用件（2026-11-29 收敛，此前三处各写一份）：
 `lib/structured-llm.ts`（结构化 LLM 调用 + 修复循环）、`lib/persona-roster.ts`（成员
@@ -157,6 +160,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | 结果面板 | `components/canvas/canvas-results-panel.tsx` | 摘要/终端/轨迹三视图 + 产出清单 |
 | 轨迹投影 + 视图 | `lib/run-trace-model.ts` + `canvas/canvas-trace-view.tsx` | 帧流/spans → 统一 `RunTraceModel`；节点泳道甘特/事件台账/Inspector |
 | 运行中心 | `components/runs-view.tsx` + `runs-result-detail.tsx` + `lib/runs.ts` + `lib/use-run-activity.ts` | 跨流程运行列表：状态分组/来源/流程筛选、加载更多、行内动作（含删除已收尾的运行、页首清除已删流程的记录）；行首展开钮行内看产出（终稿 + 按节点折叠的产出清单，`GET /api/v1/runs/:id/result`，按需取、取过即缓存）；`use-run-activity` 是页面级单例 store（一个 `/runs/stats` 轮询 + 一个 WS 通配订阅，侧栏角标与运行页共用） |
+| 运行现场页 | `components/run-detail.tsx` + `markdown-view.tsx` + `lib/runs.ts`（`startRun` / `fetchRunItem` / `runPageHref`） | `/runs/:runId`：说需求 → 直接出结果的落点。运行中直播终端 + 停止；结束后失败原因 → 终稿（按 Markdown 渲染，零依赖、不走 innerHTML）→ 产出清单 → 折叠的过程；再跑一次（暖缓存）/ 断点可续时「从这里继续」/「查看是怎么做的」回画布旁观。数据三条线：单行元信息、node-spans 轮询（终态判据 + 回放源）、SSE 直播 |
 | 智能体工厂 | `components/agent-factory/` + `lib/agent-factory-plan.ts` | 指挥台（阵容 / 名单池 / 方案）；纯逻辑下沉 lib 并单测 |
 | 模板库 | `components/flow-template-gallery.tsx` | 模板库（分类筛选含团队）/ 我的模板 |
 | 设置 | `components/settings-view.tsx` | LLM Provider / CLI 运行时 / 项目目录 / 通知 / 用量与成本（含花费上限）/ 审计 / 规划中 |

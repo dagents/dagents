@@ -3,17 +3,28 @@
 /**
  * GenerateFlowDialog — 「一句话生成」对话框（PRD F7）。
  *
- * 与聊天 @workflow 共用同一后端管线（gateway flow-generator.ts：CLI 优先/
- * HTTP 兜底 → 拓扑校验 → 一轮修复 → 显式失败），这里是 console 原生入口：
- * 首页 / Flows 工具栏 / 任何需要「描述→画布」的地方。BFF
- * （/api/flow-generator）透传 gateway 的 canonical flowData（customNode +
+ * 与画布共用同一后端管线（gateway flow-generator.ts：CLI 优先/HTTP 兜底 →
+ * 拓扑校验 → 一轮修复 → 显式失败）。2026-12-26 起这里是「说需求 → 直接出
+ * 结果」的入口：生成 → 落库 → **用这句话当输入直接起跑** → 落到运行现场页
+ * （`/runs/:runId`）。此前三个免画布入口（模板 / 工厂 / 一句话生成）都把人
+ * 摁在画布上——用户要的是结果，画布退为「查看是怎么做的」。
+ *
+ * - 起跑被运行门拒绝（预算 402 / 并发 429 / 权限与拓扑 422…）不吞错：流程
+ *   已经建好，带回画布 `?created=1` 并用 toast 说明没起来的原因；
+ * - 「只生成，先看画布」保留旧路径——想先审流程、改节点再花 token 的人有路可走；
+ * - 工作目录缺省与运行对话框同规则（记忆值 → 清单第一个），选择即记忆。
+ *
+ * BFF（/api/flow-generator）透传 gateway 的 canonical flowData（customNode +
  * data.name），无形状转换（2026-09-05 画布自研化后的契约）。
  */
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
+import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import type { FlowData } from '@dagents/workflow'
+import { type Directory, directoryOptionLabel, fetchDirectories } from '@/lib/directories'
+import { runPageHref, RunStartError, startRun } from '@/lib/runs'
 import '@/styles/dialog.css'
 // flows.css 提供 PX-F06 增强态（.genflow-prompt/.genflow-engine/.genflow-progress/
 // .btn-spinner）；选择器均为 flow 对话框专属类名，无页面级副作用。
@@ -25,12 +36,18 @@ interface GenerateBindings {
   note: string
 }
 
+/** 工作目录的记忆键——与运行对话框 / 画布运行面板共用同一个「运行目录」。 */
+const RUN_DIR_KEY = 'dagents.canvas.runDir'
+
 export interface GenerateFlowDialogProps {
   open: boolean
   onClose: () => void
-  /** 生成成功后的跳转目标（默认画布）。 */
+  /** 流程已落库（调用方据此刷新列表等）。跳转由对话框自己负责——落点取决于
+   *  起跑成没成，调用方不该再推一次路由。 */
   onCreated?: (flowId: string) => void
 }
+
+type Phase = 'idle' | 'generating' | 'starting'
 
 export function GenerateFlowDialog({
   open,
@@ -39,9 +56,12 @@ export function GenerateFlowDialog({
 }: GenerateFlowDialogProps): React.ReactElement | null {
   const router = useRouter()
   const { t } = useI18n()
+  const toast = useToast()
   const [question, setQuestion] = useState('')
-  const [generating, setGenerating] = useState(false)
+  const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
+  const [directories, setDirectories] = useState<Directory[]>([])
+  const [dirId, setDirId] = useState('')
   // PX-F06：生成中步骤文案轮换（每 2.6s），等待期对话框内始终有动的东西
   const [stepIdx, setStepIdx] = useState(0)
   const stepTimer = useRef<number>(0)
@@ -57,10 +77,51 @@ export function GenerateFlowDialog({
     if (!open) {
       setQuestion('')
       setError(null)
-      setGenerating(false)
+      setPhase('idle')
       setStepIdx(0)
     }
   }, [open])
+
+  // 工作目录：首次打开时拉清单；缺省 = 记忆值（还在清单里），否则清单第一个。
+  useEffect(() => {
+    if (!open || directories.length > 0) return
+    let cancelled = false
+    void (async () => {
+      try {
+        const dirs = await fetchDirectories()
+        if (cancelled) return
+        setDirectories(dirs)
+        let remembered: string | null = null
+        try {
+          remembered = window.localStorage.getItem(RUN_DIR_KEY)
+        } catch {
+          /* 私隐模式等场景忽略 */
+        }
+        setDirId(
+          remembered && dirs.some((d) => d.id === remembered)
+            ? remembered
+            : (dirs[0]?.id ?? ''),
+        )
+      } catch {
+        // 目录清单拉不到 → 不带目录起跑（Agent 在网关目录运行），不拦着生成
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, directories.length])
+
+  const selectDir = (id: string): void => {
+    setDirId(id)
+    try {
+      window.localStorage.setItem(RUN_DIR_KEY, id)
+    } catch {
+      /* 记不住不影响本次运行 */
+    }
+  }
+
+  const generating = phase === 'generating'
+  const busy = phase !== 'idle'
 
   useEffect(() => {
     if (!generating) return
@@ -80,26 +141,27 @@ export function GenerateFlowDialog({
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && !generating) onClose()
+      if (e.key === 'Escape' && !busy) onClose()
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [open, onClose, generating])
+  }, [open, onClose, busy])
 
   if (!open) return null
 
-  const canSubmit = question.trim().length > 0 && !generating
+  const canSubmit = question.trim().length > 0 && !busy
 
-  const handleSubmit = async (): Promise<void> => {
+  const handleSubmit = async (runNow: boolean): Promise<void> => {
     if (!canSubmit) return
-    setGenerating(true)
+    const sentence = question.trim()
+    setPhase('generating')
     setError(null)
     try {
       // ① 生成（BFF → gateway 统一管线；失败显式抛出，无静默兜底）
       const res = await fetch('/api/flow-generator', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ question: question.trim() }),
+        body: JSON.stringify({ question: sentence }),
       })
       const json = (await res.json()) as
         | { success?: false; error?: string; message?: string }
@@ -116,7 +178,7 @@ export function GenerateFlowDialog({
         throw new Error(t('未生成有效的流程节点，请换一种描述重试'))
       }
 
-      // ② 落库 + 直达画布
+      // ② 落库
       // FR-13：bindings 写进 flow 描述 —— 列表/画布长期可见「生成的流将以
       // 什么档位跑」，不止 toast 一闪而过。
       const bindingsNote = json.data.bindings
@@ -126,7 +188,7 @@ export function GenerateFlowDialog({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          name: question.trim().slice(0, 60),
+          name: sentence.slice(0, 60),
           description: bindingsNote || undefined,
           flowData,
         }),
@@ -141,18 +203,47 @@ export function GenerateFlowDialog({
       }
       const flowId = createJson.data.flow.id
       onClose()
-      if (onCreated) onCreated(flowId)
-      else router.push(`/workflows/${flowId}/canvas`)
+      onCreated?.(flowId)
+
+      // ③ 直接起跑：这句话就是本次运行的输入。被运行门拒绝不算失败——流程已经
+      // 建好，回画布并把原因说清楚（此前任何免画布入口都没有「直接出结果」的路）。
+      let runId: string | null = null
+      let startFailure: string | null = null
+      if (runNow) {
+        setPhase('starting')
+        try {
+          runId = await startRun(flowId, { input: sentence, directoryId: dirId })
+        } catch (err) {
+          startFailure =
+            err instanceof RunStartError
+              ? err.reason
+              : err instanceof Error
+                ? err.message
+                : String(err)
+        }
+      }
+      if (runId) {
+        router.push(runPageHref(runId))
+        return
+      }
+      if (startFailure) {
+        toast.warning(
+          t('流程已生成，但没能自动起跑：{reason} —— 已带你到画布，可调整后手动运行', {
+            reason: startFailure,
+          }),
+          8000,
+        )
+      }
+      router.push(`/workflows/${flowId}/canvas?created=1`)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setGenerating(false)
+      setPhase('idle')
     }
   }
 
   return (
     <>
-      <div className="drawer-backdrop open" onClick={generating ? undefined : onClose} aria-hidden="true" />
+      <div className="drawer-backdrop open" onClick={busy ? undefined : onClose} aria-hidden="true" />
       <div className="modal-dialog open" role="dialog" aria-modal="true" aria-label={t('一句话生成工作流')}>
         <div className="modal-head">
           <h2 className="modal-title">{t('一句话生成工作流')}</h2>
@@ -161,7 +252,7 @@ export function GenerateFlowDialog({
             className="icon-btn"
             aria-label={t('关闭')}
             onClick={onClose}
-            disabled={generating}
+            disabled={busy}
           >
             <Icon name="close" />
           </button>
@@ -169,7 +260,7 @@ export function GenerateFlowDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void handleSubmit()
+            void handleSubmit(true)
           }}
         >
           <div className="modal-body">
@@ -181,24 +272,47 @@ export function GenerateFlowDialog({
                   className="textarea genflow-prompt"
                   value={question}
                   onChange={(e) => setQuestion(e.target.value)}
-                  placeholder={t('例如：claude a 做需求规划，claude b 做开发，最后审查')}
+                  placeholder={t('例如：调研三个竞品的定价策略，给我一份对比报告')}
                   rows={4}
                   maxLength={500}
                   autoFocus
-                  disabled={generating}
+                  disabled={busy}
                 />
-                {/* 引擎管线说明为次级行（本入口固定 CLI 优先 + 自动兜底，无选择器） */}
+                {/* 说清楚按下去会发生什么（这句话同时是首次运行的输入） */}
                 <div className="genflow-engine">
                   <Icon name="bot" style={{ width: 13, height: 13 }} />
-                  {t('CLI 优先执行 · 自动拓扑校验 · 失败显式报错')}
+                  {t('生成后直接用这句话跑一次，带你到运行现场看结果')}
                 </div>
               </div>
             </div>
+            {directories.length > 0 ? (
+              <div className="form-section">
+                <div className="form-section-label">{t('项目目录')}</div>
+                <div className="field">
+                  <select
+                    className="input"
+                    aria-label={t('项目目录')}
+                    value={dirId}
+                    disabled={busy}
+                    onChange={(e) => selectDir(e.target.value)}
+                    data-testid="genflow-directory"
+                  >
+                    {directories.map((d) => (
+                      <option key={d.id} value={d.id} title={d.path}>
+                        {directoryOptionLabel(d)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ) : null}
             {/* 生成中动态进度（PX-F06）：呼吸点 + 步骤文案轮换，不许死白屏 */}
-            {generating ? (
+            {busy ? (
               <div className="genflow-progress" role="status" aria-live="polite">
                 <span className="genflow-dot" aria-hidden="true" />
-                <span>{GEN_STEPS[stepIdx]}</span>
+                <span>
+                  {phase === 'starting' ? t('流程已生成，正在起跑…') : GEN_STEPS[stepIdx]}
+                </span>
               </div>
             ) : null}
             {error ? (
@@ -208,17 +322,27 @@ export function GenerateFlowDialog({
             ) : null}
           </div>
           <div className="modal-foot">
-            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={generating}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>
               {t('取消')}
             </button>
+            {/* 旧路径保留：只生成流程、进画布审一遍再决定跑不跑 */}
+            <button
+              type="button"
+              className="btn btn-ghost"
+              disabled={!canSubmit}
+              onClick={() => void handleSubmit(false)}
+              data-testid="genflow-generate-only"
+            >
+              {t('只生成，先看画布')}
+            </button>
             <button type="submit" className="btn btn-primary" disabled={!canSubmit}>
-              {generating ? (
+              {busy ? (
                 <>
                   <span className="btn-spinner" aria-hidden="true" />
-                  {t('生成中…')}
+                  {phase === 'starting' ? t('正在起跑…') : t('生成中…')}
                 </>
               ) : (
-                t('生成并进入画布')
+                t('生成并运行')
               )}
             </button>
           </div>

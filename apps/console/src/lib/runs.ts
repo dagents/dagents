@@ -336,6 +336,14 @@ export function runCanvasHref(flowId: string, runId: string): string {
   return `/workflows/${encodeURIComponent(flowId)}/canvas?run=${encodeURIComponent(runId)}`
 }
 
+/**
+ * 运行的现场页（`/runs/:runId`，2026-12-26）：说需求 → 直接出结果的落点——
+ * 运行中看直播、结束后看产出；画布旁观（runCanvasHref）是「查看是怎么做的」。
+ */
+export function runPageHref(runId: string): string {
+  return `/runs/${encodeURIComponent(runId)}`
+}
+
 /** 归并两个来源窗口：按创建时间倒序（网关 `ORDER BY created_at DESC` 同序），
  *  同刻并列按 runId 倒序 —— 归并结果不依赖请求返回的先后。 */
 export function mergeRunsNewestFirst(rows: readonly RunItem[]): RunItem[] {
@@ -679,21 +687,15 @@ export async function rerunRunWarm(
   makeId: () => string = () => crypto.randomUUID(),
 ): Promise<string> {
   const clientRunId = makeId()
-  const res = await fetch(`/api/workflows/${encodeURIComponent(flowId)}/run?async=1`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-run-id': clientRunId },
-    cache: 'no-store',
-    body: JSON.stringify({
+  const { res, body } = await postRunStart(
+    flowId,
+    {
       ...(opts.input?.trim() ? { input: opts.input.trim() } : {}),
       ...(opts.directoryId ? { directoryId: opts.directoryId } : {}),
       warmFromRunId: opts.warmFromRunId,
-    }),
-  })
-  const body = (await res.json().catch(() => null)) as {
-    success?: boolean
-    error?: string
-    data?: { runId?: string }
-  } | null
+    },
+    clientRunId,
+  )
   if (!res.ok || !body?.success) {
     throw new ApiError(
       `run rerun failed (${res.status})${body?.error ? `: ${body.error}` : ''}`,
@@ -701,4 +703,88 @@ export async function rerunRunWarm(
     )
   }
   return body.data?.runId ?? res.headers.get('x-run-id') ?? clientRunId
+}
+
+/** 起跑请求的信封：成功 `{ success, data: { runId } }`；被拒 `{ success, error, code? }`。 */
+interface RunStartEnvelope {
+  success?: boolean
+  error?: string
+  /** 运行门的机器可读码（如 budget_exceeded）；没有则缺席。 */
+  code?: string
+  data?: { runId?: string }
+}
+
+/** 起跑请求（`?async=1` + 预生成 `x-run-id`）——startRun 与 rerunRunWarm 同一形态。 */
+async function postRunStart(
+  flowId: string,
+  body: Record<string, string>,
+  clientRunId: string,
+): Promise<{ res: Response; body: RunStartEnvelope | null }> {
+  const res = await fetch(`/api/workflows/${encodeURIComponent(flowId)}/run?async=1`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-run-id': clientRunId },
+    cache: 'no-store',
+    body: JSON.stringify(body),
+  })
+  return { res, body: (await res.json().catch(() => null)) as RunStartEnvelope | null }
+}
+
+/**
+ * 起跑被拒：`reason` 是给用户看的原因（网关 error 原文），`code` 是运行门的
+ * 机器可读码（如 budget_exceeded；没有则 null），`status` 是 HTTP 状态码。
+ */
+export class RunStartError extends ApiError {
+  readonly reason: string
+  readonly code: string | null
+  constructor(message: string, status: number, reason: string, code: string | null) {
+    super(message, status)
+    this.name = 'RunStartError'
+    this.reason = reason
+    this.code = code
+  }
+}
+
+/**
+ * 起跑一次运行（异步模式：网关先落一行、后台执行、立即回 runId）。被运行门
+ * 拒绝（预算 402 / 并发闸 429 / 权限与拓扑 422…）抛 `RunStartError`——调用方
+ * 据此决定回退到哪、怎么向用户解释（一句话生成的「没起来就退回画布」）。
+ */
+export async function startRun(
+  flowId: string,
+  opts: { input?: string | null; directoryId?: string | null },
+  makeId: () => string = () => crypto.randomUUID(),
+): Promise<string> {
+  const clientRunId = makeId()
+  const { res, body } = await postRunStart(
+    flowId,
+    {
+      ...(opts.input?.trim() ? { input: opts.input.trim() } : {}),
+      ...(opts.directoryId ? { directoryId: opts.directoryId } : {}),
+    },
+    clientRunId,
+  )
+  if (!res.ok || !body?.success) {
+    const reason = body?.error ?? `HTTP ${res.status}`
+    throw new RunStartError(
+      `run start failed (${res.status}): ${reason}`,
+      res.status,
+      reason,
+      body?.code ?? null,
+    )
+  }
+  return body.data?.runId ?? res.headers.get('x-run-id') ?? clientRunId
+}
+
+// ── 单行读取（运行现场页，2026-12-26） ────────────────────────────────────
+
+/** 一条运行的元信息（与运行页列表行同一形状）；不存在 → ApiError(404)。 */
+export async function fetchRunItem(runId: string, signal?: AbortSignal): Promise<RunItem> {
+  const data = await apiFetch<unknown>(
+    `/api/runs/${encodeURIComponent(runId)}`,
+    signal ? { signal } : undefined,
+    'run detail',
+  )
+  const item = normalizeRunItem(data)
+  if (!item) throw new ApiError('run detail failed: malformed row', 200)
+  return item
 }

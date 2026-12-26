@@ -16,6 +16,9 @@
  *   `DELETE /api/v1/runs/orphans`       —— 清除已删流程留下的运行记录。
  * 删除只动执行轨迹（runs / spans / journal / checkpoints）；账单 usage_events
  * 与审计 audit_log 不删——成本历史不因删记录而改写。
+ *
+ * 运行现场页（2026-12-26，说需求 → 直接出结果的落点）另读一条运行的元信息：
+ *   `GET    /api/v1/runs/:runId`        —— 与列表行同一形状的单行。
  */
 import { Hono } from 'hono'
 import { createLogger } from '@dagents/shared'
@@ -24,6 +27,7 @@ import {
   TERMINAL_RUN_STATUSES,
   countOrphanTerminalRuns,
   countRunActivity,
+  getRunHistoryRow,
   getRunResultSource,
   getRunRowStatus,
   listOrphanTerminalRunIds,
@@ -94,6 +98,37 @@ function extractInputFull(input: unknown): string | null {
   return typeof s === 'string' && s.length > 0 ? s.slice(0, 8_000) : null
 }
 
+/** 运行历史行 → 控制台 RunItem。列表与单行读取（运行现场页）同一份映射。 */
+function toRunItemDto(r: RunHistoryRow): Record<string, unknown> {
+  return {
+    runId: r.id,
+    flowId: r.flow_id,
+    flowName: r.flow_name,
+    status: r.status,
+    // 2026-10-07 R10：source 列成为真相源，chat_id 派生退位为混跑窗口
+    // 兜底（迁移 1720000106000 已一次性回填存量行）。
+    source: r.source ?? (r.chat_id ? 'chat' : 'canvas'),
+    startedAt: r.started_at,
+    finishedAt: r.finished_at,
+    durationMs: r.duration_ms,
+    inputPreview: extractInputPreview(r.input),
+    input: extractInputFull(r.input),
+    error: r.first_error,
+    directoryId: r.directory_id ?? null,
+    createdAt: r.created_at,
+    // 谱系（2026-10-04）：断点续跑/应答回流的母 run id——无 = 根运行。
+    resumedFromRunId: r.resumed_from_run_id ?? null,
+    // 中止/失败来源（R3 五值词表；运行页据此区分「用户取消」与「网关重启中断」）。
+    stopReason: r.stop_reason ?? null,
+    // 账单（案例盈利轮）：本 run 的成本 / 是否全部计价 / token 合计。
+    // cost=null = 没有记账行（试运行 / 纯本地节点）；priced=false = 有
+    // token 但单价未知（界面标「未计价」，不冒充 $0）。
+    cost: r.cost ?? null,
+    priced: r.priced ?? null,
+    tokens: r.tokens ?? null,
+  }
+}
+
 runsRoutes.get('/', async (c) => {
   const limitRaw = Number(c.req.query('limit') ?? 50)
   const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(1, Math.floor(limitRaw)), 200) : 50
@@ -127,33 +162,7 @@ runsRoutes.get('/', async (c) => {
     // 放在信封的兄弟字段上。
     return c.json({
       success: true,
-      data: records.map((r) => ({
-        runId: r.id,
-        flowId: r.flow_id,
-        flowName: r.flow_name,
-        status: r.status,
-        // 2026-10-07 R10：source 列成为真相源，chat_id 派生退位为混跑窗口
-        // 兜底（迁移 1720000106000 已一次性回填存量行）。
-        source: r.source ?? (r.chat_id ? 'chat' : 'canvas'),
-        startedAt: r.started_at,
-        finishedAt: r.finished_at,
-        durationMs: r.duration_ms,
-        inputPreview: extractInputPreview(r.input),
-        input: extractInputFull(r.input),
-        error: r.first_error,
-        directoryId: r.directory_id ?? null,
-        createdAt: r.created_at,
-        // 谱系（2026-10-04）：断点续跑/应答回流的母 run id——无 = 根运行。
-        resumedFromRunId: r.resumed_from_run_id ?? null,
-        // 中止/失败来源（R3 五值词表；运行页据此区分「用户取消」与「网关重启中断」）。
-        stopReason: r.stop_reason ?? null,
-        // 账单（案例盈利轮）：本 run 的成本 / 是否全部计价 / token 合计。
-        // cost=null = 没有记账行（试运行 / 纯本地节点）；priced=false = 有
-        // token 但单价未知（界面标「未计价」，不冒充 $0）。
-        cost: r.cost ?? null,
-        priced: r.priced ?? null,
-        tokens: r.tokens ?? null,
-      })),
+      data: records.map(toRunItemDto),
       offset,
       // 返回条数等于 limit 时可能还有下一页（「加载更多」据此决定是否继续）。
       hasMore: records.length === limit,
@@ -386,5 +395,30 @@ runsRoutes.post('/summary', async (c) => {
       error: err instanceof Error ? err.message : String(err),
     })
     return fail(c, 500, '运行摘要查询失败')
+  }
+})
+
+// ── 单行读取（运行现场页，2026-12-26） ────────────────────────────────────
+
+/**
+ * GET /:runId —— 一条运行的元信息（与列表行同一形状）：运行现场页
+ * （console `/runs/:runId`）据此写「问的是什么、跑成没跑成、花了多少」。
+ *
+ * 必须注册在全部静态 GET 路径**之后**：Hono 按注册顺序匹配，`/:runId` 若
+ * 排在 `/stats` 前面，侧栏水位会被读成「invalid run id」。
+ */
+runsRoutes.get('/:runId', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  try {
+    const row = await getRunHistoryRow(runId)
+    if (!row) return fail(c, 404, 'run not found', { runId })
+    return ok(c, toRunItemDto(row))
+  } catch (err) {
+    log.error('run detail query failed', {
+      runId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '运行读取失败')
   }
 })

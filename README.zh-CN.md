@@ -7,7 +7,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 
-Dagents 协调你的本地 CLI agent（`claude`、`openclaw`）：可视化 DAG 画布编排并行工作流、逐节点流式旁观执行过程、一句话编译成多 Agent 流程，以及后台工作流 —— 定时调度、入站 Webhook 与运行中心。**起步不需要 API Key —— 本地 CLI 就是执行引擎，数据不离开你的机器。**
+Dagents 协调你的本地 CLI agent（`claude`、`openclaw`）：可视化 DAG 画布编排并行工作流、逐节点流式旁观执行过程、一句话说出需求直接跑出结果，以及后台工作流 —— 定时调度、入站 Webhook 与运行中心。**起步不需要 API Key —— 本地 CLI 就是执行引擎，数据不离开你的机器。**
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
 
@@ -50,7 +50,7 @@ Dagents 也有桌面版（Electron）：由它来启动并看管 gateway、conso
 - **Workflow-First 工作台** —— 首页 `/` 就是 Flows 工作台：流程卡片 + 运行历史 + 一键带输入运行；画布在 `/workflows/[id]/canvas` —— 10 节点 DAG 引擎：并行波次、条件路由、循环、人机协同（React Flow）。
 - **执行过程看得见** —— 节点徽章实时刷新（旋转 → 绿勾/红叉）、连线随进度点亮、运行面板逐节点流式输出正文；每次运行都有旁观直链（`canvas?run=<id>`），随时回看。
 - **后台工作流** —— 给任意流程配 cron 定时或入站 Webhook；无人值守的起跑与手动运行走同一道门（权限预检 / 拓扑预检 / 并发闸）。`/runs` 运行中心跨流程列出每次运行并实时刷新，侧栏显示运行中的数量。
-- **三种方式组建智能体团队** —— 挑一条现成模板（11 个通用 + 9 个团队剧本）、让智能体工厂为你圈选的智能体设计协作方案，或者自己画；画布工具栏的一句话生成可把一句描述编译成流程。
+- **三种方式组建智能体团队** —— 挑一条现成模板（11 个通用 + 9 个团队剧本）、让智能体工厂为你圈选的智能体设计协作方案，或者自己画。**一句话生成**更进一步 —— 说出你要什么，它生成流程、直接跑一次，把你带到结果页（想先审流程，可以只生成不跑）。
 - **Agent 人格库** —— 文件系统挂载任意 [agency-agents](https://github.com/msitarzewski/agency-agents) 类人格库（270+ 专家人格），按需启用、drift 三态同步上游；库里只装「已启用」的，天然不爆。
 - **流程模板中心** —— 内置模板（通用 + 团队）与画布「另存为模板」；实例化按 personaName 重绑人格，缺的自动降级 LLM 节点，模板永远可跑。
 - **本地优先、隐私为王** —— Postgres 在本机，无遥测、无账号、不回传。LLM API Key 落库加密（AES-256-GCM）。

@@ -232,10 +232,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
    *  the canvas watch view (`?run=`) so the user sees live progress. 异步模式
    *  （?async=1）：网关先落一行 running、后台执行、**立即**返回 runId ——
    *  同步等待会把 HTTP 响应压到整个流程跑完（CLI Agent 动辄几分钟），
-   *  期间页面无跳转无进度，用户感知「点了没反应」。一次运行一个家：
-   *  发起落点与历史行一致，都是画布旁观（2026-08-30 三方
-   *  协商 —— 详情页退役）。输入作为 `{{$start.input}}` 传入；directoryId
-   *  决定 CLI Agent 的工作目录。Failures land in the top banner. */
+   *  期间页面无跳转无进度，用户感知「点了没反应」。落点是画布旁观
+   *  （2026-08-30：详情页退役）——在流程卡片上点「运行」的人正在搭流程，要看
+   *  节点与连线；要结果不要流程图的人走「一句话生成」，落到运行现场页
+   *  `/runs/:runId`（generate-flow-dialog，2026-12-26）。输入作为
+   *  `{{$start.input}}` 传入；directoryId 决定 CLI Agent 的工作目录。
+   *  Failures land in the top banner. */
   const runFlow = useCallback(async (
     flowId: string,
     input: string,
@@ -449,8 +451,9 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
 
   return (
     <PageShell fullBleed>
-      {/* LIST page（2026-08-30 三方协商后为唯一形态：详情页退役，一次运行
-          一个家 = 画布旁观 —— 发起运行/历史行统一跳 ?run=）。 */}
+      {/* LIST page（2026-08-30 三方协商后为唯一形态：详情页退役，发起运行 /
+          历史行统一跳画布旁观 ?run=。2026-12-26 起另有运行现场页 /runs/:runId
+          ——「说需求 → 直接出结果」的落点，见 generate-flow-dialog）。 */}
       <div className="flow-list-page active">
         {/* 首次运行环境自检（2026-09-18）：CLI/Provider 皆无时提前亮黄牌 ——
             「零配置基线」的前提是本机至少有一样；就绪时不渲染。 */}
@@ -839,10 +842,10 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
       <GenerateFlowDialog
         open={generateOpen}
         onClose={() => setGenerateOpen(false)}
-        onCreated={(flowId) => {
+        onCreated={() => {
+          // 新流程进列表（运行摘要随 flow 集合变化重拉）；落点由对话框决定
+          // ——起跑成功去运行现场页，没起来回画布。
           setReloadListTick((n) => n + 1)
-          // 与模板库 / 工厂同一落点：带首跑提示标记
-          router.push(`/workflows/${flowId}/canvas?created=1`)
         }}
       />
 

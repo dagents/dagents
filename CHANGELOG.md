@@ -6,6 +6,19 @@ All notable changes to Dagents are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **说需求 → 直接出结果：一句话生成后自动起跑，落到运行现场页（2026-12-26，产品走查）** —
+  此前三个免画布入口（模板 / 工厂 / 一句话生成）最后都把人摁在画布上——用户要的是结果，
+  却得先学会读一张图。现在「一句话生成」= 生成 → 落库 → **用这句话当输入直接起跑** → 落到
+  `/runs/:runId`：运行中看直播终端（在跑的节点、已用时、可停止），结束后终稿在上（按
+  Markdown 渲染——标题、列表、表格；全文查看与复制仍是原文）、产出清单居中、「查看过程」
+  折叠在下；再跑一次（同输入 + 暖缓存）、断点可续时「从这里继续」、「查看是怎么做的」回画布
+  旁观。起跑被运行门拒绝（预算 402、并发 429…）不吞错：流程不白建，回画布并说明原因；
+  「只生成，先看画布」保留旧路径。网关新增 `GET /api/v1/runs/:runId`（与列表行同一份映射）。
+  侧栏「运行」在 `/runs/:runId` 上也点亮。新增零依赖的 Markdown 渲染器 `MarkdownView`
+  （解析成 React 元素、不走 innerHTML；危险协议不成链；图片不加载）。
+
 ## [0.3.0] - 2026-12-26
 
 Background workflows + visual orchestration — and runs you can read without opening the canvas.

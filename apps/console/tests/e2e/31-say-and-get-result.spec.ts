@@ -1,0 +1,275 @@
+import { test, expect, type Page } from '@playwright/test'
+import { randomUUID } from 'node:crypto'
+import { createSeedContext, seedFlow, type SeedContext } from './helpers/seed'
+import { directReplyNode, linearFlow } from './helpers/flow-builder'
+
+/**
+ * 说需求 → 直接出结果（2026-12-26，编号 31）。
+ *
+ * 此前三个免画布入口（模板 / 工厂 / 一句话生成）都把人摁在画布上。现在
+ * 「一句话生成」= 生成 → 落库 → 用这句话当输入直接起跑 → 落到运行现场页
+ * `/runs/:runId`。画布退为「查看是怎么做的」。
+ *
+ *   SR-01  一句话生成 → 生成并运行：落到运行现场页，收尾后终稿在上、「查看过程」
+ *          折叠在下；侧栏「运行」在这个子路由上点亮
+ *   SR-02  起跑被运行门拒绝（402 预算）：流程不白建——回画布 ?created=1，toast
+ *          说出原因
+ *   SR-03  「只生成，先看画布」：不起跑，直接进画布
+ *   SR-04  运行现场页的另外两种形态：运行中（在跑的节点 + 停止）、失败（原因）；
+ *          不存在的 id 进「找不到」空态
+ *   SR-05  再跑一次：同输入 + 暖缓存起一条新运行，落到它的现场页
+ *
+ * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
+ * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
+ * 运行中 / 失败两条运行是直接插的 runs 行（与 18-runs-page 同款）。
+ */
+
+const SENTENCE = `调研三个竞品的定价策略，给我一份对比报告 ${Date.now().toString(36)}`
+const FINAL_TEXT = '对比报告：竞品 A 最便宜'
+const GENERATOR_REPLY = {
+  success: true,
+  data: {
+    flowData: linearFlow([directReplyNode('reply', { text: FINAL_TEXT })]),
+    bindings: null,
+  },
+}
+
+let ctx!: SeedContext
+let seededFlowId!: string
+let runningRunId!: string
+let failedRunId!: string
+
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const RUN_PAGE_RE = new RegExp(`/runs/(${UUID})$`)
+/** 画布落点。对话框推的是 `?created=1`（首跑提示条来源，单测钉住）；画布挂载后会把
+ *  这个一次性参数从地址栏清掉——e2e 只断言落在这次生成的流程画布上。 */
+const CANVAS_RE = new RegExp(`/workflows/(${UUID})/canvas(?:\\?.*)?$`)
+
+/** 等这一次「建流程」的响应，返回 flowId。 */
+function waitForFlowCreated(page: Page): Promise<string> {
+  return page
+    .waitForResponse((r) => r.request().method() === 'POST' && /\/api\/workflows$/.test(r.url()))
+    .then(async (res) => {
+      expect(res.ok()).toBe(true)
+      return ((await res.json()) as { data: { flow: { id: string } } }).data.flow.id
+    })
+}
+
+function registerCreatedFlow(flowId: string): void {
+  if (!ctx.flowIds.includes(flowId)) ctx.flowIds.push(flowId)
+}
+
+/** 从当前 URL 取 runId（并登记给 dispose 清理）。 */
+async function runIdOf(page: Page): Promise<string> {
+  await expect(page).toHaveURL(RUN_PAGE_RE, { timeout: 30_000 })
+  const runId = page.url().match(RUN_PAGE_RE)![1]!
+  if (!ctx.runIds.includes(runId)) ctx.runIds.push(runId)
+  return runId
+}
+
+test.describe('说需求 → 直接出结果（SR）', () => {
+  test.beforeAll(async ({ request }) => {
+    ctx = await createSeedContext()
+    seededFlowId = await seedFlow(ctx, request, {
+      name: `e2e-say-result-${Date.now().toString(36)}`,
+      flowData: linearFlow([directReplyNode('reply', { text: FINAL_TEXT })]),
+    })
+    runningRunId = randomUUID()
+    failedRunId = randomUUID()
+    await ctx.db.runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, started_at, source)
+       VALUES ($1::uuid, $2, $3::uuid, 'running', '{"input":"e2e-say-running"}'::jsonb, NOW(), 'canvas')`,
+      [runningRunId, `e2e-say-${runningRunId.slice(0, 8)}`, seededFlowId],
+    )
+    await ctx.db.runQuery(
+      `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, node_type, status, started_at)
+       VALUES ($1::uuid, $2::uuid, 'reply', '撰稿', 'directReplyAgentflow', 'running', NOW())`,
+      [runningRunId, seededFlowId],
+    )
+    await ctx.db.runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                         finished_at, duration_ms, source)
+       VALUES ($1::uuid, $2, $3::uuid, 'failed', '{"input":"e2e-say-failed"}'::jsonb, NULL,
+               NOW() - INTERVAL '40 seconds', NOW() - INTERVAL '39 seconds', 1000, 'canvas')`,
+      [failedRunId, `e2e-say-${failedRunId.slice(0, 8)}`, seededFlowId],
+    )
+    await ctx.db.runQuery(
+      `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, node_type, status, error, started_at)
+       VALUES ($1::uuid, $2::uuid, 'reply', '撰稿', 'directReplyAgentflow', 'failed', 'e2e 节点炸了：boom', NOW())`,
+      [failedRunId, seededFlowId],
+    )
+    ctx.runIds.push(runningRunId, failedRunId)
+  })
+
+  test.afterAll(async () => {
+    await ctx?.dispose()
+  })
+
+  /** 首页打开「一句话生成」并填入这句话（生成器一律走路由桩）。 */
+  async function openGenerateDialog(page: Page): Promise<ReturnType<Page['getByRole']>> {
+    await page.route('**/api/flow-generator', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(GENERATOR_REPLY),
+      }),
+    )
+    await page.goto('/')
+    await page.getByRole('button', { name: '一句话生成' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '一句话生成工作流' })
+    await expect(dialog).toBeVisible({ timeout: 15_000 })
+    await dialog.getByPlaceholder('例如：调研三个竞品的定价策略，给我一份对比报告').fill(SENTENCE)
+    return dialog
+  }
+
+  test('SR-01: 生成并运行 → 落到运行现场页：收尾后终稿在上、过程折叠在下，「运行」点亮', async ({
+    page,
+  }) => {
+    const dialog = await openGenerateDialog(page)
+    const created = waitForFlowCreated(page)
+    await dialog.getByRole('button', { name: '生成并运行' }).click()
+    // 流程是这一次真实建出来的 —— 登记给 dispose（dispose 按 flow 清它的 runs）
+    await registerCreatedFlow(await created)
+
+    await expect(page.getByTestId('run-detail')).toBeVisible({ timeout: 30_000 })
+    const runId = await runIdOf(page)
+    // 标题就是那句话（流程名 = 句子前 60 字）；这句话同时是运行输入
+    await expect(page.getByTestId('run-detail-title')).toHaveText(SENTENCE)
+    // directReply 流程即时收尾：状态翻到已完成，终稿出现
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+    // 输入与流程名是同一句话 → 不重复显示
+    await expect(page.getByTestId('run-detail-input')).toHaveCount(0)
+
+    // 过程默认折叠，摘要带节点数；展开后有终端
+    const process = page.getByTestId('run-detail-process')
+    await expect(process).not.toHaveAttribute('open')
+    await expect(process.locator('.rd-process-summary')).toContainText('查看过程')
+    await process.locator('.rd-process-summary').click()
+    await expect(process.locator('.run-terminal')).toBeVisible()
+
+    // 画布旁观是「查看是怎么做的」，指向这次运行
+    await expect(page.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      new RegExp(`/workflows/${UUID}/canvas\\?run=${runId}$`),
+    )
+    // 运行现场页是「运行」的子路由：侧栏在这里点亮「运行」，不点亮「工作流」
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await expect(nav.getByRole('link', { name: '运行', exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    )
+    await expect(nav.getByRole('link', { name: '工作流', exact: true })).not.toHaveAttribute(
+      'aria-current',
+    )
+  })
+
+  test('SR-02: 起跑被运行门拒绝（402 预算）→ 流程不白建：回画布 ?created=1 并说出原因', async ({
+    page,
+  }) => {
+    let startCalls = 0
+    await page.route('**/api/workflows/*/run?async=1', async (route) => {
+      startCalls += 1
+      await route.fulfill({
+        status: 402,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: false,
+          error: '今日花费已达上限（$5）',
+          code: 'budget_exceeded',
+        }),
+      })
+    })
+    const dialog = await openGenerateDialog(page)
+    const created = waitForFlowCreated(page)
+    await dialog.getByRole('button', { name: '生成并运行' }).click()
+    // 流程确实建出来了：登记给 dispose（画布加载后会把 ?created=1 从地址栏清掉，
+    // id 从建流程的响应里取，不读 URL）
+    await registerCreatedFlow(await created)
+
+    await expect(page).toHaveURL(CANVAS_RE, { timeout: 30_000 })
+    expect(startCalls).toBe(1)
+    // 原因如实说出（不是「失败了」三个字）
+    await expect(page.getByText(/今日花费已达上限（\$5）/)).toBeVisible({ timeout: 15_000 })
+  })
+
+  test('SR-03: 只生成，先看画布 → 不起跑，直接进画布', async ({ page }) => {
+    let startCalls = 0
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && /\/run\?async=1$/.test(req.url())) startCalls += 1
+    })
+    const dialog = await openGenerateDialog(page)
+    const created = waitForFlowCreated(page)
+    await dialog.getByRole('button', { name: '只生成，先看画布' }).click()
+    await registerCreatedFlow(await created)
+
+    await expect(page).toHaveURL(CANVAS_RE, { timeout: 30_000 })
+    // 落在画布上，且全程没有发起任何运行
+    await expect(page.locator('.react-flow')).toBeVisible({ timeout: 30_000 })
+    expect(startCalls).toBe(0)
+  })
+
+  test('SR-04: 运行现场页 —— 运行中（在跑的节点 + 停止）、失败（原因）、找不到', async ({
+    page,
+  }) => {
+    await page.goto(`/runs/${runningRunId}`)
+    const detail = page.getByTestId('run-detail')
+    await expect(detail).toBeVisible({ timeout: 30_000 })
+    await expect(detail).toHaveAttribute('data-status', 'running')
+    await expect(page.getByTestId('run-detail-status')).toHaveText('运行中')
+    await expect(page.getByTestId('run-detail-running-nodes')).toContainText('撰稿')
+    await expect(page.getByTestId('run-detail-cancel')).toBeVisible()
+    // 没收尾：没有结果区、没有「再跑一次」
+    await expect(page.getByTestId('run-detail-settled')).toHaveCount(0)
+    await expect(page.getByTestId('run-detail-rerun')).toHaveCount(0)
+
+    await page.goto(`/runs/${failedRunId}`)
+    await expect(page.getByTestId('run-detail-status')).toHaveText('失败', { timeout: 30_000 })
+    const errorBox = page.getByTestId('run-detail-error')
+    await expect(errorBox).toContainText('运行没跑成')
+    await expect(errorBox).toContainText('e2e 节点炸了：boom')
+    await expect(page.getByTestId('run-detail-rerun')).toBeVisible()
+
+    await page.goto(`/runs/00000000-0000-4000-8000-00000000dead`)
+    await expect(page.getByTestId('run-detail-missing')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('run-detail-missing')).toContainText('找不到这次运行')
+  })
+
+  test('SR-05: 再跑一次 → 同输入 + 暖缓存起一条新运行，落到它的现场页', async ({
+    page,
+    request,
+  }) => {
+    // 起一条真实的运行（种子流程：start → directReply）
+    const started = await request.post(`/api/workflows/${seededFlowId}/run?async=1`, {
+      data: { input: 'e2e-say-rerun' },
+    })
+    expect(started.ok()).toBe(true)
+    const firstRunId = ((await started.json()) as { data: { runId: string } }).data.runId
+    ctx.runIds.push(firstRunId)
+
+    await page.goto(`/runs/${firstRunId}`)
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+
+    const rerunBodies: unknown[] = []
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && /\/run\?async=1$/.test(req.url())) {
+        rerunBodies.push(JSON.parse(req.postData() ?? 'null'))
+      }
+    })
+    const rerunStarted = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/run\?async=1$/.test(r.url()),
+    )
+    await page.getByTestId('run-detail-rerun').click()
+    const secondRunId = ((await (await rerunStarted).json()) as { data: { runId: string } }).data
+      .runId
+    expect(secondRunId).not.toBe(firstRunId)
+    ctx.runIds.push(secondRunId)
+    // 落到新运行的现场页（当前页的 URL 也匹配 /runs/:id —— 以新 runId 为准等跳转）
+    await expect(page).toHaveURL(new RegExp(`/runs/${secondRunId}$`), { timeout: 30_000 })
+    expect(rerunBodies).toEqual([{ input: 'e2e-say-rerun', warmFromRunId: firstRunId }])
+    // 新运行同样收尾出终稿（页面按新 runId 重挂，没有串上一条的状态）
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+  })
+})

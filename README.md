@@ -8,7 +8,7 @@
 ![Node](https://img.shields.io/badge/node-%E2%89%A522-339933)
 [![CI](https://github.com/dagents/dagents/actions/workflows/ci.yml/badge.svg)](https://github.com/dagents/dagents/actions/workflows/ci.yml)
 
-Dagents coordinates your local CLI agents (`claude`, `openclaw`): a visual DAG canvas for parallel workflows, streaming execution you can watch node by node, a one-line prompt that compiles into a multi-agent flow, and background workflows — cron schedules, inbound webhooks and a run center. **No API key needed to start — your local CLIs are the engine. Nothing leaves your machine.**
+Dagents coordinates your local CLI agents (`claude`, `openclaw`): a visual DAG canvas for parallel workflows, streaming execution you can watch node by node, a one-line prompt that compiles into a multi-agent flow and runs it for you, and background workflows — cron schedules, inbound webhooks and a run center. **No API key needed to start — your local CLIs are the engine. Nothing leaves your machine.**
 
 [English](./README.md) · [简体中文](./README.zh-CN.md)
 
@@ -51,7 +51,7 @@ Most agent platforms want to be the backend. Dagents is the opposite: **your loc
 - **Workflow-first workbench** — `/` is your Flows workbench: every flow with its run history, one-click run with input panel, and the canvas at `/workflows/[id]/canvas` — a 10-node DAG engine with parallel waves, condition routing, loops, human-in-the-loop, edited on React Flow.
 - **Execution you can actually watch** — nodes badge live (spinning → green/red), edges light up as work flows, and a run panel streams each node's text as it generates. Every run gets a bystander link (`canvas?run=<id>`) you can reopen any time.
 - **Background workflows** — give any flow a cron schedule or an inbound webhook; unattended runs go through the same gate as manual ones (permission preflight, topology check, concurrency cap). The `/runs` center lists every run across flows with live updates, and the sidebar shows how many are running.
-- **Three ways to assemble an agent team** — pick a ready-made template (11 general + 9 team scenarios), let the Agent Factory design a collaboration plan for the agents you pick, or draw it yourself; a one-line prompt compiles into a flow from the canvas toolbar.
+- **Three ways to assemble an agent team** — pick a ready-made template (11 general + 9 team scenarios), let the Agent Factory design a collaboration plan for the agents you pick, or draw it yourself. **A one-line prompt** goes further — say what you want, it generates the flow, runs it once and takes you to the result (generate-only if you would rather review the flow first).
 - **Agent personality library** — Mount any [agency-agents](https://github.com/msitarzewski/agency-agents)-style library (270+ expert personas) from the filesystem; enable personas on demand, sync upstream with drift detection. No bloat — only enabled agents live in the database.
 - **Flow template center** — Built-in templates (general + team) and "save canvas as template". Instantiating re-binds personas by name; missing ones degrade to plain LLM nodes so templates always run.
 - **Local-first & private** — Postgres on your machine, no telemetry, no accounts, no callbacks home. LLM API keys encrypted at rest (AES-256-GCM).

@@ -87,8 +87,15 @@ export const common: Record<string, string> = {
   '内置模板': 'Built-in templates',
   '一句话生成工作流': 'Generate a workflow in one sentence',
   '描述你要的流程': 'Describe the workflow you want',
-  '例如：claude a 做需求规划，claude b 做开发，最后审查': 'e.g. claude a plans, claude b develops, then review',
-  '生成并进入画布': 'Generate & open canvas',
+  '例如：调研三个竞品的定价策略，给我一份对比报告':
+    'e.g. Research how three competitors price their plans and give me a comparison report',
+  // 说需求 → 直接出结果（2026-12-26）：生成后用这句话直接起跑，落到运行现场页
+  '生成并运行': 'Generate & run',
+  '只生成，先看画布': 'Generate only — open the canvas',
+  '正在起跑…': 'Starting…',
+  '流程已生成，正在起跑…': 'Workflow generated — starting the run…',
+  '流程已生成，但没能自动起跑：{reason} —— 已带你到画布，可调整后手动运行':
+    'The workflow was generated but could not start: {reason} — you are in the canvas; adjust it and run it manually',
   '生成失败（HTTP {status}）': 'Generation failed (HTTP {status})',
   '未生成有效的流程节点，请换一种描述重试': 'No valid nodes generated — try another description',
   '添加目录': 'Add directory',

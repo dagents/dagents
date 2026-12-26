@@ -170,6 +170,22 @@ export interface RunHistoryRow {
 }
 
 /**
+ * 运行历史行的读源（列集只在这里定义一次）：运行页列表与单行读取
+ * （GET /runs/:runId，运行现场页）共用——两处给控制台的行形状必须一致。
+ */
+const RUN_HISTORY_SELECT_SQL = `SELECT r.id, r.pipeline_id AS flow_id, f.name AS flow_name,
+            r.status, r.started_at, r.finished_at, r.duration_ms,
+            r.input, r.chat_id, r.created_at, r.directory_id,
+            r.resumed_from_run_id, r.source, r.stop_reason,
+            (SELECT left(s.error, 160) FROM run_node_spans s
+              WHERE s.run_id = r.id AND s.status = 'failed' AND s.error IS NOT NULL
+              ORDER BY s.started_at ASC LIMIT 1) AS first_error,
+            bill.cost, bill.priced, bill.tokens
+       FROM runs r
+       LEFT JOIN flows f ON f.id::text = r.pipeline_id
+       ${RUN_BILL_LATERAL_SQL}`
+
+/**
  * 跨 Flow 运行历史（Workflow-First 运行页）：可选状态/flow 过滤 + 失败摘要。
  *
  * 2026-10-07 R10 试运行隔离（design-sharp §1.1）：`source` 缺省（不传）时
@@ -216,23 +232,26 @@ export async function listRunsHistory(opts: {
   const limitIdx = params.length
   params.push(Math.max(0, Math.trunc(opts.offset ?? 0)))
   const { records } = await runQuery<RunHistoryRow>(
-    `SELECT r.id, r.pipeline_id AS flow_id, f.name AS flow_name,
-            r.status, r.started_at, r.finished_at, r.duration_ms,
-            r.input, r.chat_id, r.created_at, r.directory_id,
-            r.resumed_from_run_id, r.source, r.stop_reason,
-            (SELECT left(s.error, 160) FROM run_node_spans s
-              WHERE s.run_id = r.id AND s.status = 'failed' AND s.error IS NOT NULL
-              ORDER BY s.started_at ASC LIMIT 1) AS first_error,
-            bill.cost, bill.priced, bill.tokens
-       FROM runs r
-       LEFT JOIN flows f ON f.id::text = r.pipeline_id
-       ${RUN_BILL_LATERAL_SQL}
+    `${RUN_HISTORY_SELECT_SQL}
        ${whereSql}
       ORDER BY r.created_at DESC
       LIMIT $${limitIdx} OFFSET $${params.length}`,
     params,
   )
   return records
+}
+
+/**
+ * 单行读取（运行现场页 GET /runs/:runId）。不过滤来源：试运行隔离的是
+ * 「正式历史列表不混入」，按 id 直达一条自己知道 id 的运行不算泄露。无行 → null。
+ */
+export async function getRunHistoryRow(runId: string): Promise<RunHistoryRow | null> {
+  const { records } = await runQuery<RunHistoryRow>(
+    `${RUN_HISTORY_SELECT_SQL}
+      WHERE r.id = $1::uuid`,
+    [runId],
+  )
+  return records[0] ?? null
 }
 
 /**

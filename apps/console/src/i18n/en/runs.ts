@@ -219,4 +219,39 @@ export const runs: Record<string, string> = {
   '耗时 / 成本': 'Duration / cost',
   成本按厂商上报金额或内置价格表估算:
     'Cost is the vendor-reported amount or an estimate from the built-in price table',
+
+  // ── 运行现场页 /runs/:runId（2026-12-26，说需求 → 直接出结果） ──
+  '找不到这次运行': 'Run not found',
+  '它可能已被删除，或链接不对。': 'It may have been deleted, or the link is wrong.',
+  '去运行页': 'Go to runs',
+  '回到运行页': 'Back to runs',
+  运行页: 'Runs',
+  '查看是怎么做的': 'See how it was done',
+  '从这里继续': 'Resume from here',
+  '再跑一次': 'Run again',
+  '提交中…': 'Submitting…',
+  '同样的输入再跑一遍；没变的节点直接复用上次的结果':
+    'Run the same input again; unchanged nodes reuse their previous results',
+  '这次给的输入': 'Input for this run',
+  '流程在等你的输入——到画布里应答，它会接着跑。':
+    'The workflow is waiting for your input — answer in the canvas and it continues.',
+  '这次运行读不出来——网关可能暂时不可用。':
+    'This run could not be loaded — the gateway may be temporarily unavailable.',
+  '运行过程': 'Run process',
+  '正在跑：{nodes}': 'Working on: {nodes}',
+  '正在启动，等第一个节点开始…': 'Starting — waiting for the first node…',
+  '已完成 {n} 个节点': '{n} nodes done',
+  '还没有输出——节点一开始工作，这里就会滚动显示。':
+    'No output yet — it starts streaming here as soon as a node begins working.',
+  '过程读取失败——运行可能还在后台跑。':
+    'Could not read the process — the run may still be going in the background.',
+  '有节点没跑成，其余产出如下': 'Some nodes failed — the rest of the output is below',
+  '花费超出这次运行的预算，已停机': 'This run exceeded its budget and was stopped',
+  '运行没跑成': 'The run did not finish',
+  '是哪个节点出的问题，在「查看是怎么做的」里能看到。':
+    'Open "See how it was done" to find which node failed.',
+  '查看过程': 'View process',
+  '没有留下过程记录': 'No process record was kept',
+  '这个流程已经被删除——产出还在，但没法再跑或查看过程。':
+    'This workflow has been deleted — the output is still here, but it cannot be rerun or inspected.',
 }
