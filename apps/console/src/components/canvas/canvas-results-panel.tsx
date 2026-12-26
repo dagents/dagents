@@ -455,7 +455,13 @@ export function DeliverablesCard({
                           {t('第 {k}/{n} 项', { k: idx + 1, n: g.items.length })}
                         </span>
                       ) : null}
-                      <ResultViewer title={`${g.label} · ${t('产出')}`} text={full} mono={text == null}>
+                      {/* 内联只留一行预览（面板空间局促）；全屏查看时 Markdown 文档按渲染读 */}
+                      <ResultViewer
+                        title={`${g.label} · ${t('产出')}`}
+                        text={full}
+                        mono={text == null}
+                        markdown={text != null}
+                      >
                         <span className='canvas-delv-item-text'>
                           {text ? oneLine(text, 160) : full ? oneLine(full, 160) : t('（无产出）')}
                         </span>

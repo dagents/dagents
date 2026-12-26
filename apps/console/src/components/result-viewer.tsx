@@ -14,7 +14,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icon'
+import { MarkdownView } from '@/components/markdown-view'
 import { useI18n } from '@/i18n'
+import { looksLikeMarkdown } from '@/lib/markdown-detect'
 import './result-viewer.css'
 
 /** 包一层输出块：悬浮露出 maximize 角标，点开全屏查看器。 */
@@ -22,6 +24,7 @@ export function ResultViewer({
   title,
   text,
   mono = false,
+  markdown = false,
   children,
 }: {
   /** 查看器标题（节点名 / 节点名 · 输入 等）。 */
@@ -30,6 +33,12 @@ export function ResultViewer({
   text: string
   /** JSON/mono 载荷用等宽字体渲染。 */
   mono?: boolean
+  /**
+   * 正文像 Markdown 时全屏按渲染后的版面读（2026-12-26：Agent 写的文档带着 `**`
+   * 和 `#` 没法读），头部可切回原文；复制始终是原始文本。不像 Markdown 的
+   * （纯文本 / JSON）照旧原文显示——判定见 lib/markdown-detect.ts。
+   */
+  markdown?: boolean
   /** 块内原样渲染的内容（保留截断/滚动形态）。 */
   children: ReactNode
 }): React.ReactElement {
@@ -49,26 +58,36 @@ export function ResultViewer({
         <Icon name='maximize' style={{ width: 12, height: 12 }} />
       </button>
       {open ? (
-        <FullTextModal title={title} text={text} mono={mono} onClose={() => setOpen(false)} />
+        <FullTextModal
+          title={title}
+          text={text}
+          mono={mono}
+          markdown={markdown}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
     </div>
   )
 }
 
-/** 全屏文本查看器：portal 到 body，Esc / 点背景关闭，头部复制。 */
+/** 全屏查看器：portal 到 body，Esc / 点背景关闭，头部复制；Markdown 可切原文。 */
 function FullTextModal({
   title,
   text,
   mono,
+  markdown,
   onClose,
 }: {
   title: string
   text: string
   mono: boolean
+  markdown: boolean
   onClose(): void
 }): React.ReactElement {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
+  const renderable = markdown && looksLikeMarkdown(text)
+  const [raw, setRaw] = useState(false)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -95,6 +114,16 @@ function FullTextModal({
       >
         <div className='rv-head'>
           <span className='rv-title' title={title}>{title}</span>
+          {renderable ? (
+            <button
+              type='button'
+              className='rv-copy'
+              onClick={() => setRaw((v) => !v)}
+              data-testid='rv-view-toggle'
+            >
+              {raw ? t('渲染') : t('原文')}
+            </button>
+          ) : null}
           <button type='button' className='rv-copy' onClick={copy}>
             {copied ? t('已复制') : t('复制')}
           </button>
@@ -102,7 +131,13 @@ function FullTextModal({
             ×
           </button>
         </div>
-        <pre className={`rv-body${mono ? ' mono' : ''}`}>{text}</pre>
+        {renderable && !raw ? (
+          <div className='rv-body rv-body-md' data-testid='rv-body-rendered'>
+            <MarkdownView text={text} className='md-report' />
+          </div>
+        ) : (
+          <pre className={`rv-body${mono ? ' mono' : ''}`}>{text}</pre>
+        )}
       </div>
     </div>,
     document.body,

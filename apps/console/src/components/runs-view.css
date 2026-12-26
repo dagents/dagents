@@ -250,6 +250,16 @@ table.data.runs-table tbody td.runs-detail-cell {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 节点产出按 Markdown 渲染的版面（运行现场页，2026-12-26）：同样限高内滚，
+   全屏查看走 ResultViewer 的放大角标 */
+.runs-result-md {
+  max-height: 420px;
+  overflow: auto;
+}
+.runs-result-md .md-report {
+  padding: var(--space-4);
+  font-size: var(--text-sm);
+}
 .runs-result-note {
   margin-top: 4px;
   font-size: var(--text-2xs);

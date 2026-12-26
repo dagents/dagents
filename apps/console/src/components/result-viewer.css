@@ -108,3 +108,14 @@
   font-size: var(--text-xs);
   line-height: 1.6;
 }
+/* 渲染版正文（Markdown，2026-12-26）：容器不再 pre-wrap，版面交给 .prose；
+   报告底板的内边距 / 边框去掉——查看器自己已经有 */
+.rv-body-md {
+  padding: 20px 28px;
+  white-space: normal;
+}
+.rv-body-md .md-report {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}

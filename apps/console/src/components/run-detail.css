@@ -205,6 +205,13 @@
   max-height: 60vh;
   font-size: var(--text-sm);
 }
+/* 节点产出按 Markdown 渲染时同样给足版面（Agent 写的设计文档 / 审查报告在这里读） */
+.rd-result .runs-result-md {
+  max-height: none;
+}
+.rd-result .runs-result-md .md-report {
+  font-size: var(--text-md);
+}
 .rd-process {
   background: var(--bg);
   border: 1px solid var(--border-soft);

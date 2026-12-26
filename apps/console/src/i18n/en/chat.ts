@@ -77,6 +77,9 @@ export const chat: Record<string, string> = {
   '此运行早于全量过程采集（2026-09-06 之前）—— 终端视图显示摘要级内容': 'This run predates full process capture (before 2026-09-06) — the terminal view shows summary-level content only',
   '查看全文': 'View full text',
   '查看全文：{title}': 'View full text: {title}',
+  // 全屏查看器的「原文 / 渲染」切换（Markdown 正文，2026-12-26）
+  原文: 'Raw text',
+  渲染: 'Rendered',
 
   // ── 结果面板终端视图（2026-09-06 run-terminal）──
   '结果视图': 'Result view',

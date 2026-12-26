@@ -17,6 +17,7 @@ import { Icon } from '@/components/icon'
 import { MarkdownView } from '@/components/markdown-view'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
+import { looksLikeMarkdown } from '@/lib/markdown-detect'
 import { runCanvasHref, type RunResult, type RunResultItem } from '@/lib/runs'
 
 /** 折叠标题里的一行预览长度。 */
@@ -70,8 +71,11 @@ export function RunResultDetail(props: {
   runId: string
   /** 收起头部那个「在画布中打开」——运行现场页自己的页头已有「查看是怎么做的」。 */
   hideOpenLink?: boolean
-  /** 终稿按 Markdown 渲染（运行现场页：结果是主角，报告要有标题和表格）。
-   *  运行页的展开行空间局促，保持原文。全文查看与复制仍是原始文本。 */
+  /**
+   * 终稿按 Markdown 渲染，节点产出里像 Markdown 的正文也渲染（运行现场页：结果是
+   * 主角，Agent 写的文档带着 `**` 和 `#` 没法读）。运行页的展开行空间局促，保持
+   * 原文。全屏查看与复制仍是原始文本（全屏里可切「渲染 / 原文」）。
+   */
   markdown?: boolean
 }): React.ReactElement {
   const { t } = useI18n()
@@ -126,7 +130,7 @@ export function RunResultDetail(props: {
       {result.final ? (
         <section className="runs-result-final" aria-label={t('终稿')}>
           <div className="runs-result-label">{t('终稿')}</div>
-          <ResultViewer title={flowName ?? t('终稿')} text={result.final.text}>
+          <ResultViewer title={flowName ?? t('终稿')} text={result.final.text} markdown={markdown}>
             {markdown ? (
               <div data-testid="runs-final-text">
                 <MarkdownView text={result.final.text} className="md-report" />
@@ -179,9 +183,23 @@ export function RunResultDetail(props: {
                   {g.items.map((item) => {
                     const text = item.text?.text ?? ''
                     const title = g.items.length > 1 ? `${g.label} #${item.ordinal}` : g.label
+                    // 运行现场页（markdown 模式）里 Agent 写的文档按 Markdown 读；
+                    // 纯文本 / JSON 仍是原样的 <pre>。运行页的展开行不走这里。
+                    const rendered = markdown && looksLikeMarkdown(text)
                     return text ? (
-                      <ResultViewer key={item.ordinal} title={title} text={text}>
-                        <pre className="runs-result-pre">{text}</pre>
+                      <ResultViewer
+                        key={item.ordinal}
+                        title={title}
+                        text={text}
+                        markdown={markdown}
+                      >
+                        {rendered ? (
+                          <div className="runs-result-md">
+                            <MarkdownView text={text} className="md-report" />
+                          </div>
+                        ) : (
+                          <pre className="runs-result-pre">{text}</pre>
+                        )}
                       </ResultViewer>
                     ) : (
                       <pre key={item.ordinal} className="runs-result-pre muted">
