@@ -39,6 +39,15 @@ import { getRunDeliverables } from '../repositories/run-deliverables.repo.js'
 import { summarizeTriggersByFlow } from '../repositories/flow-triggers.repo.js'
 import { buildOutputPreview } from '../lib/output-preview.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
+import { stat } from 'node:fs/promises'
+import { getDirectoryPath } from '../repositories/directories.repo.js'
+import {
+  RUN_FILE_CONTENT_MAX_BYTES,
+  RunFileError,
+  readRunFile,
+  resolveRunFilesContext,
+  scanRunFiles,
+} from '../lib/run-files.js'
 import { getFlowEconomics } from '../repositories/flow-economics.repo.js'
 import { deleteOrphanRunArtifacts, deleteRunsByIds } from '../retention.js'
 import { executionRegistry } from '../execution-registry.js'
@@ -427,6 +436,125 @@ runsRoutes.post('/summary', async (c) => {
       error: err instanceof Error ? err.message : String(err),
     })
     return fail(c, 500, '运行摘要查询失败')
+  }
+})
+
+// ── 运行期间改动的文件（2026-12-26） ──────────────────────────────────────
+//
+// 引擎不记文件改动：清单是「修改时间落在这次运行的时间段里」的文件（lib/run-files.ts，
+// 有界扫描、跳过依赖与构建目录）。两条路由都必须注册在 GET /:runId **之前**——
+// Hono 按注册顺序匹配，`/:runId` 抢前会把 `/:runId/files` 当成 runId。
+
+/** 文件扫描依赖（测试替换 stat / 目录解析，不碰真目录）。 */
+export const runFilesDeps = {
+  getRun: getRunHistoryRow,
+  isTerminal: (status: string): boolean =>
+    (TERMINAL_RUN_STATUSES as readonly string[]).includes(status),
+  getDirectoryPath,
+  stat: (path: string) => stat(path),
+  scan: scanRunFiles,
+  read: readRunFile,
+}
+
+type RunFilesEnvelope = {
+  run: RunHistoryRow
+  ctx: Awaited<ReturnType<typeof resolveRunFilesContext>>
+}
+
+/** 这次运行能不能扫文件：运行不存在 → null；前提不满足 → ctx.available=false。 */
+async function loadRunFilesContext(runId: string): Promise<RunFilesEnvelope | null> {
+  const run = await runFilesDeps.getRun(runId)
+  if (!run) return null
+  const ctx = await resolveRunFilesContext(
+    {
+      status: run.status,
+      directoryId: run.directory_id,
+      startedAt: run.started_at,
+      finishedAt: run.finished_at,
+    },
+    runFilesDeps,
+  )
+  return { run, ctx }
+}
+
+/**
+ * GET /:runId/files —— 运行期间改动的文件清单。前提不满足也回 200：
+ * `available:false` + `reason`（not_finished / no_directory / directory_unregistered /
+ * directory_missing，后者带 detail = 登记的路径）是「这次运行改了什么」这个问题
+ * 的一个如实答案，页面照着说，不当成读取失败。
+ */
+runsRoutes.get('/:runId/files', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  try {
+    const loaded = await loadRunFilesContext(runId)
+    if (!loaded) return fail(c, 404, 'run not found', { runId })
+    const { ctx } = loaded
+    if (!ctx.available) {
+      return ok(c, {
+        runId,
+        available: false,
+        reason: ctx.reason,
+        ...(ctx.detail ? { detail: ctx.detail } : {}),
+      })
+    }
+    const scanned = await runFilesDeps.scan({ root: ctx.root, window: ctx.window })
+    return ok(c, {
+      runId,
+      available: true,
+      window: {
+        from: new Date(ctx.window.from).toISOString(),
+        to: new Date(ctx.window.to).toISOString(),
+      },
+      files: scanned.files,
+      truncated: scanned.truncated,
+    })
+  } catch (err) {
+    log.error('run files scan failed', {
+      runId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '运行文件清单读取失败')
+  }
+})
+
+/**
+ * GET /:runId/files/content?path=<目录内的相对路径> —— 读其中一个文件的正文
+ * （256KB 截断）。只能读到窗口内的 markdown / 文本：路径不合法 400、不在这次
+ * 运行改动的范围里 404、不给预览的类型 415。
+ */
+runsRoutes.get('/:runId/files/content', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  const path = c.req.query('path') ?? ''
+  try {
+    const loaded = await loadRunFilesContext(runId)
+    if (!loaded) return fail(c, 404, 'run not found', { runId })
+    const { ctx } = loaded
+    if (!ctx.available) return fail(c, 404, '这次运行没有可读的项目目录', { code: ctx.reason })
+    const file = await runFilesDeps.read({
+      root: ctx.root,
+      relative: path,
+      window: ctx.window,
+      maxBytes: RUN_FILE_CONTENT_MAX_BYTES,
+    })
+    return ok(c, { runId, ...file })
+  } catch (err) {
+    if (err instanceof RunFileError) {
+      const status =
+        err.code === 'invalid_path' || err.code === 'path_outside_directory'
+          ? 400
+          : err.code === 'not_in_window' || err.code === 'file_not_found'
+            ? 404
+            : 415
+      return fail(c, status, err.message, { code: err.code })
+    }
+    log.error('run file read failed', {
+      runId,
+      path,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '运行文件读取失败')
   }
 })
 

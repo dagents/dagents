@@ -267,6 +267,14 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   `POST /api/v1/directories/:id/open`，设置 → 项目目录每行是同一个按钮（`components/directory-open-button.tsx`）。
   目录只按 id 解析、启动不走 shell、`reveal` 必须落在目录内——见 `docs/ARCHITECTURE.md`。
   e2e 里打开器清单与打开动作都走路由桩（31 号 SR-09、03 号 UC-DIR-06）：CI 上没有桌面。
+- **运行期间改动的文件**（产出之下、意见框之上，`components/run-files.tsx`）：Agent 写进项目目录的
+  文档在这里直接读——按路径列出这次运行期间改动的文件，点开行内预览（md 按 Markdown 渲染、文本
+  原样、全屏查看），每行「复制路径」与「在文件管理器中显示」。清单是**推断**：网关
+  `GET /api/v1/runs/:runId/files` 取修改时间落在 `[开始 − 2s, 结束 + 2s]` 的文件（`lib/run-files.ts`，
+  有界扫描），界面写明代价；正文 `GET /:runId/files/content?path=` 只读得到窗口内的 markdown / 文本。
+  前提不满足时接口回 200 + `available:false` + 原因，页面照着说：目录不在磁盘上 → 写出路径；
+  没登记目录 / 登记已注销 / 清单读不到 → 整节不出现。试运行不落盘，不出这一节。
+  e2e：31 号 SR-10（真临时目录 + 真网关）。
 - 不在本页：应答挂起的 HumanInput、运行中插话——都回画布（那边有完整面板）。e2e：
   `31-say-and-get-result.spec.ts`（SR-01~08）。
 
@@ -407,6 +415,11 @@ export function verify(req, rawBody) {
   ~/Applications 与 PATH，Windows 只认各家安装器的缺省位置上的真实 `.exe`（自选了安装目录、
   或只有 npm 垫片 `.cmd` 的认不出来），Linux 看 PATH。Docker 形态下没有桌面可开，按钮不出现。
   不提供「自定义命令」。目录是否还在磁盘上只在点开那一刻检查，清单不缓存这件事。
+- **「运行期间改动的文件」是按修改时间推断的**：引擎不记文件改动（两种 CLI 的工具事件都被环形
+  缓冲截断，不可靠）。同一段时间里你自己（或别的进程）改的文件也会列进来；运行结束后被删掉、
+  或又被改过的文件不会出现；时钟不准的机器上窗口会对不上。只列 200 条、只扫 6 万项（跳过
+  node_modules / .git / dist 等依赖与构建目录），超限如实标 `truncated`。正文只给窗口内的
+  markdown / 文本，像密钥的文件（`.env`、`*.pem`、`id_rsa`…）只列路径。
 
 ## 测试
 

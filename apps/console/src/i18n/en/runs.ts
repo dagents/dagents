@@ -281,4 +281,19 @@ export const runs: Record<string, string> = {
   '（改动了 {n} 个节点，其余复用了上次的结果）':
     ' ({n} node(s) changed; the rest reused the previous results)',
   知道了: 'Got it',
+
+  // ── 运行期间改动的文件（运行现场页，2026-12-26） ──
+  '运行期间改动的文件': 'Files changed during this run',
+  '按修改时间推断': 'Inferred from modification time',
+  '按修改时间落在这次运行的时间段里推断：同一时段里你自己改的文件也会列进来；运行结束后被删掉或又改过的文件不会出现。':
+    'Inferred from file modification times within this run’s window — files you edited yourself during that time are listed too; files deleted or edited again after the run do not appear.',
+  '正在读取改动…': 'Loading changes…',
+  '项目目录已不在磁盘上：{path}': 'Project folder is no longer on disk: {path}',
+  '运行期间项目目录里没有文件变动': 'No files in the project folder changed during this run',
+  '改动较多，只列出前 {n} 个': 'Many changes — showing the first {n}',
+  '文件较大，只显示前面的部分': 'Large file — only the first part is shown',
+  '这类文件只列出路径，不提供预览': 'This file type is listed by path only — no preview',
+  '复制路径': 'Copy path',
+  '已复制路径': 'Path copied',
+  '再试一次': 'Try again',
 }

@@ -28,6 +28,7 @@ import { Icon } from '@/components/icon'
 import { PageShell } from '@/components/page-shell'
 import { DirectoryOpenButton } from '@/components/directory-open-button'
 import { RunFeedback } from '@/components/run-feedback'
+import { RunFiles } from '@/components/run-files'
 import { useDirectories } from '@/components/use-directories'
 import { RunTerminal } from '@/components/run-terminal'
 import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
@@ -565,6 +566,14 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
                   markdown
                 />
               </div>
+            ) : null}
+            {/* Agent 写进项目目录的文件：产出之后、意见框之前（试运行不落盘，不出这一节） */}
+            {run?.directoryId && !runDirectoryGone && run.source !== 'trial' ? (
+              <RunFiles
+                runId={runId}
+                directoryId={run.directoryId}
+                directoryPath={runDirectory?.path ?? null}
+              />
             ) : null}
             {flowId && run?.flowName && run.source !== 'trial' ? (
               <RunFeedback

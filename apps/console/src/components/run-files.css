@@ -1,0 +1,206 @@
+/**
+ * run-files.css —— 「运行期间改动的文件」（run-files.tsx 专属，2026-12-26）。
+ *
+ * 一张与「查看过程」同款的卡：标题 + 条数 + 口径说明，下面一列文件行；点开的
+ * 预览在行下摊开（md 走 .md-report 的排版，全屏查看复用 result-viewer）。
+ * 颜色与字号一律走 tokens.css 的令牌。
+ */
+
+.rd-files {
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.rd-files-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.rd-files-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.rd-files-count {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--meta);
+}
+/* 口径说明：平时只露一句，代价写在悬停提示里 */
+.rd-files-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  font-size: var(--text-2xs);
+  cursor: help;
+}
+.rd-files-list {
+  display: flex;
+  flex-direction: column;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--border-soft);
+}
+.rd-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  border-bottom: 1px solid var(--border-soft);
+}
+.rd-file-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border: 0;
+  background: none;
+  color: var(--fg-2);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.rd-file-main:hover .rd-file-path {
+  color: var(--fg);
+  text-decoration: underline;
+}
+.rd-file-main.is-static {
+  cursor: default;
+}
+.rd-file-main.is-static:hover .rd-file-path {
+  color: inherit;
+  text-decoration: none;
+}
+.rd-file-chevron {
+  flex-shrink: 0;
+  color: var(--meta);
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+.rd-file.open .rd-file-chevron {
+  transform: rotate(90deg);
+}
+/* 类型角标：MD / 扩展名大写 */
+.rd-file-badge {
+  flex-shrink: 0;
+  min-width: 28px;
+  padding: 0 5px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  color: var(--meta);
+}
+.rd-file-badge.k-markdown {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.rd-file-badge.k-other {
+  opacity: 0.7;
+}
+.rd-file-path {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rd-file-meta {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-2);
+  font-size: var(--text-2xs);
+  color: var(--meta);
+}
+.rd-file-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+.rd-file-preview {
+  padding: 0 0 var(--space-3) var(--space-5);
+}
+.rd-file-md {
+  max-height: 420px;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-warm);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.rd-file-md .md-report {
+  font-size: var(--text-sm);
+}
+.rd-file-pre {
+  max-height: 420px;
+  margin: 0;
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-warm);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.rd-file-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger-text);
+}
+.rd-file-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.rd-files-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+}
+.rd-files-empty {
+  padding-bottom: var(--space-3);
+}
+
+.rd-files-hint-text {
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  /* 窄屏：标题要占地方，口径只留图标（说明仍在悬停 / 长按提示里） */
+  .rd-files-hint-text {
+    display: none;
+  }
+  /* 窄屏：大小留着，时间收进悬停（本来就有） */
+  .rd-file-meta > span:last-child {
+    display: none;
+  }
+  .rd-file-preview {
+    padding-left: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-file-chevron {
+    transition: none;
+  }
+}

@@ -1,5 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   createSeedContext,
   mockLlmCalls,
@@ -33,6 +36,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *   SR-08  首页卡片带触发源：挂了定时的流程显示「定时 · 下次 …」，摘下就没有
  *   SR-09  页头的项目目录名 +「打开目录」菜单（2026-12-26）：打开器清单与打开
  *          动作都走路由桩——CI 的 ubuntu 上没有桌面，不能真去开窗口
+ *   SR-10  运行期间改动的文件（2026-12-26）：真临时目录里、运行时段内写入的 md
+ *          被真网关列出，点开按渲染读；时段外的文件不列、也读不到
  *
  * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
  * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
@@ -531,5 +536,76 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     await page.goto(`/runs/${goneDirRunId}`)
     await expect(page.getByTestId('run-detail-directory')).toHaveText('项目目录已删除')
     await expect(page.getByTestId('dir-open-trigger')).toHaveCount(0)
+  })
+
+  test('SR-10: 运行期间改动的文件 —— 运行时段内写入的 md 被列出、点开按渲染读；时段外的不列也读不到', async ({
+    page,
+    request,
+  }) => {
+    const tmp = await mkdtemp(join(tmpdir(), 'e2e-run-files-'))
+    try {
+      const filesDirId = await seedDirectory(ctx, {
+        name: `E2E 改动文件 ${Date.now().toString(36)}`,
+        path: tmp,
+      })
+      // 运行跑在 [5 分钟前, 30 秒前]：需求文档是运行期间写的，README 早就有了
+      const now = Date.now()
+      const inRun = new Date(now - 5 * 60_000)
+      const runEnd = new Date(now - 30_000)
+      await mkdir(join(tmp, 'docs'))
+      await writeFile(
+        join(tmp, 'docs', 'requirements.md'),
+        '# 需求文档\n\n## 验收\n三条命令各跑一遍。\n',
+      )
+      await writeFile(join(tmp, 'README.md'), '# 早就有的\n')
+      await utimes(
+        join(tmp, 'docs', 'requirements.md'),
+        (now - 60_000) / 1000,
+        (now - 60_000) / 1000,
+      )
+      await utimes(join(tmp, 'README.md'), (now - 86_400_000) / 1000, (now - 86_400_000) / 1000)
+      const filesRunId = randomUUID()
+      await ctx.db.runQuery(
+        `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                           finished_at, duration_ms, source, directory_id)
+         VALUES ($1::uuid, $2, $3::uuid, 'completed', '{"input":"e2e-say-files"}'::jsonb,
+                 $4::jsonb, $5, $6, 270000, 'canvas', $7::uuid)`,
+        [
+          filesRunId,
+          `e2e-say-${filesRunId.slice(0, 8)}`,
+          seededFlowId,
+          JSON.stringify({ text: FINAL_TEXT }),
+          inRun,
+          runEnd,
+          filesDirId,
+        ],
+      )
+      ctx.runIds.push(filesRunId)
+
+      await page.goto(`/runs/${filesRunId}`)
+      await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT, {
+        timeout: 30_000,
+      })
+      const section = page.getByTestId('run-files')
+      await expect(section).toBeVisible()
+      await expect(section).toContainText('运行期间改动的文件')
+      // 只列运行期间改的那一个；早就有的 README 不在
+      await expect(section.getByTestId('run-file-row')).toHaveCount(1)
+      await expect(section.getByTestId('run-file-row')).toContainText('docs/requirements.md')
+
+      // 点开：按 Markdown 渲染（标题成形，不是带 # 的原文）
+      await section.getByTitle('docs/requirements.md').click()
+      const preview = page.getByTestId('run-file-preview')
+      await expect(preview.getByRole('heading', { level: 2, name: '验收' })).toBeVisible()
+      await expect(preview).toContainText('三条命令各跑一遍')
+
+      // 时段外的文件读不到：这个接口不是项目目录的任意读口
+      const outside = await request.get(
+        `/api/runs/${filesRunId}/files/content?path=${encodeURIComponent('README.md')}`,
+      )
+      expect(outside.status()).toBe(404)
+    } finally {
+      await rm(tmp, { recursive: true, force: true })
+    }
   })
 })
