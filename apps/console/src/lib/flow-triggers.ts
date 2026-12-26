@@ -267,6 +267,16 @@ export function rememberedRunDirId(directories: readonly { id: string }[]): stri
 }
 
 /**
+ * 新建触发源（定时 / Webhook）的缺省目录：画布记住的 → 目录清单里的第一个 → 空串。
+ * 与「运行」对话框同一条规则（flows-view：无记忆时回落 dirs[0]）。此前这里只认
+ * 记忆值，没有记忆就落到「无目录」——Agent 会在网关程序自己的目录里读写文件，
+ * 无人值守的运行尤其不该这么起步（2026-12-26 产品走查）。
+ */
+export function defaultTriggerDirId(directories: readonly { id: string }[]): string {
+  return rememberedRunDirId(directories) || directories[0]?.id || ''
+}
+
+/**
  * 触发时刻的展示串（MM-DD HH:MM，24 小时制，浏览器 locale）。`timeZone` 非空时
  * 按调度自己的时区显示 —— 网关回的是绝对时刻（ISO），浏览器本地时区与调度
  * 时区不同的话，「0 9 * * *」会显示成别的小时数，对写 cron 的人是误导。

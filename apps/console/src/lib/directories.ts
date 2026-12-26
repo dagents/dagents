@@ -11,6 +11,16 @@ export interface Directory {
   updatedAt: string
 }
 
+/**
+ * 目录下拉里一项的文字：「名称 — 路径」。只显示名称时，同名的目录分不清
+ * （一次案例实验就登记了十几个都叫「案例沙箱」的目录）；没有名称或名称就是
+ * 路径时只显示路径。
+ */
+export function directoryOptionLabel(d: { path: string; name?: string | null }): string {
+  const name = d.name?.trim()
+  return name && name !== d.path ? `${name} — ${d.path}` : d.path
+}
+
 
 export async function fetchDirectories(signal?: AbortSignal): Promise<Directory[]> {
   const data = await apiFetch<{ items: Directory[] }>('/api/directories', { signal }, 'directory list')

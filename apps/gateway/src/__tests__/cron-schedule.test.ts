@@ -42,6 +42,17 @@ describe('nextCronRuns', () => {
     expect(() => nextCronRuns('not a cron', new Date(), 1)).toThrow()
     expect(() => nextCronRuns('99 * * * *', new Date(), 1)).toThrow(/minute/)
   })
+
+  it('控制台「重复方式」选择器生成的四种形状 croner 都认，且时刻语义正确（2026-12-26）', () => {
+    // 起算点 2026-12-26（周六）00:00 上海时间；星期位用数字列表（1 = 周一、3 = 周三）
+    const from = T('2026-12-25T16:00:00Z')
+    const next = (cron: string): string | undefined =>
+      nextCronRun(cron, from, 'Asia/Shanghai')?.toISOString()
+    expect(next('30 18 * * *')).toBe('2026-12-26T10:30:00.000Z') // 当天 18:30
+    expect(next('0 8 * * 1,3')).toBe('2026-12-28T00:00:00.000Z') // 下周一 08:00
+    expect(next('*/15 * * * *')).toBe('2026-12-25T16:15:00.000Z') // 15 分钟后
+    expect(next('0 */6 * * *')).toBe('2026-12-25T22:00:00.000Z') // 当天 06:00
+  })
 })
 
 describe('describeCronError', () => {

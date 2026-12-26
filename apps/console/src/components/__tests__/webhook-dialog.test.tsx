@@ -170,7 +170,9 @@ describe('WebhookDialog — §2 首次启用 = 铸 token', () => {
     expect(within(reveal).getByText(/本机默认 http:\/\/127\.0\.0\.1:8080/)).toBeInTheDocument()
 
     expect(puts(calls)).toHaveLength(1)
-    expect(JSON.parse(puts(calls)[0]!.body)).toEqual({ enabled: true, directoryId: null })
+    // 目录缺省不再是「无目录」：没有记忆值时取清单第一个（2026-12-26 产品走查——
+    // 此前钩子触发的运行会在网关程序自己的目录里读写文件）
+    expect(JSON.parse(puts(calls)[0]!.body)).toEqual({ enabled: true, directoryId: 'd1' })
     expect(gw.mints).toBe(1)
     expect(onChanged).toHaveBeenCalled()
     // 启用后底部主按钮退场（改由开关控制）

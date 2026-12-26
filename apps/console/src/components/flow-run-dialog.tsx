@@ -14,7 +14,7 @@
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
-import { type Directory } from '@/lib/directories'
+import { type Directory, directoryOptionLabel } from '@/lib/directories'
 import { extractHumanInputPrompts, buildHumanInputsState, type HumanInputSpec } from '@/lib/flow-human-inputs'
 import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
 import { useI18n } from '@/i18n'
@@ -153,8 +153,8 @@ export function FlowRunDialog({
                   <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
                 ) : null}
                 {directories.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name || d.path}
+                  <option key={d.id} value={d.id} title={d.path}>
+                    {directoryOptionLabel(d)}
                   </option>
                 ))}
               </select>

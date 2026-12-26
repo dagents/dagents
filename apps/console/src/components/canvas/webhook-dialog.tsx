@@ -24,13 +24,14 @@ import { timeAgo, timeTitle } from '@/lib/format'
 import {
   buildWebhookCurl,
   DEFAULT_GATEWAY_ORIGIN_HINT,
+  defaultTriggerDirId,
   deleteWebhook,
   describeTriggerError,
   getWebhook,
   putWebhook,
-  rememberedRunDirId,
   type FlowWebhook,
 } from '@/lib/flow-triggers'
+import { directoryOptionLabel } from '@/lib/directories'
 import './webhook-dialog.css'
 
 export interface WebhookDialogProps {
@@ -84,11 +85,11 @@ function WebhookDialogBody({
   const [busy, setBusy] = useState<BusyKind | null>(null)
   /** 本次会话内刚铸造的 token + path —— 揭示面板的唯一数据源（关窗即失）。 */
   const [minted, setMinted] = useState<{ token: string; path: string } | null>(null)
-  // 目录：null = 用户没碰过 → 按钩子 / 记忆值推导（目录清单是异步到的，不能只在
-  // 首帧算一次）。已配置的钩子「无目录」要保持无目录 —— 不拿记忆值去覆盖。
+  // 目录：null = 用户没碰过 → 按钩子 / 缺省值推导（目录清单是异步到的，不能只在
+  // 首帧算一次）。已配置的钩子「无目录」要保持无目录 —— 不拿缺省值去覆盖。
   const [dirChoice, setDirChoice] = useState<string | null>(null)
   const dirId =
-    dirChoice ?? (webhook ? (webhook.directoryId ?? '') : rememberedRunDirId(directories))
+    dirChoice ?? (webhook ? (webhook.directoryId ?? '') : defaultTriggerDirId(directories))
   const [copied, setCopied] = useState<'curl' | 'path' | null>(null)
 
   useEffect(() => {
@@ -360,8 +361,8 @@ function WebhookDialogBody({
                 <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
                 {dirMissing ? <option value={dirId}>{t('（已删除的目录）')}</option> : null}
                 {directories.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name || d.path}
+                  <option key={d.id} value={d.id} title={d.path}>
+                    {directoryOptionLabel(d)}
                   </option>
                 ))}
               </select>

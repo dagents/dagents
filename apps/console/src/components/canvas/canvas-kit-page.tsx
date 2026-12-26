@@ -24,7 +24,7 @@ import { RunPermissionSummary } from '@/components/canvas/run-permission-summary
 import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
 import { Icon } from '@/components/icon'
-import { pickDirectory, createDirectory } from '@/lib/directories'
+import { pickDirectory, createDirectory, directoryOptionLabel } from '@/lib/directories'
 import { fetchRunNodeSpans, type RunNodeSpan } from '@/lib/node-spans'
 import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
 import type { DeliverableItem } from '@dagents/contracts'
@@ -1175,8 +1175,8 @@ export function CanvasKitPage({
                       <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
                     ) : null}
                     {directories.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name || d.path}
+                      <option key={d.id} value={d.id} title={d.path}>
+                        {directoryOptionLabel(d)}
                       </option>
                     ))}
                   </select>

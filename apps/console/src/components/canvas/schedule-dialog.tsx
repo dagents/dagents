@@ -32,19 +32,20 @@ import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useDirectories } from '@/components/use-directories'
 import { useI18n } from '@/i18n'
+import { directoryOptionLabel } from '@/lib/directories'
 import { timeAgo, timeTitle } from '@/lib/format'
 import {
   SCHEDULE_CRON_MAX_CHARS,
   SCHEDULE_NAME_MAX_CHARS,
   browserTimezone,
   createSchedule,
+  defaultTriggerDirId,
   deleteSchedule,
   describeTriggerError,
   formatTriggerTime,
   listSchedules,
   previewCron,
   quickCronError,
-  rememberedRunDirId,
   scheduleInputError,
   scheduleInputText,
   scheduleLastStatusLabel,
@@ -53,6 +54,15 @@ import {
   updateSchedule,
   type FlowSchedule,
 } from '@/lib/flow-triggers'
+import {
+  WEEKDAY_LABEL,
+  WEEKDAYS_MONDAY_FIRST,
+  cronToPreset,
+  presetToCron,
+  type PresetKind,
+  type SchedulePreset,
+  type Weekday,
+} from '@/lib/schedule-presets'
 import { runCanvasHref } from '@/lib/runs'
 import './schedule-dialog.css'
 
@@ -364,11 +374,15 @@ function ScheduleDialogBody({
           ) : null}
         </div>
 
-        <div className="modal-foot">
-          <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
-            {t('关闭')}
-          </button>
-        </div>
+        {/* 表单摊开时底部只留表单自己的吸底操作栏（取消 / 创建）——否则两行按钮叠在一起；
+            关对话框仍有头部 ×、Esc 与点遮罩三条路 */}
+        {!editing ? (
+          <div className="modal-foot">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={onClose}>
+              {t('关闭')}
+            </button>
+          </div>
+        ) : null}
       </div>
     </>
   )
@@ -390,6 +404,56 @@ interface ScheduleFormProps {
   onSaved: (saved: FlowSchedule, created: boolean) => void
 }
 
+/**
+ * 「重复方式」的控件取值（2026-12-26 产品走查）。它是 cron 表达式的派生视图
+ * （换算在 lib/schedule-presets）：选一种方式或改控件 → 写回表达式；手改表达式 →
+ * 亮着的方式自动跟着变。表达式始终是唯一真相，提交 / 预览 / 校验走的还是原来那条路。
+ */
+interface PresetDraft {
+  /** `HH:MM`。 */
+  time: string
+  weekdays: Weekday[]
+  every: number
+  unit: 'hours' | 'minutes'
+}
+
+const PRESET_KIND_LABEL: Record<PresetKind, string> = {
+  daily: '每天',
+  weekly: '每周',
+  interval: '每隔',
+  custom: '自定义',
+}
+const PRESET_KINDS: readonly PresetKind[] = ['daily', 'weekly', 'interval', 'custom']
+
+const defaultDraft = (): PresetDraft => ({ time: '09:00', weekdays: [1], every: 1, unit: 'hours' })
+
+/** 把一种已认出的表达式的取值并进控件；认不出（自定义）则控件保持原值。 */
+function draftFrom(preset: SchedulePreset, fallback: PresetDraft): PresetDraft {
+  switch (preset.kind) {
+    case 'daily':
+      return { ...fallback, time: preset.time }
+    case 'weekly':
+      return { ...fallback, weekdays: preset.weekdays, time: preset.time }
+    case 'interval':
+      return { ...fallback, every: preset.every, unit: preset.unit }
+    default:
+      return fallback
+  }
+}
+
+function toPreset(kind: PresetKind, draft: PresetDraft): SchedulePreset {
+  switch (kind) {
+    case 'daily':
+      return { kind, time: draft.time }
+    case 'weekly':
+      return { kind, weekdays: draft.weekdays, time: draft.time }
+    case 'interval':
+      return { kind, every: draft.every, unit: draft.unit }
+    default:
+      return { kind: 'custom' }
+  }
+}
+
 /** 新建 / 编辑表单（按 editing key 重挂 —— 每次打开都是干净的初值）。 */
 function ScheduleForm({
   flowId,
@@ -401,14 +465,25 @@ function ScheduleForm({
   const { t } = useI18n()
   const [name, setName] = useState(schedule?.name ?? '')
   const [cron, setCron] = useState(schedule?.cron ?? '')
+  // 重复方式：亮着哪一项由表达式反推（presetKind）；下面摆哪一组控件（panelKind）
+  // 平时与它一致——点切换钮、手改表达式都会让两者对齐。唯一的不一致是「每周」把
+  // 星期全取消：表达式暂时为空、哪一项都不亮，但控件要留着让人把星期选回来。
+  const [draft, setDraft] = useState<PresetDraft>(() =>
+    draftFrom(cronToPreset(schedule?.cron ?? ''), defaultDraft()),
+  )
+  const [panelKind, setPanelKind] = useState<PresetKind>(
+    () => cronToPreset(schedule?.cron ?? '').kind,
+  )
+  const presetKind = cronToPreset(cron).kind
+  const cronInputRef = useRef<HTMLInputElement | null>(null)
   // 时区：新建缺省浏览器的 IANA 名；留空 = 网关本地时区
   const [timezone, setTimezone] = useState(schedule ? schedule.timezone : browserTimezone())
   const [input, setInput] = useState(schedule ? scheduleInputText(schedule.input) : '')
-  // 目录：null = 用户没碰过 → 按调度 / 记忆值推导（目录清单是异步到的，不能只在
-  // 首帧算一次）。编辑态的「无目录」要保持无目录 —— 不拿记忆值去覆盖。
+  // 目录：null = 用户没碰过 → 按调度 / 缺省值推导（目录清单是异步到的，不能只在
+  // 首帧算一次）。编辑态的「无目录」要保持无目录 —— 不拿缺省值去覆盖。
   const [dirChoice, setDirChoice] = useState<string | null>(null)
   const dirId =
-    dirChoice ?? (schedule ? (schedule.directoryId ?? '') : rememberedRunDirId(directories))
+    dirChoice ?? (schedule ? (schedule.directoryId ?? '') : defaultTriggerDirId(directories))
   const [enabled, setEnabled] = useState(schedule ? schedule.enabled : true)
   // 交付策略：新建取缺省（不补跑 / 上一轮没完就跳过），编辑取该调度的现值
   const [catchUp, setCatchUp] = useState(schedule ? schedule.catchUp === 'run_once' : false)
@@ -456,6 +531,36 @@ function ScheduleForm({
   const dirMissing = dirId !== '' && !directories.some((d) => d.id === dirId)
   const cronInvalid = preview.kind === 'invalid'
   const cronError = cronInvalid ? (preview.error ?? t('该表达式不会触发')) : null
+  const hasCron = Boolean(cron.trim())
+
+  /** 改控件 → 换算成表达式写回；凑不出合法表达式时写空串（提交按钮据此禁用）。 */
+  const applyDraft = (next: PresetDraft, kind: PresetKind): void => {
+    setDraft(next)
+    setCron(presetToCron(toPreset(kind, next)) ?? '')
+  }
+
+  /** 点一种重复方式：控件从「当前表达式恰好就是这个方式」继承取值，否则用缺省。 */
+  const chooseKind = (kind: PresetKind): void => {
+    if (kind === 'custom') {
+      // 不清空表达式：点「自定义」多半是想在现有基础上手改。表达式仍是某种预设时
+      // 控件保持原样（与亮着的那一项一致），真的改成了别的形状再由 editCron 收起。
+      cronInputRef.current?.focus()
+      if (presetKind === 'custom') setPanelKind('custom')
+      return
+    }
+    setPanelKind(kind)
+    const current = cronToPreset(cron)
+    applyDraft(draftFrom(current.kind === kind ? current : { kind: 'custom' }, draft), kind)
+  }
+
+  /** 手改表达式：认出是哪种方式，控件就换成那一种（亮着「每天」时下面不该还是
+   *  「每隔」的控件）；认不出（自定义）则收起预设控件——表达式框本身就是它的编辑面。 */
+  const editCron = (value: string): void => {
+    const preset = cronToPreset(value)
+    setCron(value)
+    setPanelKind(preset.kind)
+    if (preset.kind !== 'custom') setDraft(draftFrom(preset, draft))
+  }
 
   const submit = async (): Promise<void> => {
     if (submitting) return
@@ -525,10 +630,109 @@ function ScheduleForm({
         </div>
       </div>
 
+      <fieldset className="sched-repeat" data-testid="schedule-repeat">
+        <legend className="form-section-label">{t('重复方式')}</legend>
+        <div className="sched-repeat-kinds">
+          {PRESET_KINDS.map((k) => {
+            const active = hasCron && presetKind === k
+            return (
+              <button
+                key={k}
+                type="button"
+                className={`sched-repeat-kind${active ? ' is-active' : ''}`}
+                aria-pressed={active}
+                data-testid={`sched-repeat-${k}`}
+                onClick={() => chooseKind(k)}
+              >
+                {t(PRESET_KIND_LABEL[k])}
+              </button>
+            )
+          })}
+        </div>
+
+        {panelKind === 'daily' ? (
+          <label className="sched-repeat-control">
+            <span>{t('时间')}</span>
+            <input
+              type="time"
+              className="input"
+              value={draft.time}
+              onChange={(e) => applyDraft({ ...draft, time: e.target.value }, 'daily')}
+            />
+          </label>
+        ) : null}
+
+        {panelKind === 'weekly' ? (
+          <>
+            <div className="sched-weekdays" role="group" aria-label={t('星期')}>
+              {WEEKDAYS_MONDAY_FIRST.map((d) => (
+                <label key={d} className="sched-weekday">
+                  <input
+                    type="checkbox"
+                    checked={draft.weekdays.includes(d)}
+                    onChange={(e) =>
+                      applyDraft(
+                        {
+                          ...draft,
+                          weekdays: e.target.checked
+                            ? [...draft.weekdays, d]
+                            : draft.weekdays.filter((x) => x !== d),
+                        },
+                        'weekly',
+                      )
+                    }
+                  />
+                  <span>{t(WEEKDAY_LABEL[d])}</span>
+                </label>
+              ))}
+            </div>
+            {draft.weekdays.length === 0 ? (
+              <span className="sched-field-error" role="alert">
+                {t('至少选一天')}
+              </span>
+            ) : null}
+            <label className="sched-repeat-control">
+              <span>{t('时间')}</span>
+              <input
+                type="time"
+                className="input"
+                value={draft.time}
+                onChange={(e) => applyDraft({ ...draft, time: e.target.value }, 'weekly')}
+              />
+            </label>
+          </>
+        ) : null}
+
+        {panelKind === 'interval' ? (
+          <label className="sched-repeat-control">
+            <span>{t('每隔')}</span>
+            <input
+              type="number"
+              className="input sched-repeat-every"
+              min={1}
+              max={draft.unit === 'minutes' ? 59 : 23}
+              value={draft.every}
+              onChange={(e) => applyDraft({ ...draft, every: Number(e.target.value) }, 'interval')}
+            />
+            <select
+              className="select"
+              value={draft.unit}
+              onChange={(e) =>
+                applyDraft({ ...draft, unit: e.target.value as 'hours' | 'minutes' }, 'interval')
+              }
+            >
+              <option value="hours">{t('小时')}</option>
+              <option value="minutes">{t('分钟')}</option>
+            </select>
+          </label>
+        ) : null}
+      </fieldset>
+
       <div className="field">
         <label htmlFor="sched-cron">{t('cron 表达式')}</label>
         <input
           id="sched-cron"
+          ref={cronInputRef}
           className={`input mono${cronInvalid ? ' invalid' : ''}`}
           value={cron}
           maxLength={SCHEDULE_CRON_MAX_CHARS}
@@ -536,8 +740,13 @@ function ScheduleForm({
           autoFocus
           aria-invalid={cronInvalid}
           aria-describedby="sched-cron-preview"
-          onChange={(e) => setCron(e.target.value)}
+          onChange={(e) => editCron(e.target.value)}
         />
+        {presetKind !== 'custom' && hasCron ? (
+          <span className="field-hint">
+            {t('由上面的选择生成；直接修改这里就变成自定义表达式')}
+          </span>
+        ) : null}
       </div>
       <div
         id="sched-cron-preview"
@@ -600,8 +809,8 @@ function ScheduleForm({
           <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
           {dirMissing ? <option value={dirId}>{t('（已删除的目录）')}</option> : null}
           {directories.map((d) => (
-            <option key={d.id} value={d.id}>
-              {d.name || d.path}
+            <option key={d.id} value={d.id} title={d.path}>
+              {directoryOptionLabel(d)}
             </option>
           ))}
         </select>
@@ -644,29 +853,33 @@ function ScheduleForm({
         </span>
       </section>
 
-      {formError ? (
-        <div className="modal-error" role="alert">
-          {formError.reason}
-          {formError.detail ? <div className="sched-error-detail">{formError.detail}</div> : null}
-        </div>
-      ) : null}
+      {/* 底栏吸底（样式见 .sched-form-foot）：表单比对话框高时「创建」不必滚到底才看得见，
+          提交报错也留在按钮旁边而不是被盖在滚动区里 */}
+      <div className="sched-form-foot">
+        {formError ? (
+          <div className="modal-error" role="alert">
+            {formError.reason}
+            {formError.detail ? <div className="sched-error-detail">{formError.detail}</div> : null}
+          </div>
+        ) : null}
 
-      <div className="sched-form-actions">
-        <button
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={onCancel}
-          disabled={submitting}
-        >
-          {t('取消')}
-        </button>
-        <button
-          type="submit"
-          className="btn btn-primary btn-sm"
-          disabled={submitting || cronInvalid || !cron.trim()}
-        >
-          {submitting ? t('保存中…') : schedule ? t('保存') : t('创建')}
-        </button>
+        <div className="sched-form-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onCancel}
+            disabled={submitting}
+          >
+            {t('取消')}
+          </button>
+          <button
+            type="submit"
+            className="btn btn-primary btn-sm"
+            disabled={submitting || cronInvalid || !cron.trim()}
+          >
+            {submitting ? t('保存中…') : schedule ? t('保存') : t('创建')}
+          </button>
+        </div>
       </div>
     </form>
   )

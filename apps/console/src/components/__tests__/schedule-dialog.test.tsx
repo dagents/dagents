@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ScheduleDialog } from '@/components/canvas/schedule-dialog'
 import type { FlowSchedule } from '@/lib/flow-triggers'
@@ -118,7 +118,11 @@ function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Cal
       if (p === '/api/schedules/preview') {
         if (gw.previewDown) return json({ success: false, error: 'gateway unavailable' }, 502)
         const { cron } = JSON.parse(body) as { cron: string }
-        const valid = /^\d{1,2} \d{1,2} \* \* \*$/.test(cron)
+        // 认每天 / 每周（星期列表）/ 每隔 N 分钟或小时——与白话选择器生成的形状一致
+        const valid =
+          /^(\d{1,2} \d{1,2} \* \* (\*|[\d,]+)|\*\/\d{1,2} \* \* \* \*|0 \*\/\d{1,2} \* \* \*)$/.test(
+            cron,
+          )
         return json(
           valid
             ? { success: true, data: { valid: true, next: PREVIEW_TIMES, error: null } }
@@ -280,7 +284,8 @@ describe('ScheduleDialog — §4 新建', () => {
       name: '晨报',
       timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       input: '今日简报',
-      directoryId: null,
+      // 目录缺省不再是「无目录」：没有记忆值时取清单第一个（2026-12-26 产品走查）
+      directoryId: 'd1',
       enabled: true,
       // 交付策略缺省：不补跑、上一轮没完就跳过
       catchUp: 'skip',
@@ -511,5 +516,161 @@ describe('ScheduleDialog — §9 交付策略（案例盈利轮 R4）', () => {
     expect(JSON.parse(patch.body)).toMatchObject({ catchUp: 'skip', overlap: 'allow' })
     expect(await screen.findByTestId('sched-tag-overlap')).toHaveTextContent('允许并行')
     expect(screen.queryByTestId('sched-tag-catch-up')).toBeNull()
+  })
+})
+
+describe('ScheduleDialog — §10 重复方式：白话选择器（2026-12-26 产品走查）', () => {
+  const kind = (k: string): HTMLElement => screen.getByTestId(`sched-repeat-${k}`)
+  const openNew = async (): Promise<void> => {
+    installGateway()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+  }
+
+  it('刚打开：没有一种方式亮着，表达式为空，预览仍是「即时预览」提示', async () => {
+    await openNew()
+    for (const k of ['daily', 'weekly', 'interval', 'custom']) {
+      expect(kind(k), k).toHaveAttribute('aria-pressed', 'false')
+    }
+    expect(cronInput()).toHaveValue('')
+    expect(within(screen.getByTestId('cron-preview')).getByText(/即时预览/)).toBeInTheDocument()
+  })
+
+  it('点「每天」→ 缺省 09:00 写成 0 9 * * *，「每天」亮着，预览有效；改时间表达式跟着变', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('daily'))
+    expect(cronInput()).toHaveValue('0 9 * * *')
+    expect(kind('daily')).toHaveAttribute('aria-pressed', 'true')
+    await waitFor(() =>
+      expect(screen.getByTestId('cron-preview')).toHaveAttribute('data-state', 'valid'),
+    )
+
+    fireEvent.change(screen.getByLabelText('时间'), { target: { value: '18:30' } })
+    expect(cronInput()).toHaveValue('30 18 * * *')
+  })
+
+  it('「每周」：缺省周一；勾周三 → 0 9 * * 1,3；全取消 → 表达式清空、提示至少选一天、提交禁用', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('weekly'))
+    expect(cronInput()).toHaveValue('0 9 * * 1')
+    expect(screen.getByLabelText('周一')).toBeChecked()
+
+    await user.click(screen.getByLabelText('周三'))
+    expect(cronInput()).toHaveValue('0 9 * * 1,3')
+
+    await user.click(screen.getByLabelText('周一'))
+    await user.click(screen.getByLabelText('周三'))
+    expect(cronInput()).toHaveValue('')
+    expect(screen.getByRole('alert')).toHaveTextContent('至少选一天')
+    expect(kind('weekly')).toHaveAttribute('aria-pressed', 'false')
+    // 控件不消失：用户只是暂时取消光了，还要接着选
+    expect(screen.getByLabelText('星期')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled()
+  })
+
+  it('「每隔」：缺省 1 小时 → 0 */1 * * *；改成 2 分钟 → */2 * * * *', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('interval'))
+    expect(cronInput()).toHaveValue('0 */1 * * *')
+
+    const every = within(kind('interval').closest('[data-testid="schedule-repeat"]')!).getByRole(
+      'spinbutton',
+    )
+    fireEvent.change(every, { target: { value: '2' } })
+    expect(cronInput()).toHaveValue('0 */2 * * *')
+    fireEvent.change(within(screen.getByTestId('schedule-repeat')).getByRole('combobox'), {
+      target: { value: 'minutes' },
+    })
+    expect(cronInput()).toHaveValue('*/2 * * * *')
+  })
+
+  it('手写成认不出的表达式 → 「自定义」亮着；写回预设形状 → 对应方式亮着', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.type(cronInput(), '0 9 * * 1-5')
+    expect(kind('custom')).toHaveAttribute('aria-pressed', 'true')
+    await user.clear(cronInput())
+    await user.type(cronInput(), '0 9 * * *')
+    expect(kind('daily')).toHaveAttribute('aria-pressed', 'true')
+    expect(kind('custom')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('点「自定义」不清空已有表达式，只把焦点交给表达式输入框', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('daily'))
+    await user.click(kind('custom'))
+    expect(cronInput()).toHaveValue('0 9 * * *')
+    expect(document.activeElement).toBe(cronInput())
+    // 表达式仍是「每天」的形状 → 「每天」照旧亮着，时间控件也留着（控件与亮着的那一项一致）
+    expect(kind('daily')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByLabelText('时间')).toHaveValue('09:00')
+  })
+
+  it('手改成另一种方式的形状 → 控件跟着换成那一种（亮着「每天」时下面不该还是「每隔」）', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('interval'))
+    const repeat = (): HTMLElement => screen.getByTestId('schedule-repeat')
+    expect(within(repeat()).getByRole('combobox')).toBeInTheDocument()
+
+    await user.clear(cronInput())
+    await user.type(cronInput(), '30 18 * * *')
+    expect(kind('daily')).toHaveAttribute('aria-pressed', 'true')
+    expect(kind('interval')).toHaveAttribute('aria-pressed', 'false')
+    expect(within(repeat()).queryByRole('combobox')).toBeNull()
+    expect(screen.getByLabelText('时间')).toHaveValue('18:30')
+  })
+
+  it('手写成认不出的形状 → 预设控件收起（表达式框就是自定义的编辑面）', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    await user.click(kind('weekly'))
+    expect(screen.getByLabelText('星期')).toBeInTheDocument()
+
+    await user.clear(cronInput())
+    await user.type(cronInput(), '0 9 * * 1-5')
+    expect(kind('custom')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByLabelText('星期')).toBeNull()
+  })
+
+  it('表单摊开时底部只有表单自己的操作栏（不再叠一行「关闭」）；取消后「关闭」回来', async () => {
+    const user = userEvent.setup()
+    await openNew()
+    expect(screen.getAllByRole('button', { name: '关闭' })).toHaveLength(1) // 只剩头部 ×
+    expect(screen.getByRole('button', { name: '创建' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '取消' }))
+    expect(screen.getAllByRole('button', { name: '关闭' })).toHaveLength(2)
+  })
+
+  it('编辑一条每周的调度：打开即亮「每周」，星期与时间从表达式回填', async () => {
+    installGateway([schedule({ id: 's-1', name: '周报', cron: '30 18 * * 1,3' })])
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('周报')
+    await user.click(screen.getByRole('button', { name: '编辑' }))
+    expect(kind('weekly')).toHaveAttribute('aria-pressed', 'true')
+    expect(cronInput()).toHaveValue('30 18 * * 1,3')
+    expect(screen.getByLabelText('周一')).toBeChecked()
+    expect(screen.getByLabelText('周三')).toBeChecked()
+    expect(screen.getByLabelText('周五')).not.toBeChecked()
+    expect(screen.getByLabelText('时间')).toHaveValue('18:30')
+  })
+
+  it('目录缺省：没有记忆值时取清单第一个（此前落到「无目录」）；下拉项显示「名称 — 路径」', async () => {
+    await openNew()
+    expect(screen.getByLabelText('项目目录')).toHaveValue('d1')
+    expect(screen.getByRole('option', { name: 'Dir One — /p1' })).toBeInTheDocument()
+    expect(screen.getByRole('option', { name: 'Dir Two — /p2' })).toBeInTheDocument()
+  })
+
+  it('目录缺省：有记忆值时仍优先记忆值', async () => {
+    localStorage.setItem('dagents.canvas.runDir', 'd2')
+    await openNew()
+    expect(screen.getByLabelText('项目目录')).toHaveValue('d2')
   })
 })
