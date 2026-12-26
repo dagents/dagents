@@ -31,7 +31,7 @@ const toastSpy = vi.hoisted(() => ({
 vi.mock('@/components/toast', () => ({ useToast: () => toastSpy }))
 
 import { RunDetail, pickRunError, shouldShowInput } from '@/components/run-detail'
-import type { RunItem, RunResult } from '@/lib/runs'
+import { saveReviseNote, type RunItem, type RunResult } from '@/lib/runs'
 import type { RunNodeSpansResult } from '@/lib/node-spans'
 
 const RUN_ID = '11111111-1111-4111-8111-111111111111'
@@ -289,6 +289,23 @@ describe('RunDetail（运行现场页）', () => {
     await user.click(await screen.findByTestId('run-detail-resume'))
     await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/runs/run-3'))
     expect(callsTo('/resume', 'POST')).toHaveLength(1)
+  })
+
+  it('「按意见修改并重跑」跳过来：页头有交代（改了什么、几个节点），点「知道了」收起；结果下有意见框', async () => {
+    const user = userEvent.setup()
+    saveReviseNote(RUN_ID, {
+      fromRunId: 'run-0',
+      changes: ['把「撰写」改成摘要', '加一节风险'],
+      changedNodeIds: ['writer'],
+    })
+    render(<RunDetail runId={RUN_ID} />)
+    const note = await screen.findByTestId('run-revise-note')
+    expect(note).toHaveTextContent('已按你的意见修改了流程：把「撰写」改成摘要；加一节风险')
+    expect(note).toHaveTextContent('改动了 1 个节点，其余复用了上次的结果')
+    // 已结束的运行（流程还在、不是试运行）→ 结果下方有意见框
+    expect(await screen.findByTestId('run-feedback')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '知道了' }))
+    expect(screen.queryByTestId('run-revise-note')).not.toBeInTheDocument()
   })
 
   it('找不到：404 进空态，不装作在加载', async () => {

@@ -28,6 +28,7 @@ import {
   validateFlowTopology,
   isPrivateHttpHost,
   applyAutoLayout,
+  canonicalJson,
   DEFAULT_THINKING_LEVEL,
   withDefaultThinkingLevel,
   hasTemplateVar,
@@ -579,6 +580,269 @@ function normalizeSafely(rawText: string): {
     // Empty flow fails validation with a parse-specific message below — keeps
     // the pipeline null-free and the repair loop informed about the real cause.
     return { flowData: { nodes: [], edges: [] }, droppedNodes: [], parseFailed: true }
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────
+// 按意见修改（2026-12-26：说需求 → 直接出结果 → 对结果提意见）
+// ─────────────────────────────────────────────────────────────────────────
+
+export interface ReviseFlowOptions {
+  flowId: string
+  /** 流程名——一句话生成的流程名就是用户当初说的那句话，是「原始需求」的来源。 */
+  flowName: string
+  /** 流程**当前**的结构（改它；旧结构由调用方先存版本快照）。 */
+  currentFlow: FlowData
+  /** 用户对上一次结果的反馈。 */
+  feedback: string
+  /** 上一次运行的产出正文（没有则 null——失败了的运行也让用户能提意见）。 */
+  resultText: string | null
+  selectedChatModel?: string
+}
+
+export type ReviseFlowResult =
+  | {
+      status: 'revised'
+      flowData: FlowData
+      /** 给用户看的改动说明（模型给的，1~3 条）。 */
+      changes: string[]
+      /** 确实变了的节点（改过或新增的）；不在这里的节点重跑时复用上次结果。 */
+      changedNodeIds: string[]
+      warnings: TopologyWarning[]
+      engineUsed: string
+      repairRounds: number
+    }
+  | { status: 'unchanged'; changes: string[]; engineUsed: string; repairRounds: number }
+  | {
+      status: 'failed'
+      /** too_large = 流程大到不适合让模型重抄（请用户去画布手改）。 */
+      stage: 'llm' | 'validation' | 'too_large'
+      error: string
+      validationErrors?: string[]
+      engineUsed: string | null
+      repairRounds: number
+    }
+
+/** 喂给模型的流程 JSON 上限：再大就不让模型重抄了（抄丢一个字段比不改更糟）。 */
+const REVISE_FLOW_JSON_CAP = 60_000
+/** 上次结果喂给模型的正文上限。 */
+const REVISE_RESULT_CAP = 8_000
+
+/**
+ * 修改规则（接在生成规则之后当 system 提示）。核心是「只改意见指向的地方」：
+ * 没变的节点重跑时直接复用上次的结果（暖缓存按节点输入哈希命中），改了就会
+ * 重新执行——既慢又花钱。
+ */
+export const REVISE_RULES = `现在不是从零生成：用户对一个已有工作流跑出来的结果提了意见，你的任务是按意见修改这个工作流。
+
+规则：
+1. 只改意见指向的地方——相关节点的 systemPrompt、输入模板或配置，必要时增删节点或连线；其余部分一律保持原样。
+2. 没改动的节点必须原样保留：id 不变、data.name 不变、data 里的每个字段与取值都不变。
+3. 意见是对成品的要求（再短一点、换个语气、加一节）→ 改产出成品的那个（那些）节点的指令；意见是对做法的要求（第二步不对、少查一个来源）→ 改对应的节点。
+4. 只输出一个 JSON 对象，不要任何解释文字：
+{"flow":{"nodes":[{"id":"…","type":"customNode","position":{"x":0,"y":0},"data":{…}}],"edges":[{"id":"…","source":"…","target":"…"}]},"changes":["一句话：改了哪里、为什么（给用户看的中文）"]}
+   changes 写 1~3 条。判断流程不需要修改时，flow 原样输出，changes 写 ["流程无需修改"]。`
+
+/** 流程 → 给模型看的 JSON：去掉布局坐标（成功后会重新排版），节点配置原样带全。 */
+export function flowForPrompt(flow: FlowData): string {
+  return JSON.stringify({
+    nodes: flow.nodes.map((n) => ({ id: n.id, data: n.data })),
+    edges: flow.edges,
+  })
+}
+
+/** 修改任务的用户消息：原始需求 / 当前流程 / 上次结果 / 意见，四段带标题。 */
+export function buildReviseUserMessage(args: {
+  request: string
+  flowJson: string
+  resultText: string | null
+  feedback: string
+}): string {
+  return [
+    '## 用户的原始需求',
+    args.request,
+    '',
+    '## 当前工作流（节点 type 一律是 customNode，节点类型看 data.name）',
+    args.flowJson,
+    '',
+    '## 上一次运行得到的结果',
+    args.resultText ?? '（这次运行没有产出——它在中途失败了）',
+    '',
+    '## 用户对结果的反馈',
+    args.feedback,
+  ].join('\n')
+}
+
+/**
+ * 模型输出 → { flow, changes }。容忍两种形态：包了一层 { flow, changes }，
+ * 或直接输出流程本身（此时没有改动说明）。其余交给修复循环。
+ */
+export function parseReviseOutput(
+  text: string,
+): { flow: unknown; changes: string[] } | { errors: string[] } {
+  let raw: unknown
+  try {
+    raw = extractJson(text)
+  } catch {
+    return { errors: ['模型输出中找不到可解析的 JSON'] }
+  }
+  const obj = (raw ?? {}) as Record<string, unknown>
+  const hasNodes = (v: unknown): boolean =>
+    v != null && typeof v === 'object' && Array.isArray((v as { nodes?: unknown }).nodes)
+  const wrapped = obj.flow !== undefined || obj.workflow !== undefined
+  const flow = wrapped ? (obj.flow ?? obj.workflow) : obj
+  if (!hasNodes(flow)) return { errors: ['JSON 里没有可用的 flow.nodes'] }
+  const changes = Array.isArray(obj.changes)
+    ? obj.changes
+        .filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+        .map((c) => c.trim())
+        .slice(0, 5)
+    : []
+  return { flow, changes }
+}
+
+/**
+ * 没改动的节点用**原对象**回填：模型重抄一遍的 data 哪怕语义相同，也以原作为准
+ * ——暖缓存按节点输入哈希复用，配置一字不差才稳妥地命中。
+ *
+ * 「模型没动这个节点」的判据：把**原节点**按同一套归一处理后再和模型给的比
+ * （canonicalJson，键序无关）。归一会给缺 label / 思考档位的节点补缺省值——用户
+ * 手搭的流程原本没有这些字段，不先归一就会被当成「改了」，既多存一个空版本、
+ * 又让没变的节点白跑一遍。新增的节点与确实改过的节点都记进 changedNodeIds。
+ */
+export function preserveUnchangedNodes(
+  current: FlowData,
+  revised: FlowData,
+): { flowData: FlowData; changedNodeIds: string[] } {
+  const original = new Map(current.nodes.map((n) => [n.id, n]))
+  const baseline = new Map(
+    normalizeToCanonicalFlow(current).flowData.nodes.map((n) => [n.id, n] as const),
+  )
+  const changedNodeIds: string[] = []
+  const nodes = revised.nodes.map((n) => {
+    const orig = original.get(n.id)
+    const base = baseline.get(n.id)
+    if (orig && base && canonicalJson(base.data) === canonicalJson(n.data)) {
+      return { ...orig, position: n.position }
+    }
+    changedNodeIds.push(n.id)
+    return n
+  })
+  return { flowData: { ...revised, nodes }, changedNodeIds }
+}
+
+function edgeKey(e: FlowData['edges'][number]): string {
+  return JSON.stringify([e.source, e.sourceHandle ?? null, e.target, e.targetHandle ?? null])
+}
+
+/** 两份流程的图是否相同（节点 id + 配置、连线；不看坐标、节点顺序与连线顺序）。 */
+export function sameGraph(a: FlowData, b: FlowData): boolean {
+  if (a.nodes.length !== b.nodes.length || a.edges.length !== b.edges.length) return false
+  const byId = new Map(b.nodes.map((n) => [n.id, n]))
+  for (const n of a.nodes) {
+    const m = byId.get(n.id)
+    if (!m || canonicalJson(n.data) !== canonicalJson(m.data)) return false
+  }
+  const keysOf = (edges: FlowData['edges']): string[] => edges.map(edgeKey).sort()
+  return canonicalJson(keysOf(a.edges)) === canonicalJson(keysOf(b.edges))
+}
+
+/**
+ * 按用户对结果的反馈修改一个已有流程（不落库——调用方负责存版本快照与审计）。
+ * 与生成同一条管线：同一套规则提示、同一套归一与校验、同一轮修复；多两道保险：
+ * 没改的节点用原对象回填（暖缓存命中），图没变就如实报 unchanged（不存空版本）。
+ */
+export async function reviseFlow(
+  opts: ReviseFlowOptions,
+  deps: Pick<GenerateDeps, 'loadAgents' | 'loadSkills' | 'callEngine'> = defaultGenerateDeps,
+): Promise<ReviseFlowResult> {
+  const flowJson = flowForPrompt(opts.currentFlow)
+  if (flowJson.length > REVISE_FLOW_JSON_CAP) {
+    return {
+      status: 'failed',
+      stage: 'too_large',
+      error: '流程太大，不适合按意见自动修改——请到画布里手动调整',
+      engineUsed: null,
+      repairRounds: 0,
+    }
+  }
+  const engineChoice = parseSelectedModel(opts.selectedChatModel)
+  const [agents, skills] = await Promise.all([deps.loadAgents(), deps.loadSkills()])
+  const messages: { role: string; content: string }[] = [
+    {
+      role: 'system',
+      content: `${buildWorkflowGeneratorPrompt(opts.flowName, agents, skills)}\n\n${REVISE_RULES}`,
+    },
+    {
+      role: 'user',
+      content: buildReviseUserMessage({
+        request: opts.flowName,
+        flowJson,
+        resultText: opts.resultText ? opts.resultText.slice(0, REVISE_RESULT_CAP) : null,
+        feedback: opts.feedback,
+      }),
+    },
+  ]
+  let engineUsed: string | null = null
+  try {
+    const outcome = await runStructuredLlm({
+      callEngine: (msgs) => deps.callEngine(engineChoice, msgs),
+      messages,
+      repairInstruction: buildRepairInstruction,
+      maxRepairRounds: MAX_REPAIR_ROUNDS,
+      onRepair: ({ round, errors }) =>
+        log.info('revise repair round', { flowId: opts.flowId, round, errors }),
+      parse: (text) => {
+        const parsed = parseReviseOutput(text)
+        if ('errors' in parsed) return { ok: false, errors: parsed.errors }
+        // parseReviseOutput 已经确认 nodes 是数组——这里不会再走 parseFailed 分支
+        const normalized = { ...normalizeToCanonicalFlow(parsed.flow), parseFailed: false }
+        const verdict = validate(normalized)
+        if (!verdict.ok) return { ok: false, errors: errorStrings(verdict.errors) }
+        return {
+          ok: true,
+          value: {
+            ...preserveUnchangedNodes(opts.currentFlow, normalized.flowData),
+            changes: parsed.changes,
+            warnings: verdict.warnings,
+          },
+        }
+      },
+    })
+    engineUsed = outcome.engineUsed
+    if (!outcome.ok) {
+      return {
+        status: 'failed',
+        stage: 'validation',
+        error: '按意见修改后的工作流未通过结构校验（已尝试一轮自动修复）',
+        validationErrors: outcome.errors,
+        engineUsed,
+        repairRounds: outcome.repairRounds,
+      }
+    }
+    const { flowData, changes, changedNodeIds, warnings } = outcome.value
+    const engine = engineUsed ?? 'n/a'
+    if (sameGraph(opts.currentFlow, flowData)) {
+      return {
+        status: 'unchanged',
+        changes,
+        engineUsed: engine,
+        repairRounds: outcome.repairRounds,
+      }
+    }
+    return {
+      status: 'revised',
+      // 坐标不可信，与生成同款按拓扑重排
+      flowData: applyAutoLayout(flowData),
+      changes,
+      changedNodeIds,
+      warnings,
+      engineUsed: engine,
+      repairRounds: outcome.repairRounds,
+    }
+  } catch (err) {
+    log.warn('revise engine failed', { flowId: opts.flowId, engineUsed, error: String(err) })
+    return { status: 'failed', stage: 'llm', error: String(err), engineUsed, repairRounds: 0 }
   }
 }
 

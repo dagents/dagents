@@ -255,3 +255,8 @@
     opacity: 0.6;
   }
 }
+
+/* 交接条里的关闭钮靠右（.rd-banner 是可换行的 flex） */
+.rd-banner .rd-banner-close {
+  margin-left: auto;
+}

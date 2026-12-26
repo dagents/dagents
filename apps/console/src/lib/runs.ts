@@ -751,7 +751,12 @@ export class RunStartError extends ApiError {
  */
 export async function startRun(
   flowId: string,
-  opts: { input?: string | null; directoryId?: string | null },
+  opts: {
+    input?: string | null
+    directoryId?: string | null
+    /** 暖缓存：沿谱系导入这条运行的输出为种子（「按意见修改并重跑」——没改的节点不重跑）。 */
+    warmFromRunId?: string | null
+  },
   makeId: () => string = () => crypto.randomUUID(),
 ): Promise<string> {
   const clientRunId = makeId()
@@ -760,6 +765,7 @@ export async function startRun(
     {
       ...(opts.input?.trim() ? { input: opts.input.trim() } : {}),
       ...(opts.directoryId ? { directoryId: opts.directoryId } : {}),
+      ...(opts.warmFromRunId ? { warmFromRunId: opts.warmFromRunId } : {}),
     },
     clientRunId,
   )
@@ -787,4 +793,50 @@ export async function fetchRunItem(runId: string, signal?: AbortSignal): Promise
   const item = normalizeRunItem(data)
   if (!item) throw new ApiError('run detail failed: malformed row', 200)
   return item
+}
+
+// ── 「按意见修改后重跑」的交接条（2026-12-26） ─────────────────────────────
+
+export interface ReviseNote {
+  /** 改的是哪一次运行的结果。 */
+  fromRunId: string
+  /** 给用户看的改动说明（模型给的）。 */
+  changes: string[]
+  /** 确实变了的节点；不在这里的节点重跑时复用了上次的结果。 */
+  changedNodeIds: string[]
+}
+
+const REVISE_NOTE_PREFIX = 'dagents.run.reviseNote.'
+
+/**
+ * 给下一条运行的现场页留话（「已按你的意见修改了流程：…」）。sessionStorage：
+ * 只在本标签页、这次会话里有效——换台设备打开同一个链接的人没提过意见，不该看到。
+ */
+export function saveReviseNote(runId: string, note: ReviseNote): void {
+  try {
+    window.sessionStorage.setItem(REVISE_NOTE_PREFIX + runId, JSON.stringify(note))
+  } catch {
+    /* 存不下就不显示交接条，不影响运行 */
+  }
+}
+
+/** 取走留给这条运行的交代：读一次即清（刷新页面不该再弹一遍）；坏值当没有。 */
+export function takeReviseNote(runId: string): ReviseNote | null {
+  try {
+    const key = REVISE_NOTE_PREFIX + runId
+    const raw = window.sessionStorage.getItem(key)
+    if (raw == null) return null
+    window.sessionStorage.removeItem(key)
+    const note = JSON.parse(raw) as Partial<ReviseNote> | null
+    const strings = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+    if (!note || typeof note.fromRunId !== 'string') return null
+    return {
+      fromRunId: note.fromRunId,
+      changes: strings(note.changes),
+      changedNodeIds: strings(note.changedNodeIds),
+    }
+  } catch {
+    return null
+  }
 }

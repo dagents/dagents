@@ -254,4 +254,30 @@ export const runs: Record<string, string> = {
   '没有留下过程记录': 'No process record was kept',
   '这个流程已经被删除——产出还在，但没法再跑或查看过程。':
     'This workflow has been deleted — the output is still here, but it cannot be rerun or inspected.',
+
+  // ── 对结果提意见（运行现场页的意见框，2026-12-26） ──
+  '对结果提意见': 'Give feedback on the result',
+  '结果不满意？说一句，我改了流程再跑一遍':
+    'Not happy with the result? Say what to change — the workflow is revised and run again',
+  '没跑成？说说哪里不对，我改了流程再跑一遍':
+    'Did not finish? Say what went wrong — the workflow is revised and run again',
+  '例如：太长了，压到 500 字以内；再加一节「风险提示」':
+    'e.g. Too long — keep it under 500 words; add a "Risks" section',
+  '例如：第二步总失败，换一种做法': 'e.g. The second step keeps failing — try another approach',
+  '按意见修改并重跑': 'Revise & run again',
+  '正在按意见修改…': 'Revising the workflow…',
+  '改好了，正在起跑…': 'Revised — starting the run…',
+  '只改受意见影响的节点，其余节点复用这次的结果；上一版可在画布的版本历史里回滚':
+    'Only the affected nodes change; the rest reuse this run\'s results. The previous version can be restored from the canvas version history',
+  '看过意见后判断流程不用改。把意见说得更具体些（改哪一部分、改成什么样），或直接点「再跑一次」。':
+    'The workflow was left as is. Be more specific (which part, change it to what), or just click "Run again".',
+  '改出来的流程没通过校验（已自动修复一轮）：{errors}':
+    'The revised workflow failed validation (one automatic repair was tried): {errors}',
+  '没能按意见修改：{reason}': 'Could not revise the workflow: {reason}',
+  '流程已按你的意见改好了，但没能起跑：{reason}':
+    'The workflow was revised, but the run could not start: {reason}',
+  '已按你的意见修改了流程：{changes}': 'The workflow was revised per your feedback: {changes}',
+  '（改动了 {n} 个节点，其余复用了上次的结果）':
+    ' ({n} node(s) changed; the rest reused the previous results)',
+  知道了: 'Got it',
 }

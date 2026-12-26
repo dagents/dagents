@@ -26,6 +26,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { PageShell } from '@/components/page-shell'
+import { RunFeedback } from '@/components/run-feedback'
 import { RunTerminal } from '@/components/run-terminal'
 import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
 import { useToast } from '@/components/toast'
@@ -49,6 +50,8 @@ import {
   runSourceLabel,
   runStatusLabel,
   runStatusTone,
+  takeReviseNote,
+  type ReviseNote,
   type RunItem,
 } from '@/lib/runs'
 import { spanToTerminalSection, type TerminalSection } from '@/lib/run-terminal-format'
@@ -116,11 +119,21 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const [pollFailed, setPollFailed] = useState(false)
   const [result, setResult] = useState<LoadedRunResult | null>(null)
   const [resumable, setResumable] = useState(false)
+  // 「按意见修改并重跑」跳过来时，上一页留给这条运行的交代（读一次即清）
+  const [reviseNote, setReviseNote] = useState<ReviseNote | null>(null)
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(() => Date.now())
   const failStreak = useRef(0)
 
   const live = useRunLive(runId || null)
+
+  // sessionStorage 只在浏览器有：放 effect 里读，服务端渲染与首帧客户端一致（不闪
+  // hydrated 警告）。留言读一次即清——所以**读到才设置**：开发模式会把 effect
+  // 跑两遍，第二遍读到空若也 set，就把第一遍读到的交代又抹掉了（e2e 抓到）。
+  useEffect(() => {
+    const note = runId ? takeReviseNote(runId) : null
+    if (note) setReviseNote(note)
+  }, [runId])
 
   // 元信息：只在打开与收尾时各读一次（中间态靠 node-spans 的 runStatus）。
   useEffect(() => {
@@ -397,6 +410,27 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
           </div>
         </header>
 
+        {reviseNote ? (
+          <div className="rd-banner" role="status" data-testid="run-revise-note">
+            <Icon name="sparkles" className="ic-14" aria-hidden="true" />
+            <span>
+              {t('已按你的意见修改了流程：{changes}', { changes: reviseNote.changes.join('；') })}
+              {reviseNote.changedNodeIds.length > 0
+                ? t('（改动了 {n} 个节点，其余复用了上次的结果）', {
+                    n: reviseNote.changedNodeIds.length,
+                  })
+                : ''}
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm rd-banner-close"
+              onClick={() => setReviseNote(null)}
+            >
+              {t('知道了')}
+            </button>
+          </div>
+        ) : null}
+
         {shouldShowInput(run?.input, run?.flowName ?? null) ? (
           <div className="rd-ask" data-testid="run-detail-input">
             <div className="rd-ask-label">{t('这次给的输入')}</div>
@@ -507,6 +541,15 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
                   markdown
                 />
               </div>
+            ) : null}
+            {flowId && run?.flowName && run.source !== 'trial' ? (
+              <RunFeedback
+                runId={runId}
+                flowId={flowId}
+                input={run.input}
+                directoryId={run.directoryId}
+                failed={terminalStatus !== 'completed' && terminalStatus !== 'partial_success'}
+              />
             ) : null}
             <details className="rd-process" data-testid="run-detail-process">
               <summary className="rd-process-summary">

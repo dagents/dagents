@@ -66,6 +66,8 @@ Webhook（routes/webhooks.ts） ─┘      → 执行引擎（异步，立即�
   `skipped_budget`。
 - **运行现场页的读源（2026-12-26）**：`GET /runs/:runId`（一条运行的元信息，与列表行同一份
   映射 `toRunItemDto`；**注册在全部静态 GET 之后**——Hono 按注册顺序匹配）。
+- **按意见修改流程（2026-12-26）**：`POST /workflows/:id/revise`（对结果提意见；`flow-generator.ts`
+  的 `reviseFlow` 与生成同一条管线，旧结构先存版本快照；`unchanged` 不存空版本，失败不动流程）。
 - **运行记录删除（2026-12-26）**：`DELETE /runs/:runId`（在途 409）、`DELETE /runs/orphans`
   （已删流程留下的记录）、`DELETE /workflows/:id?deleteRuns=1`（级联删已收尾的运行）。删序
   单源 `retention.ts` 的 `deleteRunsByIds`；`usage_events` 与 `audit_log` 永不删。
@@ -160,7 +162,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | 结果面板 | `components/canvas/canvas-results-panel.tsx` | 摘要/终端/轨迹三视图 + 产出清单 |
 | 轨迹投影 + 视图 | `lib/run-trace-model.ts` + `canvas/canvas-trace-view.tsx` | 帧流/spans → 统一 `RunTraceModel`；节点泳道甘特/事件台账/Inspector |
 | 运行中心 | `components/runs-view.tsx` + `runs-result-detail.tsx` + `lib/runs.ts` + `lib/use-run-activity.ts` | 跨流程运行列表：状态分组/来源/流程筛选、加载更多、行内动作（含删除已收尾的运行、页首清除已删流程的记录）；行首展开钮行内看产出（终稿 + 按节点折叠的产出清单，`GET /api/v1/runs/:id/result`，按需取、取过即缓存）；`use-run-activity` 是页面级单例 store（一个 `/runs/stats` 轮询 + 一个 WS 通配订阅，侧栏角标与运行页共用） |
-| 运行现场页 | `components/run-detail.tsx` + `markdown-view.tsx` + `lib/runs.ts`（`startRun` / `fetchRunItem` / `runPageHref`） | `/runs/:runId`：说需求 → 直接出结果的落点。运行中直播终端 + 停止；结束后失败原因 → 终稿（按 Markdown 渲染，零依赖、不走 innerHTML）→ 产出清单 → 折叠的过程；再跑一次（暖缓存）/ 断点可续时「从这里继续」/「查看是怎么做的」回画布旁观。数据三条线：单行元信息、node-spans 轮询（终态判据 + 回放源）、SSE 直播 |
+| 运行现场页 | `components/run-detail.tsx` + `run-feedback.tsx` + `markdown-view.tsx` + `lib/runs.ts`（`startRun` / `fetchRunItem` / `runPageHref` / `saveReviseNote`）+ `lib/flow-revise.ts` | `/runs/:runId`：说需求 → 直接出结果的落点。运行中直播终端 + 停止；结束后失败原因 → 终稿（按 Markdown 渲染，零依赖、不走 innerHTML）→ 产出清单 → 折叠的过程；再跑一次（暖缓存）/ 断点可续时「从这里继续」/「查看是怎么做的」回画布旁观；结果下方「对结果提意见」→ 修改同一个流程 + 暖缓存重跑，新运行页头交代改了什么。数据三条线：单行元信息、node-spans 轮询（终态判据 + 回放源）、SSE 直播 |
 | 智能体工厂 | `components/agent-factory/` + `lib/agent-factory-plan.ts` | 指挥台（阵容 / 名单池 / 方案）；纯逻辑下沉 lib 并单测 |
 | 模板库 | `components/flow-template-gallery.tsx` | 模板库（分类筛选含团队）/ 我的模板 |
 | 设置 | `components/settings-view.tsx` | LLM Provider / CLI 运行时 / 项目目录 / 通知 / 用量与成本（含花费上限）/ 审计 / 规划中 |

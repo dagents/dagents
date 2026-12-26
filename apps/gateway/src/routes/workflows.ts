@@ -67,6 +67,7 @@ import {
   toNodeSpanStatus,
   listTerminalRunIdsByFlow,
   countActiveRunsByFlow,
+  getRunResultSource,
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
@@ -85,6 +86,8 @@ import {
   listFlowVersions,
   restoreFlowVersion,
 } from '../repositories/flow-versions.repo.js'
+import { reviseFlow } from './flow-generator.js'
+import { toResultText } from './runs.js'
 
 export const workflowsRoutes = new Hono()
 
@@ -104,6 +107,14 @@ const updateBodySchema = z.object({
   status: z.enum(['draft', 'published', 'archived']).optional(),
   /** flow 级上下文（P2a）：null = 清空。 */
   contextMd: z.string().max(131_072).nullable().optional(),
+})
+
+/** 按意见修改的请求体（对结果提意见，2026-12-26）。 */
+const reviseBodySchema = z.object({
+  feedback: z.string().trim().min(1).max(4000),
+  /** 反馈针对的那次运行——它的产出会连同意见一起交给模型；必须是本流程的运行。 */
+  basedOnRunId: z.string().uuid().optional(),
+  selectedChatModel: z.string().optional(),
 })
 
 workflowsRoutes.get('/', async (c) => {
@@ -280,6 +291,114 @@ workflowsRoutes.put('/:id', async (c) => {
   })
 
   return ok(c, { flow: normalizeFlowDetail(row) })
+})
+
+// ── 按意见修改（2026-12-26：说需求 → 直接出结果 → 对结果提意见） ──────────
+
+/**
+ * POST /:id/revise —— 用户对一次运行的结果提意见，按意见修改**这个流程**
+ * （不是另建一个），随后由控制台用同一个输入 + 暖缓存重跑：没改的节点复用
+ * 上次结果，只有受意见影响的节点重新执行。
+ *
+ * 与 PUT 同一套保存纪律：结构变更前先给旧结构存版本快照（画布的版本历史里
+ * 可回滚），权限声明门在管线的结构校验里已经过。图没变就如实回 unchanged，
+ * 不存空版本。模型失败 / 校验不过 → 流程一字不动。
+ */
+workflowsRoutes.post('/:id/revise', async (c) => {
+  const id = c.req.param('id')
+  if (!UUID_RE.test(id)) return fail(c, 400, 'invalid flow id', { id })
+  const parsed = reviseBodySchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return fail(c, 400, 'invalid body', { detail: parsed.error.message })
+  }
+  const { feedback, basedOnRunId, selectedChatModel } = parsed.data
+
+  let existing: FlowRow | null
+  try {
+    existing = await getFlowById(id)
+  } catch (err) {
+    log.error('workflow detail query failed', { id, error: String(err) })
+    return fail(c, 502, 'workflow update failed')
+  }
+  if (!existing) return fail(c, 404, 'flow not found', { id })
+  const flowData = existing.flow_data
+  if (!flowData || typeof flowData !== 'object' || !Array.isArray((flowData as FlowData).nodes)) {
+    return fail(c, 422, '流程结构读不出来——请先到画布里保存一次', { id })
+  }
+
+  // 反馈针对的那次运行：产出正文（截断）连同意见一起交给模型，它才知道「结果」是什么
+  let resultText: string | null = null
+  if (basedOnRunId) {
+    const source = await getRunResultSource(basedOnRunId).catch(() => null)
+    if (!source) return fail(c, 404, 'run not found', { runId: basedOnRunId })
+    if (source.pipeline_id !== id) {
+      return fail(c, 422, '这次运行不属于该流程', { runId: basedOnRunId })
+    }
+    resultText = toResultText(source.output)?.text ?? null
+  }
+
+  const result = await reviseFlow({
+    flowId: id,
+    flowName: existing.name,
+    currentFlow: flowData as FlowData,
+    feedback,
+    resultText,
+    selectedChatModel,
+  })
+
+  if (result.status === 'failed') {
+    if (result.stage === 'validation') {
+      return fail(c, 422, result.error, {
+        stage: result.stage,
+        validationErrors: result.validationErrors,
+        engine: result.engineUsed,
+        repairRounds: result.repairRounds,
+      })
+    }
+    if (result.stage === 'too_large') return fail(c, 422, result.error, { stage: result.stage })
+    return fail(c, 502, `按意见修改失败: ${result.error}`, {
+      stage: result.stage,
+      engine: result.engineUsed,
+    })
+  }
+  if (result.status === 'unchanged') {
+    return ok(c, {
+      status: 'unchanged',
+      changes: result.changes,
+      engine: result.engineUsed,
+      repairRounds: result.repairRounds,
+      flow: normalizeFlowDetail(existing),
+    })
+  }
+
+  try {
+    await snapshotFlowVersion(id, existing.name, existing.flow_data, existing.context_md ?? null)
+    const row = await updateFlowFields(id, { flowDataJson: JSON.stringify(result.flowData) })
+    if (!row) return fail(c, 404, 'flow not found', { id })
+    await recordAudit(c, {
+      action: 'workflow.revise',
+      target: { type: 'workflow', id },
+      detail: {
+        feedback,
+        basedOnRunId: basedOnRunId ?? null,
+        changes: result.changes,
+        changedNodeIds: result.changedNodeIds,
+        engine: result.engineUsed,
+      },
+    })
+    return ok(c, {
+      status: 'revised',
+      flow: normalizeFlowDetail(row),
+      changes: result.changes,
+      changedNodeIds: result.changedNodeIds,
+      warnings: result.warnings,
+      engine: result.engineUsed,
+      repairRounds: result.repairRounds,
+    })
+  } catch (err) {
+    log.error('workflow revise save failed', { id, error: String(err) })
+    return fail(c, 502, 'workflow update failed')
+  }
 })
 
 /**

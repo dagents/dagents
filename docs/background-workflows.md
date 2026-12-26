@@ -235,8 +235,14 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   `?created=1` 并用 toast 说明原因；「只生成，先看画布」保留旧路径。
 - **路由顺序**：`GET /:runId` 必须注册在 `/stats`、`/orphans/count` 等静态 GET 之后（Hono 按
   注册顺序匹配）。`runs-page.test.ts` 之外，`run-result-and-delete.test.ts` 钉住了这条顺序。
+- **对结果提意见**（结果下方的意见框，`components/run-feedback.tsx`）：`POST /api/v1/workflows/:id/revise`
+  `{ feedback, basedOnRunId }` 按意见修改**这个流程**（旧结构先存版本快照，画布的版本历史可回滚；
+  与生成同一条管线），控制台再用同一个输入 + `warmFromRunId` 重跑——没改的节点复用上次的
+  结果。三个如实分支：模型判断不用改（`unchanged`，不起跑）/ 修改失败（流程不动，422 或 502）/
+  改好了但起跑被拒（说清「已改好、只是没起来」）。新运行的现场页页头留一条交代
+  （sessionStorage，读一次即清）。没跑成的运行也能提意见（「第二步总失败，换一种做法」）。
 - 不在本页：应答挂起的 HumanInput、运行中插话——都回画布（那边有完整面板）。e2e：
-  `31-say-and-get-result.spec.ts`（SR-01~05）。
+  `31-say-and-get-result.spec.ts`（SR-01~06）。
 
 ## 出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3）
 

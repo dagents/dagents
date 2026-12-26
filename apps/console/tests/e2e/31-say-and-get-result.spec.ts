@@ -1,6 +1,14 @@
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { createSeedContext, seedFlow, type SeedContext } from './helpers/seed'
+import {
+  createSeedContext,
+  mockLlmCalls,
+  resetMockLlm,
+  seedFlow,
+  seedMockLlmProvider,
+  setMockLlmScript,
+  type SeedContext,
+} from './helpers/seed'
 import { directReplyNode, linearFlow } from './helpers/flow-builder'
 
 /**
@@ -18,6 +26,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *   SR-04  运行现场页的另外两种形态：运行中（在跑的节点 + 停止）、失败（原因）；
  *          不存在的 id 进「找不到」空态
  *   SR-05  再跑一次：同输入 + 暖缓存起一条新运行，落到它的现场页
+ *   SR-06  对结果提意见：走**真实的**网关修改管线（模型由 Mock LLM 的脚本顶替）——
+ *          旧结构进版本快照、流程被改、同输入 + 暖缓存重跑、新运行页头有交代
  *
  * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
  * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
@@ -271,5 +281,97 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     // 新运行同样收尾出终稿（页面按新 runId 重挂，没有串上一条的状态）
     await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
     await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+  })
+  test('SR-06: 对结果提意见 → 真实修改管线：版本快照 + 流程被改 + 暖缓存重跑 + 新运行页有交代', async ({
+    page,
+    request,
+  }) => {
+    // 本机若有 claude CLI，网关的修改会走 CLI（慢、花钱、不确定）——请求经浏览器
+    // 出去时指定 Mock Provider 作引擎，管线其余部分全是真的
+    const providerId = await seedMockLlmProvider(ctx)
+    const REVISED_TEXT = '对比报告（修订版）：竞品 A 最便宜，补了一节风险提示'
+    await setMockLlmScript({
+      rules: [
+        {
+          match: { systemContains: '按意见修改' },
+          respond: {
+            text: JSON.stringify({
+              flow: linearFlow([directReplyNode('reply', { text: REVISED_TEXT })]),
+              changes: ['把结尾改成一句话结论', '加一节风险提示'],
+            }),
+          },
+        },
+      ],
+    })
+    await page.route('**/api/workflows/*/revise', async (route) => {
+      const body = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>
+      await route.continue({
+        postData: JSON.stringify({ ...body, selectedChatModel: `${providerId}::e2e-mock` }),
+      })
+    })
+
+    const started = await request.post(`/api/workflows/${seededFlowId}/run?async=1`, {
+      data: { input: 'e2e-say-feedback' },
+    })
+    const firstRunId = ((await started.json()) as { data: { runId: string } }).data.runId
+    ctx.runIds.push(firstRunId)
+    await page.goto(`/runs/${firstRunId}`)
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT, {
+      timeout: 30_000,
+    })
+
+    const rerunStarted = page.waitForResponse(
+      (r) => r.request().method() === 'POST' && /\/run\?async=1$/.test(r.url()),
+    )
+    await page.getByTestId('run-feedback-input').fill('结尾加一句话结论，再补一节风险提示')
+    await page.getByTestId('run-feedback-submit').click()
+    const secondRunId = ((await (await rerunStarted).json()) as { data: { runId: string } }).data
+      .runId
+    ctx.runIds.push(secondRunId)
+
+    // 落到新运行的现场页：页头交代改了什么，终稿已经是修订后的
+    await expect(page).toHaveURL(new RegExp(`/runs/${secondRunId}$`), { timeout: 30_000 })
+    const note = page.getByTestId('run-revise-note')
+    await expect(note).toContainText('已按你的意见修改了流程')
+    await expect(note).toContainText('把结尾改成一句话结论；加一节风险提示')
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(REVISED_TEXT)
+
+    // 模型拿到了意见与上一次的结果
+    const calls = await mockLlmCalls()
+    const lastUser = JSON.stringify(
+      (calls.at(-1) as { messages?: Array<{ role: string }> })?.messages ?? '',
+    )
+    expect(lastUser).toContain('结尾加一句话结论')
+    expect(lastUser).toContain(FINAL_TEXT)
+
+    // 流程确实被改了，旧结构在版本快照里（画布的版本历史可回滚）
+    const gateway = process.env.E2E_GATEWAY_URL ?? 'http://localhost:8080'
+    const flow = (await (
+      await request.get(`${gateway}/api/v1/workflows/${seededFlowId}`)
+    ).json()) as {
+      data: { flow: { flowData: { nodes: Array<{ data: { directReplyMessage?: string } }> } } }
+    }
+    expect(flow.data.flow.flowData.nodes.map((n) => n.data.directReplyMessage)).toContain(
+      REVISED_TEXT,
+    )
+    // 版本快照存的是修改前的结构：回滚过去，流程恢复原样（画布「版本历史」里就是这个动作）
+    const versions = (await (
+      await request.get(`${gateway}/api/v1/workflows/${seededFlowId}/versions`)
+    ).json()) as { data: { versions: Array<{ id: string }> } }
+    expect(versions.data.versions).toHaveLength(1)
+    const restored = await request.post(
+      `${gateway}/api/v1/workflows/${seededFlowId}/versions/${versions.data.versions[0]!.id}/restore`,
+    )
+    expect(restored.ok()).toBe(true)
+    const afterRestore = (await (
+      await request.get(`${gateway}/api/v1/workflows/${seededFlowId}`)
+    ).json()) as {
+      data: { flow: { flowData: { nodes: Array<{ data: { directReplyMessage?: string } }> } } }
+    }
+    expect(afterRestore.data.flow.flowData.nodes.map((n) => n.data.directReplyMessage)).toContain(
+      FINAL_TEXT,
+    )
+    await resetMockLlm()
   })
 })

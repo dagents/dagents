@@ -33,8 +33,10 @@ import {
   runStatusGroup,
   runStatusLabel,
   runStatusTone,
+  saveReviseNote,
   sourceQueryValues,
   statusesForGroup,
+  takeReviseNote,
   type RunItem,
 } from '@/lib/runs'
 
@@ -863,5 +865,49 @@ describe('startRun / fetchRunItem / runPageHref（运行现场页，2026-12-26�
   it('runPageHref：/runs/:runId（画布旁观之外的另一个家）', () => {
     expect(runPageHref('run-9')).toBe('/runs/run-9')
     expect(runPageHref('a/b')).toBe('/runs/a%2Fb')
+  })
+})
+
+describe('startRun（暖缓存）与「按意见修改后重跑」的交接条', () => {
+  it('startRun 带 warmFromRunId：请求体里带上谱系（没改的节点不重跑）', async () => {
+    stubFetch({
+      '/run?async=1': () => jsonResponse({ success: true, data: { runId: 'run-2', async: true } }),
+    })
+    expect(await startRun('f1', { input: 'x', warmFromRunId: 'run-1' })).toBe('run-2')
+    const init = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![1] as RequestInit
+    expect(JSON.parse(init.body as string)).toEqual({ input: 'x', warmFromRunId: 'run-1' })
+  })
+
+  it('saveReviseNote / takeReviseNote：读一次即清；坏值当没有；字段过滤成字符串数组', () => {
+    saveReviseNote('run-2', {
+      fromRunId: 'run-1',
+      changes: ['改了撰写'],
+      changedNodeIds: ['writer'],
+    })
+    expect(takeReviseNote('run-2')).toEqual({
+      fromRunId: 'run-1',
+      changes: ['改了撰写'],
+      changedNodeIds: ['writer'],
+    })
+    // 读过就没了（刷新页面不该再弹）
+    expect(takeReviseNote('run-2')).toBeNull()
+    expect(takeReviseNote('never-saved')).toBeNull()
+
+    window.sessionStorage.setItem(
+      'dagents.run.reviseNote.run-bad',
+      JSON.stringify({ changes: ['x', 3], changedNodeIds: 'nope' }),
+    )
+    expect(takeReviseNote('run-bad')).toBeNull() // 缺 fromRunId
+    window.sessionStorage.setItem(
+      'dagents.run.reviseNote.run-bad',
+      JSON.stringify({ fromRunId: 'r', changes: ['x', 3], changedNodeIds: 7 }),
+    )
+    expect(takeReviseNote('run-bad')).toEqual({
+      fromRunId: 'r',
+      changes: ['x'],
+      changedNodeIds: [],
+    })
+    window.sessionStorage.setItem('dagents.run.reviseNote.run-bad', '{not json')
+    expect(takeReviseNote('run-bad')).toBeNull()
   })
 })
