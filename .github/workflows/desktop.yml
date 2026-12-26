@@ -10,6 +10,8 @@
 # 镜像默认 npmmirror（受限网络实测可用），可用仓库变量 ELECTRON_MIRROR /
 # ELECTRON_BUILDER_BINARIES_MIRROR 覆盖（如维护者偏好直连 GitHub）。
 # 产物 upload-artifact 归档供人工取用——无发布基础设施（outOfScope：不做自动更新）。
+# 2026-12-26 起可被调用（workflow_call）：release.yml 打标签时调用本文件出包，
+# 把四个安装包作为 GitHub Release 附件上传——打包步骤只保留这一份。
 
 name: Desktop
 
@@ -21,6 +23,7 @@ on:
       - 'apps/desktop/**'
       - 'pnpm-lock.yaml'
       - '.github/workflows/desktop.yml'
+  workflow_call:
 
 concurrency:
   group: desktop-${{ github.ref }}

@@ -45,7 +45,14 @@
 ### 用户视角
 画布工具栏「定时」：给流程加一条或多条调度（cron + 可选时区 + 运行输入 + 项目目录 +
 交付策略），实时预览未来 5 次触发时刻；每条显示下次触发、上次结果（已起跑 / 补跑 /
-已跳过 / 起跑失败，带原因），可停用、编辑、删除。
+已跳过 / 预算已超未起跑 / 起跑失败，带原因），可停用、编辑、删除。
+
+**cron 可以不手写（2026-12-26 产品走查）**：对话框的「重复方式」提供每天（时间）/ 每周
+（星期多选 + 时间）/ 每隔 N（分钟 / 小时）/ 自定义四种。它是 cron 表达式的**派生视图**，
+不是第二份状态（`apps/console/src/lib/schedule-presets.ts` 的纯函数互转）：点切换钮或改控件
+→ 写回表达式；手改表达式 → 亮着的方式与下面的控件一起跟着变；认不出的形状一律「自定义」，
+不改写。提交 / 预览 / 校验仍走原来那一条路。新建调度的项目目录缺省 = 画布记忆值，否则
+清单第一个（与手动运行对话框同规则），不再缺省落到「无目录」。
 
 **交付策略**（案例盈利轮 R4，两条开关，缺省 = 保守）：
 
@@ -193,6 +200,22 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 打开（画布旁观 `?run=`）/ 去应答（挂起时）/ 续跑（checkpoint 可续时）/ 重跑（暖缓存
 `warmFromRunId`）/ 取消。全部复用既有端点，运行页不引入新的运行控制面。
 
+### 行内看产出与删除（2026-12-26 产品走查）
+
+此前想看一次运行交了什么只能进画布；运行记录不能删，试错的、流程早删了的记录一直堆着。
+
+- **展开看产出**：已收尾的行行首有展开钮，行下摊开「这次运行交了什么」——终稿置顶
+  （可全屏查看 / 复制）、产出清单按节点折叠、每行带一句预览、「在画布中打开」看全文与过程。
+  数据 `GET /api/v1/runs/:runId/result`（终稿 = `runs.output` 的正文，提取口径与画布产出清单
+  同一处；单段超 6 万字截断并标注，清单超 200 项截断并标注）；展开时按需取、取过即缓存
+  （已收尾的运行产出不会变）。在途 / 待输入的行没有展开钮。
+- **删除运行记录**：已收尾的行有「删除」；页首「清除已删除流程的记录（n）」清掉流程已不在的
+  孤儿行。网关 `DELETE /api/v1/runs/:runId`（在途 / 待输入 409）与 `DELETE /api/v1/runs/orphans`；
+  删流程时可勾选「同时删除它的运行记录」（`DELETE /workflows/:id?deleteRuns=1`，缺省勾上，
+  在途的留下并如实报数）。**只删执行轨迹**（runs / spans / journal / checkpoints / dispatch），
+  `usage_events` 与 `audit_log` 永不删——成本历史不因删记录而改写；删序单源
+  `retention.ts` 的 `deleteRunsByIds`，与保留清理共用。
+
 ## 出事的时候有人知道：通知的两半（2026-12-14，案例盈利轮 R3）
 
 「没人盯着时谁来起跑」有了定时与 Webhook 之后，缺的是另一半——**出事了谁会知道**。此前 run 的
@@ -216,7 +239,7 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 |---|---|---|
 | `run.finished` | 任何非试运行 run 到达终态（含应答窗超时收敛） | `run`：状态、`stopReason`、来源、耗时、`cost` / `priced` / `tokens`、首个失败节点的 `error`、`outputPreview`（≤4000 字） |
 | `run.awaiting_input` | run 挂起等待人工输入 | 同上；有人应答才会继续 |
-| `schedule.failed_to_start` | 定时触发被运行门拒绝 / 预检失败（429 / 422 / 404） | `schedule`：调度 id、流程 id、cron、错误 |
+| `schedule.failed_to_start` | 定时触发被运行门拒绝 / 预检失败（429 / 422 / 404）；花费超上限（402）只在首次撞上时发一次 | `schedule`：调度 id、流程 id、cron、错误 |
 | `ping` | 设置页「发送测试事件」 | 无 run |
 
 - 载荷在**落库之后**组装（状态 / 成本 / 错误都是终值）；试运行（`source=trial`）与被取代的旧 run
@@ -226,8 +249,10 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   （HMAC-SHA256 over 原始请求体）。
 - **去重键 = `run.runId + run.status`**：终态每个 run 至多一次，但重试可能造成重复投递。
 - 指标 `dagents_run_events_total{event, result}`。
-- 设置 → 通知 →「站外通知」：状态行（目标 host、是否签名）+「发送测试事件」
-  （`GET/POST /api/v1/run-events/config|test`；只回 host，完整 URL 不回浏览器）。
+- 设置 → 通知 →「站外通知」：可直接填地址与签名密钥并保存（`PUT /api/v1/run-events/config`，
+  空地址 = 清除）、「发送测试事件」；状态行只回目标 host 与来源（`db` / `env`），完整 URL 与
+  密钥永不回浏览器。**配置来源（2026-12-26）：数据库优先、环境变量兜底**——地址与密钥整体
+  加密存 `app_settings`；`DAGENTS_RUN_WEBHOOK_URL` / `_SECRET` 仍可用（没在界面配置时生效）。
 
 接收端验签（Node）：
 
@@ -248,6 +273,24 @@ export function verify(req, rawBody) {
 会**永远**停在「待输入」：既不算失败，也没人知道。`lib/awaiting-reaper.ts` 补上运行期的第三个：
 每分钟扫一次到期挂起，逐个收敛为 failed（挂起节点的 span 标注「应答窗口超时…」，运行页的「错误」
 列因此有解释）→ 完成通知 → 站外事件。
+
+## 花费刹车：日 / 月美元上限（2026-12-26 产品走查）
+
+定时与 Webhook 会在没人看着的时候一遍遍起跑，流程本身没有总额上限——一次写错的 cron 就能
+把账户刷爆。花费刹车给**整个网关**设一道总额上限：
+
+- **上限**：设置页「用量与成本」→「花费上限」，每日与每月各一个美元数（空 = 不限，0 = 全拦），
+  存 `app_settings` 键 `budget`；`GET/PUT /api/v1/budget`。没有「改了要重启」这回事。
+- **已花**：`usage_events.cost` 自**网关本地日历**的今日零点 / 本月 1 日零点起的合计——与账单页
+  同一把尺子。未计价的用量不计入，有这种行时已花是下限（界面会说明）。
+- **拦在哪**：运行门三处入口（手动运行 / 续跑 / 应答）超限回 `402` + `code: budget_exceeded` +
+  窗口读数（哪个窗口、上限、已花、何时恢复）；**只拦新的起跑**——在途的跑完照常计费；试运行
+  （零成本）豁免；续跑 / 应答拦在认领之前。读上限或读账单出错一律放行：刹车是护栏，不该把
+  一次数据库抖动放大成「所有运行都起不来」。
+- **定时触发**：被 402 拒绝的调度记 `last_status = skipped_budget`（计入 skipped 而非 failed），
+  清单行显示「预算已超，未起跑」；站外通知只在这条调度**首次**撞上上限时发一次（此后每个
+  tick 都会被拒，逐次发等于刷屏），到点恢复后的下一次成功起跑重新计数。
+- **到点自动恢复**：窗口按日历滚动，过了零点 / 月初自然放行，不需要人工重置。
 
 ## 内部信任：触发源怎么把 source 标到 run 上
 
@@ -274,8 +317,8 @@ export function verify(req, rawBody) {
 |---|---|---|
 | `DAGENTS_SCHEDULER_DISABLED` | 未设 | 置 `1` 关闭调度器（只想手动跑、或改由外部调度器经 Webhook 触发） |
 | `DAGENTS_SCHEDULER_TICK_MS` | `30000` | 调度器扫描间隔（下限 1000） |
-| `DAGENTS_RUN_WEBHOOK_URL` | 未设 | 站外 run 事件出口（未设 = 关闭）；见上文「通知的两半」 |
-| `DAGENTS_RUN_WEBHOOK_SECRET` | 未设 | 设了即对站外事件体做 HMAC-SHA256 签名 |
+| `DAGENTS_RUN_WEBHOOK_URL` | 未设 | 站外 run 事件出口的**兜底**来源：设置页「通知」里配置的（`app_settings`，加密存储）优先；两处都没有 = 关闭。见上文「通知的两半」 |
+| `DAGENTS_RUN_WEBHOOK_SECRET` | 未设 | 兜底签名密钥（设置页可配）；设了即对站外事件体做 HMAC-SHA256 签名 |
 | `DAGENTS_AWAITING_REAP_INTERVAL_MS` | `60000` | 应答窗超时收敛的扫描间隔（下限 5000） |
 | `DAGENTS_WEBHOOK_RATE_PER_MINUTE` | `30` | 每个入站 Webhook 每分钟的起跑上限（超出 429 + `Retry-After`）；0 = 关闭 |
 
@@ -301,8 +344,11 @@ export function verify(req, rawBody) {
   分钟级，单网关进程够用；跨重启的重复挡不住。多实例部署下各实例各记各的。
 - **站外事件是至多一次语义**：进程在投递途中退出会丢事件，重试又可能重复——接收端按
   `runId + status` 去重；需要更强保证的调用方以 `runs` 表为准。
-- **调度/webhook 行随流程删除级联**（外键 `ON DELETE CASCADE`）；历史 run 行不受影响
-  （`runs.source` 保留，`flowName` 在流程删除后为 null）。
+- **调度/webhook 行随流程删除级联**（外键 `ON DELETE CASCADE`）；历史 run 行缺省不受影响
+  （`runs.source` 保留，`flowName` 在流程删除后为 null）——删流程时可勾选一并删它已收尾的
+  运行（`?deleteRuns=1`，缺省勾上），在途的留下；账单永不删。
+- **花费刹车只拦新的起跑，不杀在途**：已经跑起来的会跑完并照常计费，所以超限瞬间的实际
+  花费可以略高于上限（在途运行收尾的部分）。窗口按网关本地日历；未计价的用量不计入。
 
 ## 测试
 
@@ -316,5 +362,10 @@ export function verify(req, rawBody) {
   （应答窗超时收敛 4 例）、`run-events-routes.test.ts`、`webhook-guard.test.ts`（投递标识 /
   幂等 / 限流的纯函数与进程内结构，11 例）、`webhook-guard-routes.test.ts`（真库 + 直连：
   重复投递只起跑一次、回放不占额度、429 + Retry-After、起跑失败不留幂等痕迹，5 例）。
-- e2e（`apps/console/tests/e2e/`）：`18-runs-page` / `29-schedule`（含 SC-03 交付策略
-  真库往返与清单行标签）/ `30-webhook`（含 WB-03 重复投递只起跑一次）。
+- 单测（2026-12-26 增）：`run-budget.test.ts`（窗口按本地日历、判定边界、真库账单读数，
+  18 例）/ `budget-gate.test.ts`（402 信封、不起 run、试运行豁免、续跑 / 应答拦在认领前，6 例）；
+  `scheduler.test.ts` 增 `skipped_budget` 与只通知一次；`run-result-and-delete.test.ts`（行内看产出
+  与删除，12 例）；`run-events-webhook` 增「数据库优先于环境变量」。
+- e2e（`apps/console/tests/e2e/`）：`18-runs-page`（RN-01~07：行渲染 / 筛选 / 侧栏 / 实时刷新 /
+  行内看产出 / 删除 / 清除孤儿）/ `29-schedule`（含 SC-03 交付策略真库往返、清单行标签与白话
+  选择器）/ `30-webhook`（含 WB-03 重复投递只起跑一次）/ `07-settings`（UC-SET-BUDGET 花费上限）。

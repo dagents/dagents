@@ -61,6 +61,10 @@ docker compose up
 #   boots gateway + console. Open http://localhost:3000
 ```
 
+The image ships without an agent CLI: add an LLM provider in the console (Provider mode, the
+default) and everything runs. For CLI mode inside the container — `DAGENTS_CLI_INSTALL`, login
+and project-directory mounts — see the Docker section of the README.
+
 ## Everyday commands
 
 ```bash

@@ -2,7 +2,7 @@
 
 > **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 画布编辑器；Chat 会话面 —— FAB 副驾 / `/chats/[id]` / 侧栏会话树 / `@flow` 命令 —— 2026-11 整体退役，相关 spec 已删除或改走非聊天等价路径）.
 > **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 后台工作流（全局运行页 / 画布「定时」/ 画布「Webhook」）+ 视口矩阵.
-> **Status（2026-11-30 重数）:** 28 个编号 spec 共 **131 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
+> **Status（2026-12-26 重数）:** 28 个编号 spec 共 **138 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
 
 This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the console UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
@@ -162,10 +162,10 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
 | [`01-flows-home.spec.ts`](01-flows-home.spec.ts) | Flows 工作台主页（Workflow-First IA；UC 编号沿用归档 gap-analysis 原编号） | UC-CHAT-01 / 01b | 2 | 0 | 0 |
-| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 设置页「项目目录」tab 的列表 / 添加 / 改名 / 删除确认） | UC-DIR-01~04 | 8 | 1 | 0 |
+| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 设置页「项目目录」tab 的列表 / 添加（选择框 + 手动输入路径）/ 改名 / 删除确认） | UC-DIR-01~04（含 02b 手动输入路径） | 9 | 1 | 0 |
 | [`04-agents.spec.ts`](04-agents.spec.ts) | Agents (`/agents`, `/agents/{id}`；UC-AGT-02b = 存量旧 kind 行的中性「不支持的类型」chip) | UC-AGT-01~03 | 3 | 2 | 0 |
 | [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态（`/flows` = `/` 别名） | UC-FLW-01~07 | 4 | 5 | 0 |
-| [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`；UC-SET-CLI = CLI 运行时表只剩 claude / openclaw 两行) | UC-SET-01~05 + CLI | 6 | 0 | 0 |
+| [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`；UC-SET-CLI = CLI 运行时表只剩 claude / openclaw 两行；UC-SET-BUDGET = 花费上限可读可存、超限横幅) | UC-SET-01~05 + CLI + BUDGET | 6 | 0 | 0 |
 | [`08-sidebar-nav.spec.ts`](08-sidebar-nav.spec.ts) | 主导航（一级入口 / 折叠 / aria-current；终端 / 守护进程入口已下线）+ ⌘K 入口 + 设置页脚（无会话树） | UC-NAV-01~07 | 7 | 0 | 0 |
 | [`10-workflow-engine.spec.ts`](10-workflow-engine.spec.ts) | Workflow CRUD API 契约 | UC-WF-01~12 | 5 | 7 | 0 |
 | [`11-workflow-execution.spec.ts`](11-workflow-execution.spec.ts) | 工作流执行契约（Tier A：WF/OB） | WF-01~13, OB-01~06 | 16 | 0 | 0 |
@@ -174,7 +174,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/05 | 3 | 0 | 0 |
 | [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移） | — | 4 | 0 | 0 |
 | [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（模板库含团队分类 / 我的） | — | 6 | 0 | 0 |
-| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新；2026-11 后台工作流，编号复用） | RN-01~04 | 4 | 0 | 0 |
+| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新 / 行内看产出 / 删除运行记录 / 清除已删流程的记录；2026-11 后台工作流，编号复用） | RN-01~07 | 7 | 0 | 0 |
 | [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟（含零 Flow Hero 四入口接线） | IA-01/03/05 | 3 | 0 | 0 |
 | [`20-canvas-layout-autosave.spec.ts`](20-canvas-layout-autosave.spec.ts) | 画布布局自动保存（CDP 真实拖拽） | CV-LAY-01~03 | 2 | 0 | 0 |
 | [`21-canvas-direct-url.spec.ts`](21-canvas-direct-url.spec.ts) | 画布直链 / 旁观渲染 | CV-01~02 | 2 | 0 | 0 |
@@ -187,10 +187,10 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`26-run-deliverables.spec.ts`](26-run-deliverables.spec.ts) | 渐进产物与失败抢救（R6） | DL-01~04 | 4 | 0 | 0 |
 | [`27-agent-factory.spec.ts`](27-agent-factory.spec.ts) | 智能体工厂 UI 外壳（`/factory`：侧栏可达 / 名单池 / 点选 / 阵容记忆 / 生成闸门） | AF-01~05 | 5 | 0 | 0 |
 | [`28-permission-guard.spec.ts`](28-permission-guard.spec.ts) | 声明式权限闭环（R4） | PG-01~03 | 3 | 0 | 0 |
-| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除；2026-11 后台工作流） | SC-01~02 | 2 | 0 | 0 |
+| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除 / 交付策略真库往返与清单行标签；2026-11 后台工作流） | SC-01~03 | 3 | 0 | 0 |
 | [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409） | WB-01~02 | 2 | 0 | 0 |
 | [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
-| **Total** | | | **132 + 99\* = 231** | **15** | **2** |
+| **Total** | | | **138 + 99\* = 237** | **15** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 

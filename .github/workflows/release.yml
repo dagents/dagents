@@ -8,7 +8,10 @@
 #                  ubuntu-latest, arm64 on ubuntu-24.04-arm) to avoid slow
 #                  QEMU-emulated Next.js builds
 #   3. manifest  — merge per-arch images into one multi-arch tag (+ latest)
-#   4. release   — GitHub Release with auto-generated notes
+#     desktop    — (2026-12-26) calls desktop.yml to package the four installers;
+#                  runs alongside the image jobs
+#   4. release   — GitHub Release: CHANGELOG section for this version + unsigned-
+#                  install notes as the body, the installers as assets
 #
 # No repository_owner guard: jobs authenticate with the fork-scoped
 # GITHUB_TOKEN, so a tagged push in a fork publishes to that fork's GHCR
@@ -110,14 +113,88 @@ jobs:
               "${IMAGE}:${TAG}-arm64"
           fi
 
+  desktop:
+    name: desktop installers
+    needs: validate
+    # 打包步骤只有 desktop.yml 一份；这里在标签上调用它出四个安装包
+    uses: ./.github/workflows/desktop.yml
+
   release:
     name: github release
-    needs: [validate, manifest]
+    needs: [validate, manifest, desktop]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
+      - name: Checkout (CHANGELOG for the release notes)
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      - name: Download installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dagents-desktop-*
+          merge-multiple: true
+          path: installers
+
+      - name: Compose release notes from CHANGELOG
+        run: |
+          # take the "## [X.Y.Z]" section of CHANGELOG.md: its lead paragraph plus
+          # the bold title of every entry (the full entries stay in the file)
+          VER="${GITHUB_REF_NAME#v}"
+          # 用字符串前缀比对而不是拼正则：awk 字符串里的 \[ 不是合法转义，
+          # 拼出来的 "[0.3.0]" 会被当成字符组，永远匹配不上标题（本地实跑踩中）
+          awk -v ver="$VER" '
+            BEGIN { head = "## [" ver "]" }
+            /^## \[/ { in_sec = (substr($0, 1, length(head)) == head) ; next }
+            /^## /   { in_sec = 0 ; next }
+            in_sec { print }
+          ' CHANGELOG.md > section.md
+          if [ ! -s section.md ]; then
+            echo "::error::CHANGELOG.md has no section for [${VER}] — cut the release notes first"
+            exit 1
+          fi
+          {
+            # lead = everything before the first "###"
+            awk '/^### / { exit } { print }' section.md
+            echo
+            echo "### 本版条目"
+            echo
+            echo "完整记录见 [CHANGELOG](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/CHANGELOG.md)。"
+            echo
+            # 条目标题按小节分组（Added / Fixed / …），标题里的加粗标记去掉
+            awk '
+              /^### /  { print "" ; print ; print "" ; next }
+              /^- \*\*/ { line = $0 ; sub(/^- \*\*/, "- ", line) ; sub(/\*\*.*/, "", line) ; print line }
+            ' section.md
+            echo
+            echo "### 桌面版安装包"
+            echo
+            echo "| 平台 | 文件 |"
+            echo "|---|---|"
+            echo "| Windows | \`dagents-${VER}-setup.exe\` |"
+            echo "| macOS（Apple Silicon） | \`dagents-${VER}-arm64.dmg\` |"
+            echo "| macOS（Intel） | \`dagents-${VER}-x64.dmg\` |"
+            echo "| Linux | \`dagents-${VER}-x86_64.AppImage\` |"
+            echo
+            echo "**全部不签名**（没有证书）。Windows 首次启动会过 SmartScreen：「更多信息」→「仍要运行」；" \
+                 "macOS 右键 App →「打开」，或 \`xattr -dr com.apple.quarantine /Applications/dagents.app\`；" \
+                 "Linux AppImage 需要 \`chmod +x\`。桌面版不带 agent CLI——Agent 节点需要电脑上已装并登录 \`claude\`，或在设置里配一个 LLM Provider。"
+          } > notes.md
+          echo "--- release notes ---"
+          cat notes.md
+
+      - name: List installers
+        run: ls -la installers
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          body_path: notes.md
           generate_release_notes: true
+          files: |
+            installers/*.exe
+            installers/*.dmg
+            installers/*.AppImage
           draft: false

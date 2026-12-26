@@ -57,6 +57,9 @@ docker compose up
 #   启动 gateway + console。打开 http://localhost:3000
 ```
 
+镜像里不带 agent CLI：在控制台里加一个 LLM Provider（Provider 模式，默认）就能全功能跑。
+要在容器里用 CLI 模式（`DAGENTS_CLI_INSTALL`、登录与项目目录挂载），见 README 的 Docker 一节。
+
 ## 常用命令
 
 ```bash

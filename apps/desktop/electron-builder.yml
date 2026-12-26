@@ -28,13 +28,19 @@ nsis:
   allowToChangeInstallationDirectory: true
   artifactName: dagents-${version}-setup.${ext}
   # 卸载默认保留 userData（pgdata 数据目录）——docs §10.4 产品决策；清理路径见 README
+# 安装包文件名显式钉死（2026-12-26 发版）：缺省规则里 x64 是「默认架构」不带后缀
+# （dagents-0.3.0.dmg / .AppImage），arm64 才带——下载表里「Intel 版叫什么」说不清。
+# 三平台统一「产品名-版本-架构」；README 的下载表与 release.yml 的上传清单同源。
 mac:
   target:
     - dmg
+  artifactName: dagents-${version}-${arch}.${ext}
   category: public.app-category.developer-tools
   icon: build/icon.icns
 linux:
   target:
     - AppImage
+  # ${arch} 在 AppImage 下 x64 展开为 x86_64（electron-builder 的约定）
+  artifactName: dagents-${version}-${arch}.${ext}
   category: Development
   icon: build/icon.png

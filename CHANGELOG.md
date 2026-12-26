@@ -6,8 +6,48 @@ All notable changes to Dagents are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
+Background workflows + visual orchestration — and runs you can read without opening the canvas.
+
+This release narrows the product to one axis: what starts a run when nobody is watching, and how you see what is running. Schedules, inbound webhooks and a global run center arrived; the chat surface, the daemon fleet, the browser terminal and 15 never-verified CLI adapters were retired. On top of that: a global spend brake, inline run results with run deletion, a plain-language schedule picker, outbound notifications configurable in the console, a Docker deployment that knows it is in a container, and desktop installers attached to the GitHub Release. A product walkthrough on 2026-12-26 drove the last batch — entries dated that day below.
+
 ### Added
 
+- **全局花费刹车：日 / 月美元上限，花到了不再起新的运行（2026-12-26，产品走查）** —
+  定时与 Webhook 会在没人看着的时候一遍遍起跑，流程本身没有总额上限。上限存 `app_settings`
+  （`dailyUsd` / `monthlyUsd`，空 = 不限），已花 = `usage_events.cost` 自网关本地日历的今日 / 本月
+  零点起的合计。运行门三处入口（手动运行 / 续跑 / 应答）超限回 402 `budget_exceeded` + 窗口读数；
+  只拦新的起跑，在途的跑完照常计费，试运行豁免。调度器被拒记 `skipped_budget`，站外通知只在
+  首次撞上限时发一次。设置页「用量与成本」新增「花费上限」卡与超限横幅。
+- **运行页行内看产出 + 删除运行记录（2026-12-26，产品走查）** —
+  此前想看一次运行交了什么只能进画布；运行记录不能删，删流程后它的记录永久留下。
+  - `GET /api/v1/runs/:runId/result`（终稿 + 产出清单，超长截断并标注）；运行页行首展开钮在行下
+    摊开终稿与按节点折叠的产出清单，按需取、取过即缓存。
+  - `DELETE /api/v1/runs/:runId`（在途 / 待输入 409）、`DELETE /api/v1/runs/orphans`（清除已删流程
+    留下的记录）、`DELETE /workflows/:id?deleteRuns=1`（删流程时级联删它已收尾的运行）。只删执行
+    轨迹，`usage_events` 与 `audit_log` 永不删；审计目标类型新增 `run`。
+  - 画布结果面板：已结束的运行在摘要视图首次渲染时把视线带到产出（每个 run 一次）。
+- **站外通知可在设置页配置；新增应用设置表 `app_settings`（2026-12-26）** —
+  `DAGENTS_RUN_WEBHOOK_URL` 此前只能靠环境变量。现在设置页「通知」里填地址与签名密钥（整体加密
+  落库），可发测试事件；读取数据库优先、环境变量兜底，响应永不回完整地址和密钥。
+- **定时对话框加「重复方式」白话选择器（2026-12-26，产品走查）** —
+  每天 / 每周 / 每隔 N 与五字段 cron 互转（`lib/schedule-presets`），是 cron 的派生视图而不是第二份
+  状态：点切换钮写回表达式，手改表达式时亮着的方式与控件一起跟着变。表单变高后操作栏吸底。
+- **项目目录可手动输入路径；Docker 部署认得自己在容器里（2026-12-26，产品走查）** —
+  镜像不带任何 agent CLI，README 却只说「compose up 就能用」；容器里没有系统文件夹选择框，
+  「添加目录」点了没反应。
+  - `docker-entrypoint.sh`：`DAGENTS_CLI_INSTALL=claude|openclaw` 时启动前从 npm 装缺的二进制，
+    失败 / 超时（`DAGENTS_CLI_INSTALL_TIMEOUT`，缺省 300s）只记日志照常启动。
+  - `/api/cli-runtimes` 带 `deployment`（native | docker）；首启提示、「CLI 运行时」页、「项目目录」页
+    据此换说法，「添加目录」在容器里直接走手动输入。
+  - README 两个语言版的 Docker 段重写为 Provider 模式（默认）/ CLI 模式（可选），说明 macOS
+    钥匙串里的登录态带不进容器。
+- **桌面版安装包进 GitHub Release（2026-12-26）** —
+  `desktop.yml` 可被调用（`workflow_call`），`release.yml` 打标签时调用它出包，四个安装包
+  （`dagents-<版本>-setup.exe` / `-arm64.dmg` / `-x64.dmg` / `-x86_64.AppImage`，文件名在
+  `electron-builder.yml` 显式钉死）作为 Release 附件上传；Release 正文取 CHANGELOG 对应段落的
+  导语与条目标题，附未签名安装说明。
 - **节点思考档位：单期 18.6 → 7.0 分钟，三路吞吐 8.8 → 17.4 份 / 小时（2026-12-14，案例盈利轮 R9；逐轮记录 `docs/case-profit.md`）** —
   吞吐 = 并行路数 ÷ 单期周期。R8 量了并行，没动单期周期。动模板前先量：同一件约 600 字的写作任务让 CLI 用各档各跑一遍，
   运行时缺省档 268 秒、2.8 万输出 token（还报了错），`medium` 22 秒 / 2.0 千——案例里的写作与核查要的是读材料、下判断、
@@ -392,7 +432,11 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Fixed
 
-- **模板变量的匹配式是平方级的**（2026-12-14）：`{{path}}` 的正则写作 `[^}]+`，遇上一长串 `{{{{…` 时每个起点都要吃到串尾
+-- **e2e：dev 监视器不再盯着 Playwright 产物目录（2026-12-26）** —
+  `next dev`（webpack 模式）把 trace 分块的实时写入当成源码变更，触发 HMR 热更新，把用例里正在进行
+  的客户端跳转冲掉（18-runs-page RN-03 开着 trace 2/2 失败、关掉 3/3 通过）。`next.config.mjs` 的
+  webpack 钩子里把 `test-results/` 与 `playwright-report/` 加进忽略清单。
+ **模板变量的匹配式是平方级的**（2026-12-14）：`{{path}}` 的正则写作 `[^}]+`，遇上一长串 `{{{{…` 时每个起点都要吃到串尾
   再回溯——本机实测 4 万个 `{` 0.8 秒，Webhook 请求体上限 64 KB 全是 `{` 时 3 秒。解析后的 prompt 里带着 Webhook 请求体与
   上游节点的产出（抓回的网页、模型输出），占位符复扫在每个 LLM 节点上都同步跑一遍，期间网关事件循环卡住。改成
   `[^{}]+`（线性，20 万个 `{` 0.2 毫秒），匹配式收成 `@dagents/workflow` 的 `hasTemplateVar` / `matchTemplateVars` 单源，
@@ -468,7 +512,17 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Changed
 
-- **Dagents 自己产出的节点缺省用 medium 思考档位（2026-12-14，案例盈利轮 R9 续）** —
+-- **20 个内置模板的描述与运行输入引导说人话（2026-12-26，产品走查）** —
+  去掉 fan-out、DirectReply、思考档位 medium、run.output 这类引擎术语，改说用户拿到什么、要给什么；
+  10 个通用模板补上 `inputHint` / `inputExample`（此前只有案例模板有），运行输入框的占位文字换成
+  白话，`{{<节点id>.output}}` 语法降为一行「高级写法」。
+- **触发源的目录缺省与显示（2026-12-26，产品走查）** —
+  定时 / Webhook 新建时的项目目录缺省 = 画布记忆值，否则清单第一个（与手动运行对话框同规则），
+  不再缺省落到「无目录」；三处目录下拉统一显示「名称 — 路径」，同名目录分得清。
+- **删流程时可一并删它的运行记录（2026-12-26，产品走查）** —
+  删除确认框加勾选项，缺省勾上并显示条数；在途的运行留下并在回执里说清。保留清理每次 sweep
+  都顺带回收「run 行已不在」的轨迹碎片（此前只在有过期运行时才做）。
+ **Dagents 自己产出的节点缺省用 medium 思考档位（2026-12-14，案例盈利轮 R9 续）** —
   运行时默认档比 medium 慢一个数量级。此前只有案例模板显式设了档位：其余 19 个内置模板、智能体工厂、
   一句话生成出来的节点都在跑默认档；「一句话生成」与工厂的引擎调用本身也是——新用户点一下「生成」
   要对着屏幕等 214 秒。现在一个产品缺省值（`DEFAULT_THINKING_LEVEL`，
@@ -817,5 +871,7 @@ First public release.
   - **前端**：daemon 删除死按钮接通代理；Daemons「日志」改为真实 task events；Settings 五个假数据 tab 标注「未接入」；onboarding 条件对齐 inline 架构；AgentSelector 快速创建 bug 修复；Flows 假筛选/假运行记录移除；cost/load 标注估算。
   - **基础设施**：`@dagents/db` 构建产物现在包含 entities/migrations（此前 dist 下 `runMigrations()` 静默 no-op）；audit 测试不再回退 CHECK 约束（dev 库已同步修复）；daemon 401/403 触发重注册（此前只听 404 永不触发）、注册失败 exit 1；空壳 e2e 包已删除。
 
-[Unreleased]: https://github.com/dagents/dagents/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/dagents/dagents/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/dagents/dagents/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/dagents/dagents/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/dagents/dagents/releases/tag/v0.1.0

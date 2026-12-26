@@ -22,6 +22,27 @@ Dagents coordinates your local CLI agents (`claude`, `openclaw`): a visual DAG c
 
 ---
 
+## Download the desktop app
+
+Dagents also ships as a desktop app (Electron) that starts and supervises the gateway, the console and a local Postgres for you — double-click and it is up. Since v0.3.0 the installers are attached to every [GitHub Release](https://github.com/dagents/dagents/releases/latest):
+
+| Platform | File |
+|---|---|
+| Windows | `dagents-<version>-setup.exe` |
+| macOS (Apple Silicon) | `dagents-<version>-arm64.dmg` |
+| macOS (Intel) | `dagents-<version>-x64.dmg` |
+| Linux | `dagents-<version>-x86_64.AppImage` |
+
+**The installers are not signed** (there is no certificate), so the first launch needs a nudge:
+
+| Platform | What you see on first launch | What to do |
+|---|---|---|
+| Windows | SmartScreen — "Windows protected your PC" | "More info" → "Run anyway" |
+| macOS | Gatekeeper — "cannot be opened because the developer cannot be verified" | Right-click the app → "Open", or `xattr -dr com.apple.quarantine /Applications/dagents.app` |
+| Linux | nothing (the AppImage needs `chmod +x`) | — |
+
+One prerequisite: the desktop app does **not** bundle an agent CLI. Agent (CLI) nodes need `claude` — or `openclaw` — installed and logged in on your computer; LLM nodes run with a provider configured in Settings. Prefer to run from source or in Docker? See [Quick start](#quick-start).
+
 ## Why Dagents
 
 Most agent platforms want to be the backend. Dagents is the opposite: **your local CLI agents are the baseline execution engine**, and everything else is optional acceleration.

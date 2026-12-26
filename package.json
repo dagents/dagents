@@ -1,7 +1,7 @@
 {
   "name": "dagents",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.3.0",
   "packageManager": "pnpm@10.26.0",
   "scripts": {
     "build": "node scripts/guard-build.mjs && turbo run build",

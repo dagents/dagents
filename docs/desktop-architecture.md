@@ -316,9 +316,11 @@ win:
 nsis: { oneClick: false, allowToChangeInstallationDirectory: true, artifactName: "dagents-${version}-setup.${ext}" }
 mac:
   target: [dmg]                            # 通用二进制：x64 + arm64 两 arch 由 CI matrix 分 job 出包
+  artifactName: "dagents-${version}-${arch}.${ext}"   # 2026-12-26：三平台统一「产品名-版本-架构」
   category: public.app-category.developer-tools
 linux:
   target: [AppImage]
+  artifactName: "dagents-${version}-${arch}.${ext}"   # x64 在 AppImage 下展开为 x86_64
   category: Development
 # 全平台不签名（outOfScope）：nsis 无证书仅 SmartScreen 提示；dmg 未公证 Gatekeeper 右键打开；AppImage chmod +x
 ```
@@ -346,6 +348,12 @@ linux:
       env: { ELECTRON_MIRROR: …, ELECTRON_BUILDER_BINARIES_MIRROR: … }   # GitHub runner 直连 GitHub 亦可，env 留可覆盖
     - actions/upload-artifact@v4                # 产物按平台命名归档，人工取用（无发布基础设施，outOfScope）
   ```
+
+- **安装包进 GitHub Release（2026-12-26）**：本文件同时声明 `workflow_call`，`release.yml` 在打
+  `vX.Y.Z` 标签时调用它（`uses: ./.github/workflows/desktop.yml`）出四个安装包，`release` job
+  等镜像与桌面产物都完成后发布——附件 = `dagents-<版本>-setup.exe` / `-arm64.dmg` / `-x64.dmg` /
+  `-x86_64.AppImage`，正文取 CHANGELOG 对应段落的导语与条目标题并附未签名安装说明。打包步骤
+  仍只有这一份；日常 PR / push 触发的 artifact 归档照旧。
 
 - mac/linux 打包**本机不做任何断言**（约束 2），配置齐备性由 check-builder-config.mjs 在本机与 CI 纯检查双重覆盖，实跑归上述 matrix（兑现需求 userStory 6「从 CI 拿到本平台安装包」）。
 

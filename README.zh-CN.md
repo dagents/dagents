@@ -21,6 +21,27 @@ Dagents 协调你的本地 CLI agent（`claude`、`openclaw`）：可视化 DAG 
 
 ---
 
+## 下载桌面版
+
+Dagents 也有桌面版（Electron）：由它来启动并看管 gateway、console 与本地 Postgres，双击即用。从 0.3.0 起，安装包挂在每个 [GitHub Release](https://github.com/dagents/dagents/releases/latest) 的附件里：
+
+| 平台 | 文件 |
+|---|---|
+| Windows | `dagents-<版本>-setup.exe` |
+| macOS（Apple Silicon） | `dagents-<版本>-arm64.dmg` |
+| macOS（Intel） | `dagents-<版本>-x64.dmg` |
+| Linux | `dagents-<版本>-x86_64.AppImage` |
+
+**安装包不签名**（没有证书），首次启动需要点一下：
+
+| 平台 | 首次启动会看到 | 怎么做 |
+|---|---|---|
+| Windows | SmartScreen「Windows 已保护你的电脑」 | 「更多信息」→「仍要运行」 |
+| macOS | Gatekeeper「无法打开，因为无法验证开发者」 | 右键 App →「打开」，或 `xattr -dr com.apple.quarantine /Applications/dagents.app` |
+| Linux | 无（AppImage 需要 `chmod +x`） | — |
+
+一个前提：桌面版**不带** agent CLI。Agent（CLI）节点需要电脑上已安装并登录 `claude`（或 `openclaw`）；LLM 节点配好设置里的 Provider 就能跑。想从源码跑或用 Docker？见[跑起来](#跑起来)。
+
 ## 为什么是 Dagents
 
 多数 agent 平台想自己做后端，Dagents 相反：**本地 CLI agent 就是基线执行引擎**，其他一切都是可选加速。

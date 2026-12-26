@@ -44,7 +44,7 @@ packages/                                contracts · workflow · agent-adapters
 手动（画布 / 列表运行对话框） ─┐
 续跑 · 应答（execution-resume） ─┤
 试运行（workflow-trial）      ─┼─▶ POST /workflows/:id/run?async=1
-定时（lib/scheduler.ts）      ─┤      权限预检 → 拓扑预检 → run 并发闸 → 审计
+定时（lib/scheduler.ts）      ─┤      权限预检 → 拓扑预检 → run 并发闸 → 花费闸 → 审计
 Webhook（routes/webhooks.ts） ─┘      → 执行引擎（异步，立即返回 runId）
 ```
 
@@ -60,6 +60,13 @@ Webhook（routes/webhooks.ts） ─┘      → 执行引擎（异步，立即�
 - **旁观**：`/workflows/:id/canvas?run=<runId>` 可旁观任意运行，无论谁起的跑。
 - **项目目录语境**：run body `directoryId` → 解析 `directories.path` → CLI client 闭包
   注入 cwd（Agent 在选定项目里干活）。
+- **花费闸（2026-12-26）**：`lib/run-budget.ts`——日 / 月美元上限存 `app_settings`，已花取
+  `usage_events.cost` 自网关本地日历窗口起算；超限回 402 `budget_exceeded`（手动 / 续跑 /
+  应答三处入口，试运行豁免）。只拦新的起跑，在途不受影响；读库出错放行。调度器被拒记
+  `skipped_budget`。
+- **运行记录删除（2026-12-26）**：`DELETE /runs/:runId`（在途 409）、`DELETE /runs/orphans`
+  （已删流程留下的记录）、`DELETE /workflows/:id?deleteRuns=1`（级联删已收尾的运行）。删序
+  单源 `retention.ts` 的 `deleteRunsByIds`；`usage_events` 与 `audit_log` 永不删。
 
 后台工作流（调度 / Webhook / 运行中心）的完整语义见
 [`docs/background-workflows.md`](background-workflows.md)。
@@ -115,7 +122,8 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | `flow_webhooks` | 入站 Webhook（每流程一条，只存 token 的 sha-256） |
 | `directories` | 项目目录注册表（运行的工作目录语境） |
 | `llm_providers` | HTTP Provider 配置（key AES-GCM 加密存储） |
-| `audit_log` / `generator_attempts` | 审计留痕 / AI 生成埋点 |
+| `audit_log` / `generator_attempts` | 审计留痕 / AI 生成埋点（目标类型含 `run`） |
+| `app_settings` | 应用设置（`key` → JSONB `value`，`secret` 列存加密值）：站外通知配置、花费上限；设置页可改，环境变量兜底（2026-12-26） |
 
 **存量表（代码已无引用，表与数据保留、不写迁移）**：`chats` / `chat_messages`（聊天面
 已移除）、`daemons` / `agent_daemons` / `dispatch_tasks` / `dispatch_task_events`
@@ -148,10 +156,12 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | 画布页装配 | `components/canvas/canvas-kit-page.tsx` | 运行输入面板/进度轮询/结果面板/未保存守卫；工具栏「定时」「Webhook」按钮在 `canvas/canvas-trigger-buttons.tsx`（配置了调度或钩子时带标记点） |
 | 结果面板 | `components/canvas/canvas-results-panel.tsx` | 摘要/终端/轨迹三视图 + 产出清单 |
 | 轨迹投影 + 视图 | `lib/run-trace-model.ts` + `canvas/canvas-trace-view.tsx` | 帧流/spans → 统一 `RunTraceModel`；节点泳道甘特/事件台账/Inspector |
-| 运行中心 | `components/runs-view.tsx` + `lib/runs.ts` + `lib/use-run-activity.ts` | 跨流程运行列表：状态分组/来源/流程筛选、加载更多、行内动作；`use-run-activity` 是页面级单例 store（一个 `/runs/stats` 轮询 + 一个 WS 通配订阅，侧栏角标与运行页共用） |
+| 运行中心 | `components/runs-view.tsx` + `runs-result-detail.tsx` + `lib/runs.ts` + `lib/use-run-activity.ts` | 跨流程运行列表：状态分组/来源/流程筛选、加载更多、行内动作（含删除已收尾的运行、页首清除已删流程的记录）；行首展开钮行内看产出（终稿 + 按节点折叠的产出清单，`GET /api/v1/runs/:id/result`，按需取、取过即缓存）；`use-run-activity` 是页面级单例 store（一个 `/runs/stats` 轮询 + 一个 WS 通配订阅，侧栏角标与运行页共用） |
 | 智能体工厂 | `components/agent-factory/` + `lib/agent-factory-plan.ts` | 指挥台（阵容 / 名单池 / 方案）；纯逻辑下沉 lib 并单测 |
 | 模板库 | `components/flow-template-gallery.tsx` | 模板库（分类筛选含团队）/ 我的模板 |
-| 设置 | `components/settings-view.tsx` | LLM Provider / CLI 运行时 / 项目目录 / 通知 / 用量 |
+| 设置 | `components/settings-view.tsx` | LLM Provider / CLI 运行时 / 项目目录 / 通知 / 用量与成本（含花费上限）/ 审计 / 规划中 |
+| 定时对话框 | `canvas/schedule-dialog.tsx` + `lib/schedule-presets.ts` | 「重复方式」白话选择器（每天 / 每周 / 每隔 N ↔ 五字段 cron 互转的纯函数；cron 的派生视图，不是第二份状态） |
+| 部署形态 | `lib/deployment.ts` | 读 `/api/cli-runtimes` 的 `deployment`（native / docker）：容器里 CLI 检测的是容器内 PATH、没有系统文件夹选择框——首启提示、「CLI 运行时」「项目目录」页据此换说法，「添加目录」走手动输入路径 |
 | i18n | `src/i18n/` | 自然键方案（中文文案=key，`en/` 分模块词典，缺译回退中文） |
 
 ## 7. 测试体系
@@ -166,7 +176,9 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 **开发机注意**：高负载时 jsdom 测试可能超时（已加固 testTimeout=20s）；`pnpm build`
 会覆盖 `.next` 致 dev 全站 500（跑过 build 后用 `restart-gateway.sh` 恢复）。e2e 的
 `next dev` 会把 `next-env.d.ts` 指向 `.next-e2e`——删路由后若 typecheck 报找不到模块，
-删 `apps/console/.next-e2e/types` 让它重生成。
+删 `apps/console/.next-e2e/types` 让它重生成。e2e 的 `next dev` 是 webpack 模式，
+`next.config.mjs` 让它的监视器忽略 `test-results/` 与 `playwright-report/`（Playwright
+实时写入 trace 分块曾触发空重建 + HMR，把用例里进行中的客户端跳转冲掉）。
 
 ## 8. 专题文档索引
 

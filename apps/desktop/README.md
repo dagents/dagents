@@ -46,7 +46,7 @@
 | macOS | Gatekeeper「无法打开，因为无法验证开发者」 | 右键 App →「打开」，或 `xattr -dr com.apple.quarantine /Applications/dagents.app` |
 | Linux | 无（AppImage 需 `chmod +x`） | — |
 
-安装包从 CI（`.github/workflows/desktop.yml` 的 matrix job artifact）人工取用；无发布服务器、无自动更新——升级即换安装包。
+从 0.3.0 起，安装包挂在每个 [GitHub Release](https://github.com/dagents/dagents/releases/latest) 的附件里：打 `vX.Y.Z` 标签时 `release.yml` 调用 `desktop.yml`（`workflow_call`，打包步骤只有这一份）出包并上传，文件名在 `electron-builder.yml` 显式钉死——`dagents-<版本>-setup.exe` / `-arm64.dmg` / `-x64.dmg` / `-x86_64.AppImage`；Release 正文取 CHANGELOG 对应段落的导语与条目标题，并附本节的未签名说明。日常验证仍可从 `desktop.yml` 的 matrix job artifact 取（14 天保留）。无发布服务器、无自动更新——升级即换安装包。
 
 ## 配置（userData/config.json）
 
