@@ -15,11 +15,15 @@
  *
  * 「未计价」= 写入时单价未知的 token（usage_events.priced=false），
  * 价格表补齐后可回算重定价 —— 单列展示，绝不并入成本冒充实测。
+ *
+ * 页首是「花费上限」卡（budget-settings.tsx，2026-12-26）：刹车挨着账单放，
+ * 用户看到今天花了多少，顺手就能设上限；没设上限、没有用量记录时也照常显示。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Icon } from '@/components/icon'
 import { SkeletonList } from '@/components/skeleton'
+import { BudgetSettings } from '@/components/budget-settings'
 import { useI18n } from '@/i18n'
 import {
   type UsageByDay,
@@ -116,6 +120,8 @@ export function UsageTab(props: { label: string }): React.ReactElement {
           </button>
         </div>
       </div>
+
+      <BudgetSettings />
 
       {error ? (
         <div

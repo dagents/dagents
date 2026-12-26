@@ -52,7 +52,8 @@ export interface FlowSchedule {
   lastRunId: string | null
   /**
    * started = 准点起跑；catch_up = 错过后补跑；skipped = 网关停机期间错过、
-   * 不补跑；skipped_overlap = 上一轮仍在进行、跳过；failed = 起跑被拒或异常。
+   * 不补跑；skipped_overlap = 上一轮仍在进行、跳过；skipped_budget = 花费
+   * 上限已到、跳过（窗口重置后自然恢复）；failed = 起跑被拒或异常。
    */
   lastStatus: ScheduleLastStatus | null
   lastError: string | null
@@ -62,7 +63,8 @@ export interface FlowSchedule {
   updatedAt: string
 }
 
-export type ScheduleLastStatus = 'started' | 'catch_up' | 'skipped' | 'skipped_overlap' | 'failed'
+export type ScheduleLastStatus =
+  'started' | 'catch_up' | 'skipped' | 'skipped_overlap' | 'skipped_budget' | 'failed'
 
 export interface ScheduleInput {
   name?: string
@@ -226,6 +228,7 @@ const LAST_STATUSES: readonly ScheduleLastStatus[] = [
   'catch_up',
   'skipped',
   'skipped_overlap',
+  'skipped_budget',
   'failed',
 ]
 
@@ -234,18 +237,21 @@ export function scheduleLastStatusLabel(status: FlowSchedule['lastStatus']): str
   if (status === 'started') return '已起跑'
   if (status === 'catch_up') return '补跑'
   if (status === 'skipped' || status === 'skipped_overlap') return '已跳过'
+  // 预算这一种不叫「已跳过」：它意味着之后的每一次都会被拦，直到窗口重置或改上限
+  if (status === 'skipped_budget') return '预算已超，未起跑'
   if (status === 'failed') return '起跑失败'
   return null
 }
 
 /**
- * 「已跳过」的原因说明（自然键 = i18n key）：没起跑有两种，处置完全不同——
- * 网关停机期间错过（去开补跑）/ 上一轮仍在进行（去看上一轮为什么没完）。
- * 其余状态无说明。
+ * 「没起跑」的原因说明（自然键 = i18n key），处置各不相同——网关停机期间
+ * 错过（去开补跑）/ 上一轮仍在进行（去看上一轮为什么没完）/ 花费上限已到
+ * （去「用量与成本」改上限，或等窗口重置）。其余状态无说明。
  */
 export function scheduleLastStatusNote(status: FlowSchedule['lastStatus']): string | null {
   if (status === 'skipped') return '（网关停机期间错过，不补跑）'
   if (status === 'skipped_overlap') return '（上一轮仍在进行，没有叠新一轮）'
+  if (status === 'skipped_budget') return '（花费已达上限，新的运行暂停起跑）'
   return null
 }
 

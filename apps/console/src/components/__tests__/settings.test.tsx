@@ -170,9 +170,10 @@ describe('SettingsView — tab switch + per-tab shape', () => {
   it('switches to 规划中 and lists the deferred areas honestly', async () => {
     await renderView()
     fireEvent.click(screen.getByRole('tab', { name: '规划中' }))
-    expect(screen.getByText(/预算与配额（成本熔断 \/ 月度告警）/)).toBeInTheDocument()
     expect(screen.getByText('账户与团队（多用户协作）')).toBeInTheDocument()
     expect(screen.getByText('危险区（暂停全部 / 数据清理）')).toBeInTheDocument()
+    // 预算配额 2026-12-26 落地为「用量与成本」里的花费上限——不再列为规划中
+    expect(screen.queryByText(/预算与配额/)).not.toBeInTheDocument()
     // 占位假数据（假预算表 / 假成员名单 / 假模型分派表）必须不复存在
     expect(screen.queryByText('全平台预算')).not.toBeInTheDocument()
     expect(screen.queryByText('团队 · 38 成员')).not.toBeInTheDocument()

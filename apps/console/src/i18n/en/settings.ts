@@ -80,7 +80,6 @@ export const settings: Record<string, string> = {
   '规划中': 'Planned',
   '以下能力在产品规划中，尚未实现 —— 当前版本是单机单人模式。':
     'These capabilities are planned but not implemented yet — the current version is single-user, single-machine.',
-  '预算与配额（成本熔断 / 月度告警）': 'Budgets & quotas (cost circuit-breakers / monthly alerts)',
   '账户与团队（多用户协作）': 'Accounts & teams (multi-user collaboration)',
   '危险区（暂停全部 / 数据清理）': 'Danger zone (pause all / data cleanup)',
 
@@ -127,6 +126,40 @@ export const settings: Record<string, string> = {
   '窗口内没有工作流用量。': 'No workflow usage in this window.',
   '成本 = 实测 token × 模型单价。本地 CLI 的用量优先取 CLI 上报的厂商金额，其余按内置参考价（可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。':
     'Cost = measured tokens × per-model unit price. Local CLI usage takes the vendor-reported amount from the CLI first; everything else uses built-in reference prices (correctable via the DAGENTS_PRICE_OVERRIDES env var). Models with unknown prices record tokens only — never a fabricated cost.',
+
+  // ── 花费上限（BudgetSettings，2026-12-26：从「规划中」落地） ──
+  花费上限: 'Spend limit',
+  '给整个网关设一道总额闸：日历日 / 日历月各设一个美元上限，花到了就不再起新的运行——没人看着的时候也不会刷爆。':
+    'One spending brake for the whole gateway: set a USD cap per calendar day and per calendar month. Once it is reached, no new runs start — so nothing burns through your account unattended.',
+  今日已花: 'Spent today',
+  本月已花: 'Spent this month',
+  不限: 'No limit',
+  '每日上限（美元）': 'Daily limit (USD)',
+  '每月上限（美元）': 'Monthly limit (USD)',
+  '上限须是不小于 0 的美元金额': 'Limits must be USD amounts of 0 or more',
+  '读取失败：{error}': 'Failed to load: {error}',
+  '花费上限已保存': 'Spend limits saved',
+  '花费上限已保存，但当前仍在超限状态': 'Spend limits saved — still over the limit right now',
+  '{window}花费上限已到：已花 {spent}，上限 {limit}':
+    '{window} spend limit reached: {spent} spent of {limit}',
+  今日: 'Today’s',
+  本月: 'This month’s',
+  '{when}。新的运行暂停起跑（含定时、Webhook、续跑与应答），在途的运行不受影响。':
+    '{when}. New runs are paused (scheduled, webhook, resume and answer alike); runs already in flight are not affected.',
+  '留空 = 不限；填 0 = 一律不起新的付费运行。':
+    'Leave blank for no limit; enter 0 to block every new paid run.',
+  '只拦新的起跑（含续跑与应答）；在途的运行照常跑完、照常计费。试运行不受限。':
+    'Only new starts are blocked (including resume and answer); runs already in flight finish and are billed as usual. Trial runs are exempt.',
+  '按网关本地日历计，到点自动恢复。':
+    'Windows follow the gateway’s local calendar; runs resume automatically when the window resets.',
+  '本月有 {n} 条未计价的用量未计入，实际花费可能更高。':
+    '{n} unpriced usage records this month are not counted — actual spend may be higher.',
+  '{time} 恢复': 'Restarts at {time}',
+  '{date} {time} 恢复': 'Restarts at {date} {time}',
+  即将恢复: 'Restarts any moment',
+  '{time} 重新计数': 'Starts counting again at {time}',
+  '{date} {time} 重新计数': 'Starts counting again at {date} {time}',
+  即将重新计数: 'Starts counting again any moment',
 
   // ── 技能库 ──
   '本机 ~/.agents': 'Local ~/.agents',

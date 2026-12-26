@@ -17,6 +17,7 @@ import {
   RunGateFullError,
 } from './resume-execution.js'
 import { runGateStats, MAX_CONCURRENT_RUNS } from '../lib/run-gate.js'
+import { budgetGateRejection } from '../lib/run-budget.js'
 
 /** run 并发闸满载 → 429（claim 已由 startWorkflowExecution 的 catch 释放）。 */
 const gateFull = (c: Parameters<typeof fail>[0]) =>
@@ -139,6 +140,10 @@ runResumeRoutes.post('/runs/:runId/resume', async (c) => {
     })
   }
 
+  // 全局花费刹车（2026-12-26）：续跑是新的起跑，同样受日 / 月上限约束
+  const budgetRejection = await budgetGateRejection(c)
+  if (budgetRejection) return budgetRejection
+
   if (!claimCheckpointRun(originalRunId)) {
     return fail(c, 409, 'a resume of this run is already in flight', { runId: originalRunId })
   }
@@ -229,6 +234,10 @@ runResumeRoutes.post('/runs/:runId/answer', async (c) => {
   if (computeTopoHash(flow.flowData) !== ckpt.topo_hash) {
     return fail(c, 422, 'flow topology changed — answer cannot resume this run', { runId })
   }
+
+  // 全局花费刹车：应答会让挂起的运行继续花钱，同样受上限约束
+  const budgetRejection = await budgetGateRejection(c)
+  if (budgetRejection) return budgetRejection
 
   // 认领互斥（架构审计 G6）：此前 answer 不认领，并发的两发应答会各自
   // 起跑同 runId（Set.add 幂等拦不住）—— 现在与 resume 同一互斥面。

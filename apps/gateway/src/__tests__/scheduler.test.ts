@@ -4,10 +4,11 @@
  * 钉住的行为：到期即起跑并把游标推到下一次；停机期间错过的缺省不补跑
  * （catch_up=run_once 的调度恢复后补跑一次，7 天内）；上一轮仍在进行则跳过
  * （overlap=skip，缺省）；起跑被运行门拒绝/异常如实记 failed；认领落空
- * （别人先改了游标）不动作；tick 不重入。
+ * （别人先改了游标）不动作；tick 不重入；起跑被花费上限拦下（入口 402）
+ * 记 skipped_budget 而非 failed，站外通知只在这条调度首次撞上时发一次。
  */
-import { describe, it, expect, vi } from 'vitest'
-import { createScheduler } from '../lib/scheduler.js'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { createScheduler, TriggerRejectedError } from '../lib/scheduler.js'
 import type { FlowScheduleRow } from '../repositories/flow-triggers.repo.js'
 
 const NOW = new Date('2026-11-29T10:05:20Z')
@@ -334,5 +335,85 @@ describe('scheduler.tick — 重叠保护（案例盈利轮 R4：上一轮没跑
     const result = await h.scheduler.tick()
     expect(result).toEqual({ fired: 0, catchUp: 0, skipped: 1, failed: 0 })
     expect(h.fire).not.toHaveBeenCalled()
+  })
+})
+
+describe('scheduler.tick — 花费上限（2026-12-26：入口 402 → skipped_budget）', () => {
+  function harnessWithBudget(fire: () => Promise<string>) {
+    const record = vi.fn(async () => {})
+    const onFireFailed = vi.fn()
+    const scheduler = createScheduler({
+      now: () => NOW,
+      listDue: async () => [due],
+      claim: async () => due,
+      record,
+      nextRun: (): Date | null => NEXT,
+      fire,
+      isRunActive: async () => false,
+      missedGraceMs: 65_000,
+      onFireFailed,
+    })
+    return { record, onFireFailed, scheduler }
+  }
+  let due: FlowScheduleRow
+  beforeEach(() => {
+    due = schedule()
+  })
+  const overBudget = (): Promise<string> =>
+    Promise.reject(
+      new TriggerRejectedError(402, '已达今日花费上限（上限 $5.00，已花 $5.32）(HTTP 402)'),
+    )
+
+  it('首次撞上：记 skipped_budget（带入口文案）、计入 skipped、不发 failed；站外通知发一次', async () => {
+    const h = harnessWithBudget(overBudget)
+    const result = await h.scheduler.tick()
+    expect(result).toEqual({ fired: 0, catchUp: 0, skipped: 1, failed: 0 })
+    expect(h.record).toHaveBeenCalledWith(due.id, {
+      status: 'skipped_budget',
+      error: expect.stringContaining('今日花费上限'),
+    })
+    expect(h.onFireFailed).toHaveBeenCalledTimes(1)
+    expect(h.onFireFailed).toHaveBeenCalledWith(due, expect.stringContaining('HTTP 402'))
+  })
+
+  it('上次已经是 skipped_budget：仍记 skipped_budget，但不再发站外通知（每个 tick 都会撞，逐次发等于刷屏）', async () => {
+    due = schedule({ last_status: 'skipped_budget' })
+    const h = harnessWithBudget(overBudget)
+    const result = await h.scheduler.tick()
+    expect(result).toEqual({ fired: 0, catchUp: 0, skipped: 1, failed: 0 })
+    expect(h.record).toHaveBeenCalledWith(due.id, {
+      status: 'skipped_budget',
+      error: expect.any(String),
+    })
+    expect(h.onFireFailed).not.toHaveBeenCalled()
+  })
+
+  it('游标照常推进（claim 已发生）——窗口重置后的下一个时刻自然恢复', async () => {
+    const claim = vi.fn(async () => due)
+    const scheduler = createScheduler({
+      now: () => NOW,
+      listDue: async () => [due],
+      claim,
+      record: async () => {},
+      nextRun: (): Date | null => NEXT,
+      fire: overBudget,
+      isRunActive: async () => false,
+      missedGraceMs: 65_000,
+    })
+    await scheduler.tick()
+    expect(claim).toHaveBeenCalledWith(due.id, CURSOR, NEXT)
+  })
+
+  it('别的拒绝码（429 并发闸）仍记 failed 并通知', async () => {
+    const h = harnessWithBudget(() =>
+      Promise.reject(new TriggerRejectedError(429, '并发运行已达上限（8）(HTTP 429)')),
+    )
+    const result = await h.scheduler.tick()
+    expect(result).toEqual({ fired: 0, catchUp: 0, skipped: 0, failed: 1 })
+    expect(h.record).toHaveBeenCalledWith(due.id, {
+      status: 'failed',
+      error: expect.stringContaining('HTTP 429'),
+    })
+    expect(h.onFireFailed).toHaveBeenCalledTimes(1)
   })
 })

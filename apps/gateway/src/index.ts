@@ -7,7 +7,7 @@ import { wsHub } from './ws-hub.js'
 import { executionRegistry } from './execution-registry.js'
 import { startRetentionTimer } from './retention.js'
 // 后台工作流定时触发（2026-11）：DB 游标驱动的 cron 调度器，见 lib/scheduler.ts
-import { createScheduler, startScheduler } from './lib/scheduler.js'
+import { createScheduler, startScheduler, TriggerRejectedError } from './lib/scheduler.js'
 import { triggerRun } from './lib/run-trigger-fire.js'
 import { sweepDanglingExecutions } from './boot-sweep.js'
 import { reportErrorToSink } from './lib/error-sink.js'
@@ -65,11 +65,18 @@ if (process.env.DAGENTS_SCHEDULER_DISABLED === '1') {
           input: schedule.input,
           directoryId: schedule.directory_id,
         }).then((result) => {
-          if (!result.ok) throw new Error(`${result.error} (HTTP ${result.status})`)
+          if (!result.ok) {
+            // 带上状态码：调度器据 402 把「花费上限已到」与真正的起跑失败分开记
+            throw new TriggerRejectedError(
+              result.status,
+              `${result.error} (HTTP ${result.status})`,
+            )
+          }
           return result.runId
         }),
-      // 起跑失败（运行门 429 / 预检 422 / 流程不存在 404）：站外事件
-      // schedule.failed_to_start —— 没人盯着时这是唯一会说出来的通道。
+      // 起跑失败（运行门 429 / 预检 422 / 流程不存在 404 / 花费上限 402——后者
+      // 只在首次撞上时发）：站外事件 schedule.failed_to_start —— 没人盯着时
+      // 这是唯一会说出来的通道。
       onFireFailed: (schedule, error) => emitScheduleFailedEvent(schedule, error),
     }),
   )

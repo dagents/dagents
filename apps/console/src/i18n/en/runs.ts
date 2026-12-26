@@ -28,6 +28,8 @@ export const runs: Record<string, string> = {
   已起跑: 'Started',
   补跑: 'Ran late (catch-up)',
   已跳过: 'Skipped',
+  // 花费上限已到（2026-12-26）：不叫「已跳过」——之后的每一次都会被拦
+  '预算已超，未起跑': 'Over budget — not started',
   起跑失败: 'Failed to start',
 
   // ── 侧栏「进行中」角标 ──
@@ -94,6 +96,8 @@ export const runs: Record<string, string> = {
   从未触发: 'Never triggered',
   '（网关停机期间错过，不补跑）': '(missed while the gateway was down — not backfilled)',
   '（上一轮仍在进行，没有叠新一轮）': '(the previous run is still in progress — no new run)',
+  '（花费已达上限，新的运行暂停起跑）':
+    '(spend limit reached — new runs are paused; change it in Settings → Usage & cost)',
   错过补跑: 'Catch-up on',
   允许并行: 'Overlap allowed',
   查看运行: 'View run',

@@ -19,11 +19,12 @@ import { createSeedContext, type SeedContext } from './helpers/seed'
  *   UC-SET-01  管理 API Key        ✅ implemented  (live CRUD: LLM Provider 管理)
  *   UC-SET-02  配置默认模型        ⬇ withdrawn     (2026-11-30：设计占位 tab 撤下；非规划内功能，不设 tab)
  *   UC-SET-03  用量与成本          ✅ implemented  (2026-08-22 方案 D 账单页，live /api/usage/summary)
- *   UC-SET-04  配置通知            ✅ implemented  (桌面通知与提示音；多渠道占位列表 2026-11-30 撤下)
- *   UC-SET-05  规划中              ✅ implemented  (2026-08-22 方案 F：原 预算配额/账户团队/危险区 三个占位 tab 收拢)
+ *   UC-SET-04  配置通知            ✅ implemented  (桌面通知与提示音；站外通知 2026-12-26 起可在页内配置)
+ *   UC-SET-05  规划中              ✅ implemented  (2026-08-22 方案 F：占位 tab 收拢；预算配额 2026-12-26 落地为 UC-SET-BUDGET)
  *   UC-SET-CLI CLI 运行时          ✅ implemented  (2026-11：kind 收敛到 claude / openclaw，表只剩两行)
+ *   UC-SET-BUDGET 花费上限         ✅ implemented  (2026-12-26：日 / 月美元上限，超限拦新的起跑)
  *
- * Tally: 5 ✅ / 0 ⚠️ / 0 ❌ / 1 ⬇. Every tab is live-wired or the honest
+ * Tally: 6 ✅ / 0 ⚠️ / 0 ❌ / 1 ⬇. Every tab is live-wired or the honest
  * 「规划中」 page — 设计占位 tab 与假数据全部撤下（占位假数据是开源产品的
  * 负资产），这些用例同时钉住「它们不再出现」。
  *
@@ -72,6 +73,11 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
   test.afterAll(async () => {
     await ctx?.db.runQuery(`DELETE FROM usage_events WHERE model = 'e2e-usage-model'`)
     await ctx?.dispose()
+  })
+  // UC-SET-BUDGET 会改全局的花费上限（app_settings.budget）：用例中途挂掉也不能
+  // 把 0 上限留给后面的 spec——每个用例结束后兜底清回「不限」。
+  test.afterEach(async ({ request }) => {
+    await request.put('/api/budget', { data: { dailyUsd: null, monthlyUsd: null } })
   })
 
   test.beforeEach(async ({ page }) => {
@@ -230,6 +236,17 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     for (const gone of ['通知事件', '通知渠道', 'Run 失败', '成本熔断', '占位 — 未接线']) {
       await expect(section.getByText(gone, { exact: true })).toHaveCount(0)
     }
+
+    // 站外通知（2026-12-26）：此前只有一行「去改网关 .env 再重启」，现在是可保存的
+    // 表单——地址、签名密钥（只写不读）、保存 / 清除 / 发送测试事件。不在这里真保存
+    // （会改共享库里的全局出口）；往返由 notification-settings 单测与 BFF 测试钉住。
+    await expect(section.getByTestId('run-events-form')).toBeVisible()
+    // 干净的库里没有配置出口：状态徽章如实显示「未配置」，「发送测试事件」只在
+    // 配置了出口之后才出现（点下去是一次真实投递，不该在没地址时露出来）
+    await expect(section.getByTestId('run-events-status')).toHaveText('未配置', { timeout: 15_000 })
+    await expect(section.getByRole('button', { name: '发送测试事件' })).toHaveCount(0)
+    // 此前那一行「去改网关 .env 再重启」的提示随表单化退场
+    await expect(section.getByText(/\.env/)).toHaveCount(0)
   })
 
   // ── UC-SET-05(+06): 规划中 (2026-08-22 方案 F：三个占位 tab 收拢) ─────────
@@ -243,8 +260,9 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     const section = page.getByRole('region', { name: '规划中' })
     await expect(section).toBeVisible()
 
-    // 三个延后领域逐条可见（原 预算配额 / 账户团队 / 危险区）。
-    await expect(section.getByText('预算与配额（成本熔断 / 月度告警）')).toBeVisible()
+    // 延后的领域逐条可见。预算配额 2026-12-26 落地为「用量与成本」里的花费上限
+    // （UC-SET-BUDGET），不再列在规划中。
+    await expect(section.getByText('预算与配额（成本熔断 / 月度告警）')).toHaveCount(0)
     await expect(section.getByText('账户与团队（多用户协作）')).toBeVisible()
     await expect(section.getByText('危险区（暂停全部 / 数据清理）')).toBeVisible()
 
@@ -252,6 +270,61 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     await expect(section.getByText('全平台预算')).toHaveCount(0)
     await expect(section.getByText('团队 · 38 成员')).toHaveCount(0)
     await expect(page.getByText('饶哲')).toHaveCount(0)
+  })
+
+  // ── UC-SET-BUDGET: 花费上限 (✅ 2026-12-26：日 / 月美元上限，超限只拦新的起跑) ──
+  test('UC-SET-BUDGET: 花费上限可读可存，超限时横幅说清窗口与恢复时刻', async ({
+    page,
+    request,
+  }) => {
+    // GET /api/budget 的 data 就是预算状态本身（limits / 今日本月已花 / exceeded）
+    const readBudget = async (): Promise<{ dailyUsd: number | null; exceeded: unknown }> => {
+      const res = await request.get('/api/budget')
+      const body = (await res.json()) as {
+        data: { limits: { dailyUsd: number | null }; exceeded: unknown }
+      }
+      return { dailyUsd: body.data.limits.dailyUsd, exceeded: body.data.exceeded }
+    }
+    const reset = async (): Promise<void> => {
+      await request.put('/api/budget', { data: { dailyUsd: null, monthlyUsd: null } })
+    }
+    await reset()
+
+    const tablist = page.getByRole('tablist', { name: '设置分组' })
+    await tablist.getByRole('tab', { name: '用量与成本', exact: true }).click()
+    const card = page.getByTestId('budget-settings')
+    await expect(card).toBeVisible()
+    // 两个窗口的读数 + 没改动时保存不可点
+    await expect(card.getByTestId('budget-window-day')).toContainText('今日已花', { timeout: 15_000 })
+    await expect(card.getByTestId('budget-window-month')).toContainText('本月已花')
+    await expect(card.getByTestId('budget-save')).toBeDisabled()
+    await expect(card.getByTestId('budget-banner')).toHaveCount(0)
+
+    // 存：填一个很大的每日上限（共享库里别的 spec 还要起跑，不能真拦）→ PUT → 网关回读一致
+    await card.getByLabel('每日上限（美元）').fill('999999')
+    await expect(card.getByTestId('budget-save')).toBeEnabled()
+    await card.getByTestId('budget-save').click()
+    await expect(card.getByTestId('budget-window-day')).toContainText('$999999', { timeout: 15_000 })
+    expect(await readBudget()).toEqual({ dailyUsd: 999999, exceeded: null })
+
+    // 超限：直接经接口把每日上限压到 0（恒超）→ 刷新 → 横幅说清窗口 / 何时恢复 / 在途不受影响
+    await request.put('/api/budget', { data: { dailyUsd: 0 } })
+    await page.reload()
+    await tablist.getByRole('tab', { name: '用量与成本', exact: true }).click()
+    const banner = card.getByTestId('budget-banner')
+    await expect(banner).toBeVisible({ timeout: 15_000 })
+    await expect(banner).toContainText('今日花费上限已到')
+    await expect(banner).toContainText('在途的运行不受影响')
+    await expect(banner).toContainText(/(\d{2}:\d{2} 恢复|即将恢复)/)
+    await expect(card.getByTestId('budget-window-day')).toHaveAttribute('data-over', 'true')
+    expect((await readBudget()).exceeded).toMatchObject({ window: 'day', limitUsd: 0 })
+
+    // 清：界面里清空每日上限 → 保存 → 横幅退场、网关回到不限
+    await card.getByLabel('每日上限（美元）').fill('')
+    await card.getByTestId('budget-save').click()
+    await expect(banner).toHaveCount(0, { timeout: 15_000 })
+    await expect(card.getByTestId('budget-window-day')).toContainText('不限')
+    expect(await readBudget()).toEqual({ dailyUsd: null, exceeded: null })
   })
 
   // ── UC-SET-06: 危险区 → 已并入 UC-SET-05「规划中」（2026-08-22 方案 F 收拢）

@@ -146,25 +146,36 @@ describe('纯函数', () => {
     expect(scheduleInputText(undefined)).toBe('')
   })
 
-  it('scheduleLastStatusLabel：五值有词、无记录为 null；词条在 en 词典', () => {
+  it('scheduleLastStatusLabel：六值有词、无记录为 null；词条在 en 词典', () => {
     expect(scheduleLastStatusLabel('started')).toBe('已起跑')
     expect(scheduleLastStatusLabel('catch_up')).toBe('补跑')
     expect(scheduleLastStatusLabel('skipped')).toBe('已跳过')
     expect(scheduleLastStatusLabel('skipped_overlap')).toBe('已跳过')
+    // 预算这种不叫「已跳过」：之后的每一次都会被拦，直到窗口重置或改上限
+    expect(scheduleLastStatusLabel('skipped_budget')).toBe('预算已超，未起跑')
     expect(scheduleLastStatusLabel('failed')).toBe('起跑失败')
     expect(scheduleLastStatusLabel(null)).toBeNull()
-    for (const s of ['started', 'catch_up', 'skipped', 'skipped_overlap', 'failed'] as const) {
+    for (const s of [
+      'started',
+      'catch_up',
+      'skipped',
+      'skipped_overlap',
+      'skipped_budget',
+      'failed',
+    ] as const) {
       expect(en[scheduleLastStatusLabel(s)!]).toBeTruthy()
     }
   })
 
-  it('scheduleLastStatusNote：两种「已跳过」各带一句处置不同的说明，其余无说明', () => {
+  it('scheduleLastStatusNote：三种「没起跑」各带一句处置不同的说明，其余无说明', () => {
     expect(scheduleLastStatusNote('skipped')).toBe('（网关停机期间错过，不补跑）')
     expect(scheduleLastStatusNote('skipped_overlap')).toBe('（上一轮仍在进行，没有叠新一轮）')
+    expect(scheduleLastStatusNote('skipped_budget')).toBe('（花费已达上限，新的运行暂停起跑）')
     expect(scheduleLastStatusNote('started')).toBeNull()
     expect(scheduleLastStatusNote('catch_up')).toBeNull()
     expect(scheduleLastStatusNote('failed')).toBeNull()
     expect(en['（上一轮仍在进行，没有叠新一轮）']).toBeTruthy()
+    expect(en['（花费已达上限，新的运行暂停起跑）']).toBeTruthy()
   })
 
   it('buildWebhookCurl：path 拼到本机默认网关地址上；绝对 URL 原样；origin 尾斜杠归一', () => {
@@ -204,13 +215,16 @@ describe('时刻显示与目录记忆', () => {
 })
 
 describe('边界归一', () => {
-  it('normalizeSchedule：整行；lastStatus 只认五值；布尔强制', () => {
+  it('normalizeSchedule：整行；lastStatus 只认六值；布尔强制', () => {
     expect(normalizeSchedule(scheduleRow)).toEqual(scheduleRow)
     const coerced = normalizeSchedule({ ...scheduleRow, enabled: 'yes', lastStatus: 'weird' })
     expect(coerced!.enabled).toBe(false)
     expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'weird' })!.lastStatus).toBeNull()
     expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'catch_up' })!.lastStatus).toBe(
       'catch_up',
+    )
+    expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'skipped_budget' })!.lastStatus).toBe(
+      'skipped_budget',
     )
     expect(normalizeSchedule({ ...scheduleRow, lastStatus: 'skipped_overlap' })!.lastStatus).toBe(
       'skipped_overlap',

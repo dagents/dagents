@@ -76,6 +76,7 @@ import {
   runGateStats,
   MAX_CONCURRENT_RUNS,
 } from '../lib/run-gate.js'
+import { budgetGateRejection } from '../lib/run-budget.js'
 import {
   snapshotFlowVersion,
   listFlowVersions,
@@ -486,6 +487,12 @@ workflowsRoutes.post('/:id/run', async (c) => {
       })),
     })
   }
+  // 全局花费刹车（2026-12-26）：日 / 月上限花到了就不再起新的运行——手动、
+  // 续跑、定时、Webhook 走到这里的都一样；在途的运行不杀。放在审计之前：
+  // 没起跑的 run 不该留下 workflow.run 的审计行。响应 402 + code 供调用方分流。
+  const budgetRejection = await budgetGateRejection(c)
+  if (budgetRejection) return budgetRejection
+
   // 审计（只记闭合集非空的 run，低频不淹审计日志）：声明了命令/域名清单的
   // run 是权限敏感操作，留档「谁在何时以什么声明面跑了哪个 flow」。
   if (flowPermissions.commandNodes.length > 0 || flowPermissions.domainNodes.length > 0) {

@@ -15,11 +15,14 @@
  *     则本次只推进游标、记 skipped_overlap——周期交付里并行重复交付只是双倍烧钱。
  *   - 多实例：认领的 WHERE 条件让同一条到期只被一个 ticker 拿到。
  *   - 改 cron / 停用：改的是行，认领落空即自然放弃旧游标。
+ *   - 花费上限（2026-12-26，lib/run-budget.ts）：起跑被入口以 402 拒绝时记
+ *     skipped_budget——没起跑但不是故障，窗口重置后自然恢复；站外通知只在
+ *     这条调度首次撞上上限时发一次（此后每个 tick 都会撞，逐次发等于刷屏）。
  *
  * 单进程取舍：tick 之间用 `ticking` 闸防重入；起跑走 fire（缺省是进程内
- * app.request 到运行入口，见 run-trigger-fire.ts），运行门（并发闸 / 拓扑
- * 预检 / 权限预检）照常生效——429/422 如实记到 last_error，不重试不排队
- * （下一个 cron 时刻自然再来）。
+ * app.request 到运行入口，见 run-trigger-fire.ts），运行门（并发闸 / 花费
+ * 上限 / 拓扑预检 / 权限预检）照常生效——429/422 如实记到 last_error，
+ * 不重试不排队（下一个 cron 时刻自然再来）。
  */
 import { createLogger } from '@dagents/shared'
 import { declareCounter } from './metrics.js'
@@ -67,6 +70,20 @@ export interface SchedulerDeps {
    *  run 可挂，站外事件 `schedule.failed_to_start` 在这里发出。 */
   onFireFailed?: (schedule: FlowScheduleRow, error: string) => void
   missedGraceMs?: number
+}
+
+/**
+ * 起跑被运行入口拒绝（非 2xx）。`status` 是入口回的状态码：402 = 花费上限
+ * 已到（lib/run-budget.ts）——那是刹车不是故障，调度器单独记 skipped_budget。
+ */
+export class TriggerRejectedError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message)
+    this.name = 'TriggerRejectedError'
+  }
 }
 
 export interface FireMeta {
@@ -184,6 +201,28 @@ export function createScheduler(deps: SchedulerDeps): { tick: () => Promise<Tick
           schedulerFiresTotal.inc(1, { outcome: catchUp ? 'catch_up' : 'started' })
         } catch (err) {
           const error = err instanceof Error ? err.message : String(err)
+          // 花费上限已到（入口 402）：没起跑，但不是故障——与「上一轮仍在进行」
+          // 同类，记 skipped_budget；游标已推进，窗口重置后的下一个时刻自然恢复。
+          if (err instanceof TriggerRejectedError && err.status === 402) {
+            await record(schedule.id, { status: 'skipped_budget', error })
+            result.skipped += 1
+            schedulerFiresTotal.inc(1, { outcome: 'skipped' })
+            // 站外通知只在这条调度首次撞上上限时发：此后每个 tick 都会被拒，
+            // 逐次发等于刷屏。判据用行里的上次状态——跨重启也成立。
+            if (schedule.last_status !== 'skipped_budget') {
+              try {
+                deps.onFireFailed?.(schedule, error)
+              } catch (notifyErr) {
+                log.warn('notify budget skip crashed', { error: String(notifyErr) })
+              }
+            }
+            log.warn('scheduled run skipped: spend budget reached', {
+              scheduleId: schedule.id,
+              flowId: schedule.flow_id,
+              error,
+            })
+            continue
+          }
           await record(schedule.id, { status: 'failed', error })
           result.failed += 1
           schedulerFiresTotal.inc(1, { outcome: 'failed' })

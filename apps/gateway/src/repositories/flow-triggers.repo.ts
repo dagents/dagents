@@ -210,9 +210,10 @@ export async function isRunInProgress(runId: string): Promise<boolean> {
 }
 
 /**
- * 记一次触发结果。`last_status` 五值：started（准点起跑）/ catch_up（补跑）/
+ * 记一次触发结果。`last_status` 六值：started（准点起跑）/ catch_up（补跑）/
  * skipped（停机期间错过，不补跑）/ skipped_overlap（上一轮仍在进行，跳过）/
- * failed（起跑被拒或异常）。
+ * skipped_budget（花费上限已到，跳过——窗口重置后自然恢复）/ failed（起跑被
+ * 拒或异常）。
  * 没起跑的触发（skipped* / failed）保留上一次真正起跑的 run id——重叠保护
  * 与对话框的「查看运行」都靠它指向最近一次真实运行。
  */

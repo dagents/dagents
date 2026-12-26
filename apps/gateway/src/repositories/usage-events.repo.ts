@@ -113,3 +113,29 @@ export async function getUsageByFlow(days: number): Promise<Array<{
   )
   return records
 }
+
+/**
+ * 4. 两个窗口各花了多少（全局花费刹车，lib/run-budget.ts）：`dayStart` 起 =
+ *    今日已花，`monthStart` 起 = 本月已花。窗口起点由调用方按网关本地日历
+ *    算好传进来（不靠会话时区取日界）。未计价的行 cost 为 NULL、不计入
+ *    合计——所以另给 `unpricedEvents`：> 0 说明已花是下限。
+ */
+export async function getUsageCostInWindows(
+  dayStart: Date,
+  monthStart: Date,
+): Promise<{ todayUsd: number; monthUsd: number; unpricedEvents: number }> {
+  const { records } = await runQuery<{
+    todayUsd: number
+    monthUsd: number
+    unpricedEvents: number
+  }>(
+    `SELECT
+       COALESCE(SUM(u.cost) FILTER (WHERE u.created_at >= $1), 0)::float8 AS "todayUsd",
+       COALESCE(SUM(u.cost), 0)::float8 AS "monthUsd",
+       COUNT(*) FILTER (WHERE NOT u.priced)::int AS "unpricedEvents"
+     FROM usage_events u
+     WHERE u.created_at >= $2`,
+    [dayStart, monthStart],
+  )
+  return records[0] ?? { todayUsd: 0, monthUsd: 0, unpricedEvents: 0 }
+}
