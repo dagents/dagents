@@ -72,6 +72,29 @@
   border-radius: var(--radius-sm);
 }
 
+/* 删除确认行（2026-12-26）：文案 + 「同时删除运行记录」勾选 + 按钮。此前
+   排布写在组件的内联 style 里；加勾选项时顺手落到类上（行内样式棘轮 −1）。 */
+.flow-delete-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  height: auto;
+  padding: var(--space-2) var(--space-4);
+}
+.flow-delete-runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.flow-delete-runs input {
+  margin: 0;
+  accent-color: var(--danger);
+  cursor: pointer;
+}
+
 /* 展开区显隐规则在 flow-runs.css 单源维护（2026-09-06 修复跨文件
  * 同优先级 display 依赖加载顺序的脆契约） */
 .flow-card.expanded > .flow-runs-slot { border-top: 1px solid var(--border-soft); }

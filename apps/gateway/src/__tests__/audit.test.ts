@@ -191,7 +191,7 @@ describe('audit fire-and-forget — a failed audit write never blocks the op', (
           "user_agent" TEXT,
           "created_at" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           CONSTRAINT audit_log_actor_type_chk CHECK ("actor_type" IN ('user','system')),
-          CONSTRAINT audit_log_target_type_chk CHECK ("target_type" IN ('token','pipeline_version','llm_provider','workflow','agent','chat'))
+          CONSTRAINT audit_log_target_type_chk CHECK ("target_type" IN ('token','pipeline_version','llm_provider','workflow','agent','chat','run'))
         )
       `)
       await AppDataSource.query(`CREATE INDEX idx_audit_log_created_at ON "audit_log" ("created_at")`)
@@ -286,5 +286,25 @@ describe('GET /api/v1/audit — query endpoint', () => {
     const body = (await res.json()) as { data: { items: unknown[]; nextBefore: string | null } }
     expect(body.data.items).toHaveLength(0)
     expect(body.data.nextBefore).toBeNull()
+  })
+})
+
+describe('审计目标类型词表（与迁移 1720000130000 的 CHECK 对齐）', () => {
+  it("target_type 'run' 写得进去——运行页删除运行记录的审计目标（2026-12-26）", async () => {
+    // 上一节把表重建过：这里顺带钉住重建后的约束没把新目标类型漏掉
+    await AppDataSource.query(
+      `INSERT INTO audit_log (actor_type, actor_id, action, target_type, target_id, detail)
+       VALUES ('user', 'audit-test', 'run.delete', 'run',
+               '00000000-0000-4000-8000-00000000beef', '{"status":"completed"}'::jsonb)`,
+    )
+    const rows = await auditRows()
+    expect(rows[0]).toMatchObject({
+      action: 'run.delete',
+      target_type: 'run',
+      target_id: '00000000-0000-4000-8000-00000000beef',
+    })
+    await AppDataSource.query(
+      `DELETE FROM audit_log WHERE target_id = '00000000-0000-4000-8000-00000000beef'`,
+    )
   })
 })

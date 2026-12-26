@@ -18,9 +18,10 @@
  * here — that's the detail page's job (M2.2).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactElement } from 'react'
+import { ToastProvider } from '@/components/toast'
 
 // `next/navigation` is a server-context module the jsdom env can't resolve;
 // mock it before importing the view. The edit button calls
@@ -217,5 +218,91 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     const runBtn = within(card).getByRole('button', { name: /^运行$/ })
     expect(runBtn).toHaveAttribute('data-action', 'run')
     expect(runBtn).toHaveAttribute('data-flow-id', 'flow_repro_01')
+  })
+
+
+  // ── 删除流程的级联选项（2026-12-26 产品走查）──────────────────────────
+  /**
+   * 在既有桩外面包一层：只记录 DELETE 打到哪，并按网关信封回执
+   * （`{ success, data: { deleted, id, runsDeleted, runsKept } }` —— 计数在
+   * data 里；走查时前端从顶层读过一次，回执静默退化成「Flow 已删除」）。
+   */
+  function captureDeletes(counts: { runsDeleted?: number; runsKept?: number } = {}): string[] {
+    const deletes: string[] = []
+    const base = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (init?.method === 'DELETE') {
+        deletes.push(url)
+        return new Response(
+          JSON.stringify({
+            success: true,
+            data: { deleted: true, id: 'flow_gate_03', ...counts },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return base(input, init)
+    }) as typeof globalThis.fetch
+    return deletes
+  }
+
+  async function openDeleteConfirm(): Promise<void> {
+    const card = (await screen.findByText('发布门控（HITL）')).closest('.flow-card') as HTMLElement
+    await userEvent.click(within(card).getByRole('button', { name: '删除此 Flow' }))
+  }
+
+  it('缺省勾上「同时删除运行记录」→ 确认 → DELETE 带 ?deleteRuns=1，回执报删了几条', async () => {
+    const { FlowsView } = await import('@/components/flows-view')
+    const deletes = captureDeletes({ runsDeleted: 1, runsKept: 0 })
+    // 回执走 toast——挂上 ToastProvider 才渲染得出来
+    render(
+      <ToastProvider>
+        <FlowsView />
+      </ToastProvider>,
+    )
+    await openDeleteConfirm()
+    const box = await screen.findByTestId('flow-delete-runs')
+    expect(box).toBeChecked()
+    // 批量摘要没回（桩不提供 summaries）→ 条数退回列表行自带的 runCount
+    expect(screen.getByText('同时删除 1 条运行记录')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('flow-delete-confirm'))
+    await waitFor(() => expect(deletes).toEqual(['/api/workflows/flow_gate_03?deleteRuns=1']))
+    expect(await screen.findByText('Flow 已删除，连同 1 条运行记录（账单保留）')).toBeInTheDocument()
+  })
+
+  it('还有在途运行的：如实说留下几条、去运行页删', async () => {
+    const { FlowsView } = await import('@/components/flows-view')
+    captureDeletes({ runsDeleted: 2, runsKept: 1 })
+    render(
+      <ToastProvider>
+        <FlowsView />
+      </ToastProvider>,
+    )
+    await openDeleteConfirm()
+    await userEvent.click(await screen.findByTestId('flow-delete-confirm'))
+    expect(
+      await screen.findByText('Flow 已删除，连同 2 条运行记录（账单保留）'),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('1 条运行仍在进行，没有删——收尾后可在运行页删除'),
+    ).toBeInTheDocument()
+  })
+
+  it('取消勾选 → 确认 → DELETE 不带级联参数（既有行为），回执不带运行计数', async () => {
+    const { FlowsView } = await import('@/components/flows-view')
+    const deletes = captureDeletes()
+    render(
+      <ToastProvider>
+        <FlowsView />
+      </ToastProvider>,
+    )
+    await openDeleteConfirm()
+    await userEvent.click(await screen.findByTestId('flow-delete-runs'))
+    expect(screen.getByTestId('flow-delete-runs')).not.toBeChecked()
+    await userEvent.click(screen.getByTestId('flow-delete-confirm'))
+    await waitFor(() => expect(deletes).toEqual(['/api/workflows/flow_gate_03']))
+    expect(await screen.findByText('Flow 已删除')).toBeInTheDocument()
+    expect(screen.queryByText(/连同 \d+ 条运行记录/)).toBeNull()
   })
 })

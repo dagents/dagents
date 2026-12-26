@@ -127,10 +127,10 @@
 }
 
 /* ── 表格（宽屏 ≥1281px）────────────────────────────────────────────
-   table-layout: fixed + 表头行定宽：五个定宽列（合计 604px，按中英两种词长的
+   table-layout: fixed + 表头行定宽：六个定宽列（合计 640px，按中英两种词长的
    最宽者留量 —— 状态列的「已被新执行取代 / Partial success」、耗时列的
    「进行中… / Running」），其余三列（工作流 / 输入预览 / 错误）均分剩余宽度、
-   各自 ellipsis（全文在 title 里）。自适应布局下 ellipsis 列压不下去，八列的表
+   各自 ellipsis（全文在 title 里）。自适应布局下 ellipsis 列压不下去，九列的表
    在 1366px 就要横向滚动。
    选择器带 table.data 是为了压过 shell 的 `table.data tbody td`（0,1,3）。 */
 .runs-table-wrap {
@@ -138,6 +138,10 @@
 }
 table.data.runs-table {
   table-layout: fixed;
+}
+/* 展开钮列（行内看产出，2026-12-26）：只放得下一枚 24px 的钮 */
+.runs-col-expand {
+  width: 36px;
 }
 table.data.runs-table th {
   overflow: hidden;
@@ -166,6 +170,149 @@ table.data.runs-table tbody td {
 .runs-cell {
   font-size: var(--text-xs);
   overflow: hidden;
+}
+table.data.runs-table tbody td.runs-cell-expand {
+  padding-left: var(--space-2);
+}
+.runs-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--meta);
+  cursor: pointer;
+  transition:
+    background var(--motion-fast) var(--ease-standard),
+    color var(--motion-fast) var(--ease-standard);
+}
+.runs-expand:hover,
+.runs-row.is-expanded .runs-expand {
+  background: var(--surface);
+  color: var(--fg);
+}
+.runs-row.is-expanded {
+  background: var(--surface-warm);
+}
+
+/* ── 展开行：这次运行交了什么（runs-result-detail.tsx） ───────────────── */
+table.data.runs-table tbody td.runs-detail-cell {
+  padding: 0 var(--space-4) var(--space-3) calc(36px + var(--space-3));
+  overflow: visible;
+}
+.runs-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.runs-detail-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.runs-detail-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.runs-detail-open {
+  margin-left: auto;
+}
+.runs-detail-empty {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.runs-result-label {
+  margin-bottom: 4px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+/* 正文块：限高内滚（全屏查看走 ResultViewer 的放大角标） */
+.runs-result-pre {
+  margin: 0;
+  max-height: 320px;
+  padding: var(--space-3);
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.runs-result-note {
+  margin-top: 4px;
+  font-size: var(--text-2xs);
+}
+/* 产出清单：按节点折叠，标题行带一行预览 */
+.runs-delv-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.runs-delv {
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+}
+.runs-delv-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  list-style: none;
+  cursor: pointer;
+}
+.runs-delv-summary::-webkit-details-marker {
+  display: none;
+}
+.runs-delv-chevron {
+  flex-shrink: 0;
+  color: var(--meta);
+  transition: transform var(--motion-fast) var(--ease-standard);
+}
+.runs-delv[open] .runs-delv-chevron {
+  transform: rotate(90deg);
+}
+.runs-delv-label {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--fg);
+}
+.runs-delv-count {
+  color: var(--meta);
+}
+.runs-delv-subflow {
+  flex-shrink: 0;
+  font-size: var(--text-2xs);
+}
+.runs-delv-preview {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.runs-delv-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) var(--space-3);
+}
+.runs-action-delete:hover {
+  color: var(--danger-text);
 }
 .runs-cell-time {
   white-space: nowrap;
@@ -423,7 +570,7 @@ table.data.runs-table tbody td {
 }
 
 /* ── ≤1280px：表格 → 卡片行堆叠 ──────────────────────────────────────
-   八列定宽就要 ~560px，再留三列 ellipsis 的余量至少 ~950px 内容宽 —— 1366px
+   六列定宽就要 ~640px，再留三列 ellipsis 的余量至少 ~950px 内容宽 —— 1366px
    视口（内容 1042px）刚好够，1280px 以下堆叠成卡片行（无横向滚动；动作簇
    独占一行）。选择器带 table.data 的理由同上（压过 shell 的单元格规则）。 */
 @media (max-width: 1280px) {
@@ -450,8 +597,19 @@ table.data.runs-table tbody td {
     padding: 0;
     border: 0;
   }
+  .runs-cell-expand {
+    order: 0;
+  }
   .runs-cell-time {
     order: 1;
+  }
+  /* 展开行在卡片布局里是一张独立的块（不参与 flex 排列） */
+  table.data.runs-table tbody tr.runs-detail-row {
+    display: block;
+    padding-top: 0;
+  }
+  table.data.runs-table tbody td.runs-detail-cell {
+    padding: 0 0 0 var(--space-2);
   }
   /* 卡片首行：时刻 · 短 id 同一行 */
   .runs-cell-time .runs-time,

@@ -187,6 +187,9 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   // .chat-nav-chat-delete-confirm is historical, styled in flows.css).
   const [deletingFlowId, setDeletingFlowId] = useState<string | null>(null)
   const [deletingFlowPending, setDeletingFlowPending] = useState(false)
+  /** 删除确认里的「同时删除运行记录」——缺省勾上（2026-12-26 产品走查：流程删了、
+   *  运行记录却永远留在运行页顶着「已删除的 Flow」，是没人想要的缺省）。账单不动。 */
+  const [deleteRunsChoice, setDeleteRunsChoice] = useState(true)
   // Retry ticks — bump re-run the corresponding load effect.
   const [reloadListTick, setReloadListTick] = useState(0)
   // 卡片运行历史面板的刷新 tick：发起运行成功后 bump（新 run 立即可见）。
@@ -300,25 +303,46 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
     }
   }, [runDialogFlow, runDirectories.length])
 
-  /** Delete a flow (with the inline confirmation the card renders). */
-  const confirmDeleteFlow = useCallback(async (flowId: string) => {
+  /** Delete a flow (with the inline confirmation the card renders).
+   *  `deleteRuns` = 级联删它已收尾的运行记录（网关 `?deleteRuns=1`）。 */
+  const confirmDeleteFlow = useCallback(
+    async (flowId: string, deleteRuns: boolean) => {
     if (deletingFlowPending) return
     setDeletingFlowPending(true)
     try {
-      const res = await fetch(`/api/workflows/${encodeURIComponent(flowId)}`, { method: 'DELETE' })
-      const json = (await res.json().catch(() => ({}))) as { success?: boolean; error?: string }
+      const query = deleteRuns ? '?deleteRuns=1' : ''
+      const res = await fetch(`/api/workflows/${encodeURIComponent(flowId)}${query}`, {
+        method: 'DELETE',
+      })
+      // 级联计数在网关信封的 data 里（{ success, data: { deleted, id, runsDeleted, runsKept } }）
+      const json = (await res.json().catch(() => ({}))) as {
+        success?: boolean
+        error?: string
+        data?: { runsDeleted?: number; runsKept?: number }
+      }
       if (!res.ok || json.success === false) {
         throw new Error(json.error ?? `HTTP ${res.status}`)
       }
       setFlows((prev) => prev.filter((f) => f.id !== flowId))
-      toast.success(t('Flow 已删除'))
+      const runsDeleted = json.data?.runsDeleted ?? 0
+      const runsKept = json.data?.runsKept ?? 0
+      toast.success(
+        deleteRuns && runsDeleted > 0
+          ? t('Flow 已删除，连同 {n} 条运行记录（账单保留）', { n: runsDeleted })
+          : t('Flow 已删除'),
+      )
+      if (runsKept > 0) {
+        toast.info(t('{n} 条运行仍在进行，没有删——收尾后可在运行页删除', { n: runsKept }), 6000)
+      }
     } catch (err) {
       toast.error(t('删除 Flow 失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setDeletingFlowPending(false)
       setDeletingFlowId(null)
     }
-  }, [deletingFlowPending, toast, t])
+    },
+    [deletingFlowPending, toast, t],
+  )
 
   /** Create-flow success handler — navigate to the canvas editor so the
    *  user can immediately start adding nodes to the new empty flow. */
@@ -729,6 +753,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                         disabled={deletingFlowPending && deletingFlowId === f.id}
                         onClick={(e) => {
                           e.stopPropagation()
+                          // 每次打开都回到缺省（勾上级联删除）
+                          setDeleteRunsChoice(true)
                           setDeletingFlowId(deletingFlowId === f.id ? null : f.id)
                         }}
                       >
@@ -738,16 +764,31 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                   </div>
                   {deletingFlowId === f.id ? (
                     <div
-                      className="chat-nav-chat-delete-confirm"
-                      style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', padding: 'var(--space-2) var(--space-4)' }}
+                      className="chat-nav-chat-delete-confirm flow-delete-confirm"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <span>{t('删除 Flow「{name}」？此操作不可撤销。', { name: f.name })}</span>
+                      <span className="flow-delete-text">
+                        {t('删除 Flow「{name}」？此操作不可撤销。', { name: f.name })}
+                      </span>
+                      <label className="flow-delete-runs" title={t('运行记录只是执行轨迹；账单与审计不受影响')}>
+                        <input
+                          type="checkbox"
+                          checked={deleteRunsChoice}
+                          onChange={(e) => setDeleteRunsChoice(e.target.checked)}
+                          data-testid="flow-delete-runs"
+                        />
+                        {(runSummaries[f.id]?.runCount ?? f.runCount) > 0
+                          ? t('同时删除 {n} 条运行记录', {
+                              n: runSummaries[f.id]?.runCount ?? f.runCount,
+                            })
+                          : t('同时删除它的运行记录')}
+                      </label>
                       <button
                         type="button"
                         className="btn btn-danger btn-sm"
                         disabled={deletingFlowPending}
-                        onClick={() => void confirmDeleteFlow(f.id)}
+                        onClick={() => void confirmDeleteFlow(f.id, deleteRunsChoice)}
+                        data-testid="flow-delete-confirm"
                       >
                         {deletingFlowPending ? t('删除中…') : t('删除')}
                       </button>

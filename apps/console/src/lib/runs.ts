@@ -574,6 +574,76 @@ export async function fetchRunCheckpoint(runId: string): Promise<RunCheckpointIn
   return normalizeRunCheckpoint(runId, body.data)
 }
 
+// ── 行内看产出 / 删除运行记录（2026-12-26 产品走查） ──────────────────────
+
+/** 一段产出正文：超长被网关截断（全文在画布 / node-spans）。 */
+export interface RunResultText {
+  text: string
+  truncated: boolean
+  /** 截断前的全长（字符）。 */
+  chars: number
+}
+
+/** 产出清单的一项（按节点实例）；正文已由网关提取——与画布产出清单同一口径。 */
+export interface RunResultItem {
+  nodeId: string
+  nodeLabel: string | null
+  ordinal: number
+  status: string
+  subflowName: string | null
+  text: RunResultText | null
+}
+
+/** `GET /api/v1/runs/:runId/result` 的 data：一次运行交了什么，不带过程。 */
+export interface RunResult {
+  runId: string
+  flowId: string
+  flowName: string | null
+  status: string
+  /** 终稿（流程 finalOutput 节点的产出，或最深处节点的产出）。 */
+  final: RunResultText | null
+  /** running = 运行还没结束；none = 已结束但没有终稿；null = 有终稿。 */
+  finalNote: 'running' | 'none' | null
+  deliverables: RunResultItem[]
+  deliverablesTruncated: boolean
+}
+
+export async function fetchRunResult(runId: string): Promise<RunResult> {
+  return apiFetch<RunResult>(
+    `/api/runs/${encodeURIComponent(runId)}/result`,
+    undefined,
+    'run result',
+  )
+}
+
+/**
+ * 删除一条已收尾的运行记录（网关对在途 / 待输入的 run 回 409）。只删执行
+ * 轨迹——账单与审计保留。
+ */
+export async function deleteRun(runId: string): Promise<void> {
+  await apiFetch<unknown>(
+    `/api/runs/${encodeURIComponent(runId)}`,
+    { method: 'DELETE' },
+    'run delete',
+  )
+}
+
+/** 流程已被删除、却还留在运行页里的运行记录条数。 */
+export async function fetchOrphanRunCount(): Promise<number> {
+  const data = await apiFetch<{ count: number }>('/api/runs/orphans', undefined, 'orphan run count')
+  return data.count
+}
+
+/** 清除已删流程留下的运行记录；返回删除条数。 */
+export async function deleteOrphanRuns(): Promise<number> {
+  const data = await apiFetch<{ deleted: number }>(
+    '/api/runs/orphans',
+    { method: 'DELETE' },
+    'orphan runs delete',
+  )
+  return data.deleted
+}
+
 /** 取消一个在途 / 挂起的 run（网关对无活执行的 run 回 409）。 */
 export async function cancelRun(runId: string): Promise<void> {
   await apiFetch<unknown>(

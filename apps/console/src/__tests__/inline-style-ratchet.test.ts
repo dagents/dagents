@@ -21,6 +21,8 @@ import { fileURLToPath } from 'node:url'
  * 2026-11-30 重构收尾走查：用量页「按 Agent」表下线带走 9 处、通知卡测试提示
  * 改类 1 处，收紧到 **122**。同日 agent 生命周期状态 / 活动模型退役：列表卡
  * 骨架的 meta 占位行带走 1 处（skeleton.tsx），收紧到 **121**。
+ * 2026-12-26 产品走查：流程卡删除确认行加「同时删除运行记录」勾选项时，排布
+ * 从内联 style 落到 flows.css 的类上（flows-view 1 处），收紧到 **120**。
  * 棘轮值：**只降不升** ——
  *   - 新样式一律走 CSS 类 / tokens.css 令牌（工具类 .t-xs/.ic-12/.ic-14/
  *     .ic-16 等见 shell.css「内联样式收敛工具」块）；
@@ -30,7 +32,7 @@ import { fileURLToPath } from 'node:url'
  *   - 数字下降时直接改小 BASELINE（棘轮只能单向收紧）。
  */
 
-const BASELINE = 121
+const BASELINE = 120
 
 const componentsRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),

@@ -24,13 +24,22 @@
  *   打开 / 去应答 = 画布旁观（`?run=`，挂起态在那里应答）；续跑 = checkpoint
  *   为 resumable 才出现（对候选行逐个 GET /checkpoint 探测）→ POST resume →
  *   跳新 run；重跑 = 暖缓存重跑（`warmFromRunId`）→ 跳新 run；取消 = POST cancel。
+ *
+ * 行内看产出（2026-12-26 产品走查）：行首的展开钮在行下摊开「这次运行交了
+ * 什么」——终稿 + 按节点折叠的产出清单（runs-result-detail.tsx，数据
+ * `GET /runs/:id/result`，展开时按需取、取过即缓存：已收尾的运行产出不会变）。
+ * 此前想看产出只能进画布。只有已收尾的行可展开。
+ *
+ * 删除运行记录（同批）：已收尾的行有「删除」（网关对在途回 409）；页首
+ * 「清除已删除流程的记录」清掉流程已不在的孤儿行。只删执行轨迹，账单保留。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
+import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { formatDuration, timeAgo, timeTitle } from '@/lib/format'
@@ -41,12 +50,17 @@ import {
   buildRunsFilter,
   canCancelRun,
   cancelRun,
+  deleteOrphanRuns,
+  deleteRun,
+  fetchOrphanRunCount,
   fetchRunCheckpoint,
+  fetchRunResult,
   fetchRunsPage,
   fetchRunsTop,
   isAwaitingRun,
   isLiveRun,
   isResumeCandidate,
+  isSettledRun,
   rerunRunWarm,
   resumeRun,
   runCanvasHref,
@@ -109,6 +123,12 @@ export function RunsView(): React.ReactElement {
   const [moreError, setMoreError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [busyRunId, setBusyRunId] = useState<string | null>(null)
+
+  // ── 行内看产出：展开的行 + 取过的结果（缓存到换表为止）──
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
+  const [results, setResults] = useState<Record<string, LoadedRunResult>>({})
+  // ── 已删流程留下的运行记录条数（> 0 才在页首露出清除入口）──
+  const [orphanCount, setOrphanCount] = useState(0)
 
   /** 请求序号：过滤条件变化 / 手动刷新时 +1，在途响应一律按序号判废。 */
   const seqRef = useRef(0)
@@ -288,6 +308,42 @@ export function RunsView(): React.ReactElement {
     return () => controller.abort()
   }, [])
 
+  /** 展开的行里还没有结果的 → 取一次（失败也缓存成 error，收起再展开不重试到点刷新）。 */
+  useEffect(() => {
+    for (const runId of expanded) {
+      if (results[runId]) continue
+      setResults((prev) => ({ ...prev, [runId]: { state: 'loading' } }))
+      void fetchRunResult(runId)
+        .then((result) => setResults((prev) => ({ ...prev, [runId]: { state: 'ready', result } })))
+        .catch((err: unknown) =>
+          setResults((prev) => ({
+            ...prev,
+            [runId]: { state: 'error', error: errorMessage(err) ?? t('未知错误') },
+          })),
+        )
+    }
+  }, [expanded, results, t])
+
+  const loadOrphanCount = useCallback(async (): Promise<void> => {
+    try {
+      setOrphanCount(await fetchOrphanRunCount())
+    } catch {
+      // 条数拿不到就不露出清除入口（下次刷新再试）
+    }
+  }, [])
+  useEffect(() => {
+    if (loadState === 'ready') void loadOrphanCount()
+  }, [loadState, reloadTick, loadOrphanCount])
+
+  const toggleExpanded = useCallback((runId: string): void => {
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      if (next.has(runId)) next.delete(runId)
+      else next.add(runId)
+      return next
+    })
+  }, [])
+
   // ── 行内动作 ──
   const openRun = useCallback(
     (flowId: string, runId: string): void => {
@@ -359,6 +415,64 @@ export function RunsView(): React.ReactElement {
     [busyRunId, toast, t, openRun],
   )
 
+  const onDelete = useCallback(
+    async (run: RunItem): Promise<void> => {
+      if (busyRunId) return
+      if (!window.confirm(t('删除这条运行记录？执行轨迹会一并删除，账单保留；此操作不可撤销。')))
+        return
+      setBusyRunId(run.runId)
+      try {
+        await deleteRun(run.runId)
+        setRows((prev) => prev.filter((r) => r.runId !== run.runId))
+        setExpanded((prev) => {
+          if (!prev.has(run.runId)) return prev
+          const next = new Set(prev)
+          next.delete(run.runId)
+          return next
+        })
+        setResults((prev) => {
+          if (!(run.runId in prev)) return prev
+          const next = { ...prev }
+          delete next[run.runId]
+          return next
+        })
+        setResumable((prev) => {
+          if (!(run.runId in prev)) return prev
+          const next = { ...prev }
+          delete next[run.runId]
+          return next
+        })
+        toast.info(t('已删除运行记录'), 4000)
+      } catch (err: unknown) {
+        toast.error(
+          t('删除运行记录失败：{reason}', { reason: errorMessage(err) ?? t('未知错误') }),
+          8000,
+        )
+      } finally {
+        setBusyRunId(null)
+      }
+    },
+    [busyRunId, toast, t],
+  )
+
+  const onCleanOrphans = useCallback(async (): Promise<void> => {
+    if (orphanCount <= 0) return
+    if (
+      !window.confirm(
+        t('清除 {n} 条已删除流程的运行记录？账单保留；此操作不可撤销。', { n: orphanCount }),
+      )
+    )
+      return
+    try {
+      const deleted = await deleteOrphanRuns()
+      toast.info(t('已清除 {n} 条运行记录', { n: deleted }), 4000)
+      setOrphanCount(0)
+      void refreshLoaded()
+    } catch (err: unknown) {
+      toast.error(t('清除失败：{reason}', { reason: errorMessage(err) ?? t('未知错误') }), 8000)
+    }
+  }, [orphanCount, toast, t, refreshLoaded])
+
   const hasActiveFilter = group !== 'all' || source !== 'all' || flowFilter !== ''
   // 分组计数是全局水位（不含试运行）——只在无其它筛选时展示，避免与列表口径打架
   const showCounts = activity.loaded && source === 'all' && !flowFilter
@@ -399,6 +513,17 @@ export function RunsView(): React.ReactElement {
               <span className="runs-live-dot" aria-hidden="true" />
               {connected ? t('实时') : t('轮询')}
             </span>
+            {orphanCount > 0 ? (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm runs-clean-orphans"
+                onClick={() => void onCleanOrphans()}
+                data-testid="runs-clean-orphans"
+                title={t('流程已经删了、运行记录还留着的行')}
+              >
+                {t('清除已删除流程的记录（{n}）', { n: orphanCount })}
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn btn-secondary btn-sm"
@@ -557,6 +682,7 @@ export function RunsView(): React.ReactElement {
               <table className="data runs-table">
                 <thead>
                   <tr>
+                    <th className="runs-col-expand" aria-label={t('产出')} />
                     <th className="runs-col-time">{t('时间')}</th>
                     <th>{t('所属工作流')}</th>
                     <th className="runs-col-source">{t('触发源')}</th>
@@ -586,149 +712,207 @@ export function RunsView(): React.ReactElement {
                     // 未知 = 标「未计价」（不冒充 $0）
                     const costLabel = runCostLabel(run)
                     const busy = busyRunId === run.runId
+                    const settled = isSettledRun(run)
+                    const isExpanded = expanded.has(run.runId)
                     return (
-                      <tr
-                        key={run.runId}
-                        className={`runs-row${run.status === 'failed' ? ' is-failed' : ''}`}
-                        data-run-id={run.runId}
-                        data-status={run.status}
-                        data-source={run.source}
-                      >
-                        <td className="runs-cell runs-cell-time">
-                          <span className="runs-time tnum" title={timeTitle(timeStr)}>
-                            {timeAgo(timeStr, t)}
-                          </span>
-                          <span className="runs-id mono" title={run.runId}>
-                            {run.runId.slice(0, 8)}
-                          </span>
-                        </td>
-                        <td className="runs-cell runs-cell-flow" title={run.flowName ?? undefined}>
-                          {flowGone ? (
-                            <span className="runs-flow-name">{t('（已删除的 Flow）')}</span>
-                          ) : (
-                            <Link className="runs-flow-link" href={href}>
-                              {run.flowName}
-                            </Link>
-                          )}
-                          {warmFrom ? (
-                            <span
-                              className="chip chip-outline runs-lineage"
-                              title={t('暖缓存自：{id}', { id: warmFrom.slice(0, 8) })}
-                            >
-                              ⚡ {t('暖缓存自 {id}', { id: warmFrom.slice(0, 8) })}
+                      <Fragment key={run.runId}>
+                        <tr
+                          className={`runs-row${run.status === 'failed' ? ' is-failed' : ''}${
+                            isExpanded ? ' is-expanded' : ''
+                          }`}
+                          data-run-id={run.runId}
+                          data-status={run.status}
+                          data-source={run.source}
+                        >
+                          <td className="runs-cell runs-cell-expand">
+                            {/* 在途 / 待输入的行没有「交了什么」可看，不给展开钮 */}
+                            {settled ? (
+                              <button
+                                type="button"
+                                className="runs-expand"
+                                aria-expanded={isExpanded}
+                                aria-label={
+                                  isExpanded ? t('收起这次运行的产出') : t('展开这次运行的产出')
+                                }
+                                title={t('产出')}
+                                data-testid="runs-expand"
+                                onClick={() => toggleExpanded(run.runId)}
+                              >
+                                <Icon
+                                  name={isExpanded ? 'chevronDown' : 'chevronRight'}
+                                  className="ic-12"
+                                />
+                              </button>
+                            ) : null}
+                          </td>
+                          <td className="runs-cell runs-cell-time">
+                            <span className="runs-time tnum" title={timeTitle(timeStr)}>
+                              {timeAgo(timeStr, t)}
                             </span>
-                          ) : null}
-                        </td>
-                        <td className="runs-cell runs-cell-source">
-                          <span
-                            className="chip chip-outline runs-source"
-                            data-source={run.source}
-                            title={
-                              run.resumedFromRunId && isResumed
-                                ? t('从断点续跑：{id}', { id: run.resumedFromRunId.slice(0, 8) })
-                                : undefined
-                            }
-                          >
-                            {t(sourceLabel)}
-                          </span>
-                        </td>
-                        <td className="runs-cell runs-cell-status">
-                          <span
-                            className={`runs-status runs-st-${tone}`}
-                            data-status={run.status}
-                            title={stopLabel ? t(stopLabel) : undefined}
-                          >
-                            <span
-                              className={`runs-dot${live ? ' breathe' : ''}`}
-                              aria-hidden="true"
-                            />
-                            {t(label)}
-                          </span>
-                        </td>
-                        <td className="runs-cell runs-cell-duration tnum">
-                          {run.durationMs != null
-                            ? formatDuration(run.durationMs)
-                            : live
-                              ? t('进行中…')
-                              : '—'}
-                          {costLabel ? (
-                            <span
-                              className={`runs-cost${costLabel.unpriced ? ' unpriced' : ''}`}
-                              data-testid="runs-cost"
-                              title={
-                                costLabel.unpriced
-                                  ? t('有 token 用量但单价未知')
-                                  : t('成本按厂商上报金额或内置价格表估算')
-                              }
-                            >
-                              {costLabel.unpriced ? t(costLabel.text) : costLabel.text}
+                            <span className="runs-id mono" title={run.runId}>
+                              {run.runId.slice(0, 8)}
                             </span>
-                          ) : null}
-                        </td>
-                        <td className="runs-cell runs-cell-input">
-                          <span
-                            className="runs-preview"
-                            title={run.input ?? run.inputPreview ?? undefined}
+                          </td>
+                          <td
+                            className="runs-cell runs-cell-flow"
+                            title={run.flowName ?? undefined}
                           >
-                            {run.inputPreview ?? '—'}
-                          </span>
-                        </td>
-                        <td className={`runs-cell runs-cell-error${run.error ? ' has-error' : ''}`}>
-                          {run.error ? (
-                            <span className="runs-error" title={run.error}>
-                              {run.error}
-                            </span>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                        <td className="runs-cell runs-cell-actions">
-                          <div className="runs-actions">
-                            {/* 流程已删 = 画布 404、重跑/续跑被网关拒 —— 不给死入口 */}
-                            {flowGone ? null : awaiting ? (
-                              <Link className="btn btn-secondary btn-sm runs-action" href={href}>
-                                {t('去应答')}
-                              </Link>
+                            {flowGone ? (
+                              <span className="runs-flow-name">{t('（已删除的 Flow）')}</span>
                             ) : (
-                              <Link className="btn btn-ghost btn-sm runs-action" href={href}>
-                                {t('打开')}
+                              <Link className="runs-flow-link" href={href}>
+                                {run.flowName}
                               </Link>
                             )}
-                            {flowGone || live || awaiting ? null : (
-                              <>
-                                {resumable[run.runId] ? (
+                            {warmFrom ? (
+                              <span
+                                className="chip chip-outline runs-lineage"
+                                title={t('暖缓存自：{id}', { id: warmFrom.slice(0, 8) })}
+                              >
+                                ⚡ {t('暖缓存自 {id}', { id: warmFrom.slice(0, 8) })}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="runs-cell runs-cell-source">
+                            <span
+                              className="chip chip-outline runs-source"
+                              data-source={run.source}
+                              title={
+                                run.resumedFromRunId && isResumed
+                                  ? t('从断点续跑：{id}', { id: run.resumedFromRunId.slice(0, 8) })
+                                  : undefined
+                              }
+                            >
+                              {t(sourceLabel)}
+                            </span>
+                          </td>
+                          <td className="runs-cell runs-cell-status">
+                            <span
+                              className={`runs-status runs-st-${tone}`}
+                              data-status={run.status}
+                              title={stopLabel ? t(stopLabel) : undefined}
+                            >
+                              <span
+                                className={`runs-dot${live ? ' breathe' : ''}`}
+                                aria-hidden="true"
+                              />
+                              {t(label)}
+                            </span>
+                          </td>
+                          <td className="runs-cell runs-cell-duration tnum">
+                            {run.durationMs != null
+                              ? formatDuration(run.durationMs)
+                              : live
+                                ? t('进行中…')
+                                : '—'}
+                            {costLabel ? (
+                              <span
+                                className={`runs-cost${costLabel.unpriced ? ' unpriced' : ''}`}
+                                data-testid="runs-cost"
+                                title={
+                                  costLabel.unpriced
+                                    ? t('有 token 用量但单价未知')
+                                    : t('成本按厂商上报金额或内置价格表估算')
+                                }
+                              >
+                                {costLabel.unpriced ? t(costLabel.text) : costLabel.text}
+                              </span>
+                            ) : null}
+                          </td>
+                          <td className="runs-cell runs-cell-input">
+                            <span
+                              className="runs-preview"
+                              title={run.input ?? run.inputPreview ?? undefined}
+                            >
+                              {run.inputPreview ?? '—'}
+                            </span>
+                          </td>
+                          <td
+                            className={`runs-cell runs-cell-error${run.error ? ' has-error' : ''}`}
+                          >
+                            {run.error ? (
+                              <span className="runs-error" title={run.error}>
+                                {run.error}
+                              </span>
+                            ) : (
+                              <span className="muted">—</span>
+                            )}
+                          </td>
+                          <td className="runs-cell runs-cell-actions">
+                            <div className="runs-actions">
+                              {/* 流程已删 = 画布 404、重跑/续跑被网关拒 —— 不给死入口 */}
+                              {flowGone ? null : awaiting ? (
+                                <Link className="btn btn-secondary btn-sm runs-action" href={href}>
+                                  {t('去应答')}
+                                </Link>
+                              ) : (
+                                <Link className="btn btn-ghost btn-sm runs-action" href={href}>
+                                  {t('打开')}
+                                </Link>
+                              )}
+                              {flowGone || live || awaiting ? null : (
+                                <>
+                                  {resumable[run.runId] ? (
+                                    <button
+                                      type="button"
+                                      className="btn btn-ghost btn-sm runs-action"
+                                      disabled={busy}
+                                      onClick={() => void onResume(run)}
+                                    >
+                                      {t('续跑')}
+                                    </button>
+                                  ) : null}
                                   <button
                                     type="button"
                                     className="btn btn-ghost btn-sm runs-action"
                                     disabled={busy}
-                                    onClick={() => void onResume(run)}
+                                    onClick={() => void onRerun(run)}
                                   >
-                                    {t('续跑')}
+                                    {t('重跑')}
                                   </button>
-                                ) : null}
+                                </>
+                              )}
+                              {canCancelRun(run) ? (
                                 <button
                                   type="button"
-                                  className="btn btn-ghost btn-sm runs-action"
+                                  className="btn btn-danger btn-sm runs-action"
                                   disabled={busy}
-                                  onClick={() => void onRerun(run)}
+                                  onClick={() => void onCancel(run)}
                                 >
-                                  {t('重跑')}
+                                  {t('取消')}
                                 </button>
-                              </>
-                            )}
-                            {canCancelRun(run) ? (
-                              <button
-                                type="button"
-                                className="btn btn-danger btn-sm runs-action"
-                                disabled={busy}
-                                onClick={() => void onCancel(run)}
-                              >
-                                {t('取消')}
-                              </button>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
+                              ) : null}
+                              {settled ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm runs-action runs-action-delete"
+                                  disabled={busy}
+                                  onClick={() => void onDelete(run)}
+                                  data-testid="runs-delete"
+                                >
+                                  {t('删除')}
+                                </button>
+                              ) : null}
+                            </div>
+                          </td>
+                        </tr>
+                        {isExpanded ? (
+                          <tr
+                            className="runs-detail-row"
+                            data-testid="runs-detail-row"
+                            data-run-detail={run.runId}
+                          >
+                            <td className="runs-detail-cell" colSpan={9}>
+                              <RunResultDetail
+                                loaded={results[run.runId] ?? { state: 'loading' }}
+                                flowId={run.flowId}
+                                flowName={run.flowName}
+                                runId={run.runId}
+                              />
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
                     )
                   })}
                 </tbody>

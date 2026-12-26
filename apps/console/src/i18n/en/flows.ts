@@ -254,6 +254,15 @@ export const flows: Record<string, string> = {
 
   // ── 产出清单聚合区（R6 渐进产物，2026-10-07）──
   '产出清单': 'Deliverables',
+  // ── 删除流程的级联选项（2026-12-26 产品走查） ──
+  '同时删除 {n} 条运行记录': 'Also delete its {n} run records',
+  '同时删除它的运行记录': 'Also delete its run records',
+  '运行记录只是执行轨迹；账单与审计不受影响':
+    'Run records are only execution traces; billing and audit are unaffected',
+  'Flow 已删除，连同 {n} 条运行记录（账单保留）':
+    'Flow deleted, along with {n} run records (billing kept)',
+  '{n} 条运行仍在进行，没有删——收尾后可在运行页删除':
+    '{n} runs were still in progress and were kept — delete them from the Runs page once they finish',
   '共 {n} 项产出': '{n} deliverable(s)',
   '复制产出清单': 'Copy deliverables',
   '下载产出': 'Download deliverables',

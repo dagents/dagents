@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RunsView } from '@/components/runs-view'
+import { ToastProvider } from '@/components/toast'
 import type { RunItem } from '@/lib/runs'
 
 /**
@@ -13,6 +14,9 @@ import type { RunItem } from '@/lib/runs'
  *   §5 空态三来源 / 筛选无结果 / 加载失败重试
  *   §6 live 刷新：帧 tick 重拉已加载范围；WS 断线 10s 轮询兜底
  *   §7 流程已删的行不给死入口
+ *   §8 行内看产出（2026-12-26）：展开 → GET /runs/:id/result → 终稿 + 产出清单；
+ *      取过即缓存；在途 / 待输入的行不给展开钮
+ *   §9 删除运行记录：已收尾的行有「删除」（confirm → DELETE）；页首清除已删流程的记录
  *
  * useRunActivity 用替身（真实现开 WS + 轮询，纯逻辑另有单测）；
  * fetch 桩按网关语义过滤 + 分页。
@@ -108,6 +112,12 @@ interface FetchOptions {
   rows?: RunItem[]
   /** runId → checkpoint 状态；未列出的候选行回 404。 */
   resumable?: string[]
+  /** 已删流程留下的运行记录条数（缺省 0 = 不露出清除入口）。 */
+  orphanCount?: number
+  /** runId → GET /runs/:id/result 的 data；未列出的回 404。 */
+  results?: Record<string, unknown>
+  /** DELETE /runs/:id 被网关拒绝时的原因（如 409）。 */
+  deleteFail?: string
 }
 
 function json(body: unknown, status = 200): Response {
@@ -156,6 +166,24 @@ function installFetch(opts: FetchOptions = {}): Call[] {
             ],
           },
         })
+      }
+      if (url.pathname === '/api/runs/orphans') {
+        return method === 'DELETE'
+          ? json({ success: true, data: { deleted: opts.orphanCount ?? 0 } })
+          : json({ success: true, data: { count: opts.orphanCount ?? 0 } })
+      }
+      if (url.pathname.endsWith('/result')) {
+        const id = url.pathname.split('/')[3] ?? ''
+        const hit = opts.results?.[id]
+        return hit
+          ? json({ success: true, data: hit })
+          : json({ success: false, error: 'run not found' }, 404)
+      }
+      if (method === 'DELETE' && url.pathname.startsWith('/api/runs/')) {
+        const id = url.pathname.split('/')[3] ?? ''
+        return opts.deleteFail
+          ? json({ success: false, error: opts.deleteFail }, 409)
+          : json({ success: true, data: { runId: id, deleted: true } })
       }
       if (url.pathname.endsWith('/checkpoint')) {
         const id = url.pathname.split('/')[4] ?? ''
@@ -634,5 +662,208 @@ describe('RunsView — 成本（案例盈利轮：每次运行的实测成本上
     // 不冒充 $0：未计价不是零成本
     expect(row('r-unpriced')).not.toHaveTextContent('$0.0000')
     expect(row('r-bare').querySelector('[data-testid="runs-cost"]')).toBeNull()
+  })
+})
+
+const RESULT_OK = {
+  runId: 'r-ok',
+  flowId: F2,
+  flowName: 'Beta flow',
+  status: 'completed',
+  final: { text: '终稿：一份周报', truncated: false, chars: 7 },
+  finalNote: null,
+  deliverables: [
+    {
+      nodeId: 'research',
+      nodeLabel: '调研',
+      ordinal: 0,
+      status: 'done',
+      subflowName: null,
+      text: { text: '调研笔记第一行\n第二行', truncated: false, chars: 12 },
+    },
+    {
+      nodeId: 'final',
+      nodeLabel: '终稿',
+      ordinal: 0,
+      status: 'done',
+      subflowName: null,
+      text: { text: '终稿：一份周报', truncated: false, chars: 7 },
+    },
+  ],
+  deliverablesTruncated: false,
+}
+
+describe('RunsView — §8 行内看产出（2026-12-26 产品走查）', () => {
+  it('展开 → GET /runs/:id/result → 行下摊开终稿与按节点折叠的产出清单（终稿那组排最前）', async () => {
+    const calls = installFetch({ results: { 'r-ok': RESULT_OK } })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const expand = within(row('r-ok')).getByTestId('runs-expand')
+    expect(expand).toHaveAttribute('aria-expanded', 'false')
+    expect(calls.filter((c) => c.url.pathname.endsWith('/result'))).toHaveLength(0)
+
+    await user.click(expand)
+    const detail = await screen.findByTestId('runs-detail-row')
+    expect(calls.find((c) => c.url.pathname === `/api/runs/r-ok/result`)).toBeTruthy()
+    expect(within(detail).getByTestId('runs-final-text')).toHaveTextContent('终稿：一份周报')
+    expect(expand).toHaveAttribute('aria-expanded', 'true')
+    // 产出按节点分两行，含终稿的「终稿」行在「调研」行之前
+    const groups = within(detail).getAllByTestId('runs-delv-group')
+    expect(groups.map((g) => g.querySelector('.runs-delv-label')?.textContent)).toEqual([
+      '终稿',
+      '调研',
+    ])
+    expect(within(detail).getByRole('link', { name: '在画布中打开' })).toHaveAttribute(
+      'href',
+      `/workflows/${F2}/canvas?run=r-ok`,
+    )
+  })
+
+  it('收起再展开不重拉（已收尾的运行产出不会变）', async () => {
+    installFetch({ results: { 'r-ok': RESULT_OK } })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    const expand = within(row('r-ok')).getByTestId('runs-expand')
+    await user.click(expand)
+    await screen.findByTestId('runs-detail-row')
+    await user.click(expand)
+    expect(screen.queryByTestId('runs-detail-row')).toBeNull()
+    await user.click(expand)
+    await screen.findByTestId('runs-detail-row')
+    expect(
+      screen.queryAllByTestId('runs-detail-row').filter((_, i, a) => a.indexOf(_) === i),
+    ).toHaveLength(1)
+    expect(
+      vi.mocked(fetch).mock.calls.filter((c) => String(c[0]).endsWith('/api/runs/r-ok/result')),
+    ).toHaveLength(1)
+  })
+
+  it('在途 / 排队 / 待输入的行没有展开钮与删除钮', async () => {
+    installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    for (const id of ['r-run', 'r-pend', 'r-wait']) {
+      expect(within(row(id)).queryByTestId('runs-expand'), id).toBeNull()
+      expect(within(row(id)).queryByTestId('runs-delete'), id).toBeNull()
+    }
+  })
+
+  it('取产出失败：展开行里如实报错（role=alert）', async () => {
+    installFetch({ results: {} })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-ok')).getByTestId('runs-expand'))
+    const detail = await screen.findByTestId('runs-detail-row')
+    expect(await within(detail).findByRole('alert')).toHaveTextContent('读取产出失败')
+  })
+
+  it('没有产出的运行：摊开后直说，不留一片空白', async () => {
+    installFetch({
+      results: {
+        'r-fail': {
+          runId: 'r-fail',
+          flowId: F1,
+          flowName: 'Alpha flow',
+          status: 'failed',
+          final: null,
+          finalNote: 'none',
+          deliverables: [],
+          deliverablesTruncated: false,
+        },
+      },
+    })
+    const user = userEvent.setup()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-fail')).getByTestId('runs-expand'))
+    expect(await screen.findByText(/这次运行没有留下产出/)).toBeInTheDocument()
+  })
+})
+
+describe('RunsView — §9 删除运行记录（2026-12-26）', () => {
+  it('已收尾的行：删除 → confirm → DELETE /runs/:id → 行消失', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    // 回执走 toast——挂上 ToastProvider 才渲染得出来
+    render(
+      <ToastProvider>
+        <RunsView />
+      </ToastProvider>,
+    )
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-ok')).getByTestId('runs-delete'))
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === 'DELETE' && c.url.pathname === '/api/runs/r-ok'),
+      ).toBeTruthy(),
+    )
+    await waitFor(() => expect(document.querySelector('tr[data-run-id="r-ok"]')).toBeNull())
+    expect(screen.getByText('已删除运行记录')).toBeInTheDocument()
+  })
+
+  it('confirm 里反悔 → 不发请求', async () => {
+    const calls = installFetch()
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-ok')).getByTestId('runs-delete'))
+    expect(calls.filter((c) => c.method === 'DELETE')).toHaveLength(0)
+    expect(document.querySelector('tr[data-run-id="r-ok"]')).not.toBeNull()
+  })
+
+  it('网关拒绝（如在途 409）：原因进 toast，行保留', async () => {
+    installFetch({ deleteFail: '运行仍在进行——先取消，收尾后再删除' })
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <ToastProvider>
+        <RunsView />
+      </ToastProvider>,
+    )
+    await screen.findByText('已加载 12 条')
+    await user.click(within(row('r-ok')).getByTestId('runs-delete'))
+    expect(await screen.findByText(/运行仍在进行/)).toBeInTheDocument()
+    expect(document.querySelector('tr[data-run-id="r-ok"]')).not.toBeNull()
+  })
+
+  it('页首「清除已删除流程的记录（n）」：confirm → DELETE /runs/orphans → 回执、入口消失', async () => {
+    const calls = installFetch({ orphanCount: 3 })
+    const user = userEvent.setup()
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(
+      <ToastProvider>
+        <RunsView />
+      </ToastProvider>,
+    )
+    const button = await screen.findByTestId('runs-clean-orphans')
+    expect(button).toHaveTextContent('清除已删除流程的记录（3）')
+    await user.click(button)
+    await waitFor(() =>
+      expect(
+        calls.find((c) => c.method === 'DELETE' && c.url.pathname === '/api/runs/orphans'),
+      ).toBeTruthy(),
+    )
+    expect(await screen.findByText('已清除 3 条运行记录')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByTestId('runs-clean-orphans')).toBeNull())
+  })
+
+  it('没有孤儿记录时不露出清除入口', async () => {
+    installFetch({ orphanCount: 0 })
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    // 条数请求已回（0）之后再断言入口不出现
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(fetch)
+          .mock.calls.some((c) => typeof c[0] === 'string' && c[0].endsWith('/api/runs/orphans')),
+      ).toBe(true),
+    )
+    expect(screen.queryByTestId('runs-clean-orphans')).toBeNull()
   })
 })

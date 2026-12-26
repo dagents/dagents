@@ -15,6 +15,10 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *          从首页点侧栏可到 /runs
  *   RN-04  实时刷新：页面开着时别处起跑一个运行 → 通配 run-updated 帧 →
  *          不刷新页面即出现并收敛到终态（WS 不通时退化为 10s 轮询，超时放宽）
+ *   RN-05  行内看产出：已收尾的行可展开 → 终稿 + 按节点折叠的产出清单
+ *          （2026-12-26 产品走查；在途 / 待输入的行没有展开钮）
+ *   RN-06  删除运行记录：已收尾的行确认后删除、轨迹一并清掉；在途的行没有删除钮
+ *   RN-07  清除已删除流程留下的运行记录（页首入口只在有孤儿时出现）
  *
  * 种子：start → directReply 流程（零外部依赖）+ 直接插 runs 行模拟不同状态 /
  * 来源的运行（含一条 source=trial —— 试运行不在缺省视图里：缺省不带 source
@@ -32,6 +36,8 @@ interface SeededRun {
   agoSeconds: number
   input: string
   error?: string
+  /** 种子表里的键（缺省 = status:source）；同状态同来源的第二条用它区分。 */
+  key?: string
 }
 
 let ctx!: SeedContext
@@ -75,6 +81,15 @@ const RUNS: SeededRun[] = [
     agoSeconds: 50,
     input: 'runs-e2e-trial',
   },
+  {
+    // RN-06 的删除对象（completed:canvas 那条别的用例还要用）
+    id: randomUUID(),
+    status: 'completed',
+    source: 'canvas',
+    agoSeconds: 45,
+    input: 'runs-e2e-victim',
+    key: 'victim',
+  },
 ]
 
 const rowOf = (page: Page, runId: string) => page.locator(`tr[data-run-id="${runId}"]`)
@@ -87,13 +102,14 @@ test.describe('全局运行页 /runs（RN）', () => {
       flowData: linearFlow([directReplyNode('reply', { text: 'RN-REPLY' })]),
     })
     for (const run of RUNS) {
-      seeded[run.status + ':' + run.source] = run.id
+      seeded[run.key ?? run.status + ':' + run.source] = run.id
       // 已收尾的行给结束时刻与耗时；在途 / 挂起的行留空（与真实运行同形）
       const settled = run.status === 'completed' || run.status === 'failed'
       await ctx.db.runQuery(
         `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
                            finished_at, duration_ms, source, created_at)
-         VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb, '{"content":"ok"}'::jsonb,
+         VALUES ($1::uuid, $2, $3::uuid, $4, $5::jsonb,
+                 CASE WHEN $4 = 'completed' THEN '{"content":"ok"}'::jsonb END,
                  NOW() - ($6 || ' seconds')::interval,
                  CASE WHEN $7::boolean
                       THEN NOW() - ($6 || ' seconds')::interval + INTERVAL '5 seconds' END,
@@ -114,8 +130,9 @@ test.describe('全局运行页 /runs（RN）', () => {
     }
     // 已完成运行配一条 span：画布旁观靠它渲染结果面板；失败运行的错误摘要来自首个 failed span
     await ctx.db.runQuery(
-      `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, node_type, status, started_at, finished_at, duration_ms)
-       VALUES ($1::uuid, $2::uuid, 'reply', 'reply', 'directReplyAgentflow', 'done', NOW() - INTERVAL '25 seconds', NOW() - INTERVAL '24 seconds', 1000)`,
+      // span 带上产出正文：行内看产出（RN-05）的产出清单靠它
+      `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, node_type, status, output, started_at, finished_at, duration_ms)
+       VALUES ($1::uuid, $2::uuid, 'reply', 'reply', 'directReplyAgentflow', 'done', '{"text":"RN-REPLY-OUT"}'::jsonb, NOW() - INTERVAL '25 seconds', NOW() - INTERVAL '24 seconds', 1000)`,
       [seeded['completed:canvas'], flowId],
     )
     await ctx.db.runQuery(
@@ -337,5 +354,160 @@ test.describe('全局运行页 /runs（RN）', () => {
     // start → directReply 即时完成；再一帧（或下一拍轮询）把状态收敛
     await expect(row.locator('.runs-status')).toHaveText('已完成', { timeout: 20_000 })
     expect(page.url()).toMatch(/\/runs$/)
+  })
+
+  test('RN-05: a settled row expands inline to its final output and per-node deliverables; live rows have no expander', async ({
+    page,
+  }) => {
+    await page.goto('/runs')
+    await expect(page.locator('table.runs-table')).toBeVisible({ timeout: 30_000 })
+    const done = seeded['completed:canvas']!
+    const failed = seeded['failed:canvas']!
+    const doneRow = rowOf(page, done)
+
+    // 在途 / 待输入：没有「交了什么」可看 → 没有展开钮；已收尾的行有
+    await expect(rowOf(page, seeded['running:schedule']!).getByTestId('runs-expand')).toHaveCount(0)
+    await expect(
+      rowOf(page, seeded['awaiting_input:webhook']!).getByTestId('runs-expand'),
+    ).toHaveCount(0)
+    const expander = doneRow.getByTestId('runs-expand')
+    await expect(expander).toBeVisible()
+    await expect(expander).toHaveAttribute('aria-expanded', 'false')
+
+    // 展开才取数（GET /api/runs/:id/result），终稿置顶 + 产出清单按节点折叠
+    const resultReq = page.waitForRequest((r) => r.url().endsWith(`/api/runs/${done}/result`))
+    await expander.click()
+    await resultReq
+    const detail = page.locator(`tr[data-run-detail="${done}"]`)
+    await expect(detail).toBeVisible()
+    await expect(expander).toHaveAttribute('aria-expanded', 'true')
+    // 终稿 = runs.output 的正文（种子写的是 {"content":"ok"}）
+    await expect(detail.getByTestId('runs-final-text')).toHaveText('ok')
+    const group = detail.getByTestId('runs-delv-group')
+    await expect(group).toHaveCount(1)
+    await expect(group).toContainText('reply')
+    await expect(group).toContainText('RN-REPLY-OUT')
+    await expect(detail.getByRole('link', { name: '在画布中打开' })).toHaveAttribute(
+      'href',
+      `/workflows/${flowId}/canvas?run=${done}`,
+    )
+
+    // 收起：详情行撤掉；再展开用缓存（不再发请求）
+    await expander.click()
+    await expect(detail).toHaveCount(0)
+    await expect(expander).toHaveAttribute('aria-expanded', 'false')
+    const again = page
+      .waitForRequest((r) => r.url().endsWith(`/api/runs/${done}/result`), { timeout: 3_000 })
+      .then(
+        () => true,
+        () => false,
+      )
+    await expander.click()
+    await expect(detail.getByTestId('runs-final-text')).toHaveText('ok')
+    expect(await again).toBe(false)
+
+    // 失败的运行也能展开：没有产出就直说，不留空白
+    await rowOf(page, failed).getByTestId('runs-expand').click()
+    await expect(page.locator(`tr[data-run-detail="${failed}"]`)).toContainText(
+      '这次运行没有留下产出',
+    )
+  })
+
+  test('RN-06: a settled run can be deleted after confirm (row + spans go, usage stays); live rows have no delete', async ({
+    page,
+  }) => {
+    const victim = seeded['victim']!
+    // 给它配一条 span 与一行账单：删记录清轨迹、账单保留
+    await ctx.db.runQuery(
+      `INSERT INTO run_node_spans (run_id, flow_id, node_id, node_label, status)
+       VALUES ($1::uuid, $2::uuid, 'reply', 'reply', 'done')`,
+      [victim, flowId],
+    )
+    await ctx.db.runQuery(
+      `INSERT INTO usage_events (id, source, run_id, usage, cost, priced, created_at)
+       VALUES ($1::uuid, 'workflow_run', $2::uuid, '{"inputTokens":1,"outputTokens":1}'::jsonb, 0.01, true, now())`,
+      [randomUUID(), victim],
+    )
+
+    await page.goto('/runs')
+    await expect(page.locator('table.runs-table')).toBeVisible({ timeout: 30_000 })
+
+    // 在途的行没有删除钮（网关对在途回 409 —— 入口就不给）
+    await expect(rowOf(page, seeded['running:schedule']!).getByTestId('runs-delete')).toHaveCount(0)
+    await expect(
+      rowOf(page, seeded['awaiting_input:webhook']!).getByTestId('runs-delete'),
+    ).toHaveCount(0)
+
+    // 确认框点「取消」→ 行不动
+    const keep = seeded['completed:canvas']!
+    page.once('dialog', (d) => void d.dismiss())
+    await rowOf(page, keep).getByTestId('runs-delete').click()
+    await expect(rowOf(page, keep)).toBeVisible()
+
+    // 确认 → DELETE /api/runs/:id → 行消失 + 回执
+    page.once('dialog', (d) => void d.accept())
+    const delReq = page.waitForRequest(
+      (r) => r.method() === 'DELETE' && r.url().endsWith(`/api/runs/${victim}`),
+    )
+    await rowOf(page, victim).getByTestId('runs-delete').click()
+    await delReq
+    await expect(rowOf(page, victim)).toHaveCount(0)
+    await expect(page.locator('.toast-container')).toContainText('已删除运行记录')
+
+    // 库里：运行与轨迹清掉，账单行还在
+    const runGone = await ctx.db.runQuery<{ n: number }>(
+      `SELECT
+         (SELECT count(*)::int FROM runs WHERE id = $1::uuid) +
+         (SELECT count(*)::int FROM run_node_spans WHERE run_id = $1::uuid) AS n,
+         (SELECT count(*)::int FROM usage_events WHERE run_id = $1::uuid) AS bills
+       FROM (SELECT 1) one`,
+      [victim],
+    )
+    expect(runGone.records[0]).toEqual({ n: 0, bills: 1 })
+    await ctx.db.runQuery(`DELETE FROM usage_events WHERE run_id = $1::uuid`, [victim])
+  })
+
+  test('RN-07: runs whose flow is gone get a page-level 清除 entry; confirming removes them', async ({
+    page,
+    request,
+  }) => {
+    // 造一条孤儿：新流程 + 一条已收尾的运行，再删流程（不带级联 → 运行记录留下）
+    const orphanFlowId = await seedFlow(ctx, request, {
+      name: `${FLOW_NAME}-orphan`,
+      flowData: linearFlow([directReplyNode('reply', { text: 'RN-ORPHAN' })]),
+    })
+    const orphanRunId = randomUUID()
+    ctx.runIds.push(orphanRunId) // 断言失败时 dispose 兜底
+    await ctx.db.runQuery(
+      `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, source)
+       VALUES ($1::uuid, $2, $3::uuid, 'completed', '{"input":"runs-e2e-orphan"}'::jsonb,
+               '{"content":"gone"}'::jsonb, 'canvas')`,
+      [orphanRunId, `e2e-runs-${orphanRunId.slice(0, 8)}`, orphanFlowId],
+    )
+    const del = await request.delete(`/api/workflows/${orphanFlowId}`)
+    expect(del.ok()).toBe(true)
+
+    await page.goto('/runs')
+    await expect(page.locator('table.runs-table')).toBeVisible({ timeout: 30_000 })
+    const row = rowOf(page, orphanRunId)
+    await expect(row).toContainText('（已删除的 Flow）')
+    // 流程没了 = 画布 404：行内不给「打开 / 重跑」这些死入口
+    await expect(row.getByRole('link', { name: '打开' })).toHaveCount(0)
+    await expect(row.getByRole('button', { name: '重跑' })).toHaveCount(0)
+
+    // 页首清除入口带条数（共享库里可能还有别的孤儿，只断言 ≥ 1）
+    const clean = page.getByTestId('runs-clean-orphans')
+    await expect(clean).toBeVisible({ timeout: 15_000 })
+    await expect(clean).toHaveText(/清除已删除流程的记录（\d+）/)
+
+    page.once('dialog', (d) => void d.accept())
+    const cleanReq = page.waitForRequest(
+      (r) => r.method() === 'DELETE' && r.url().endsWith('/api/runs/orphans'),
+    )
+    await clean.click()
+    await cleanReq
+    await expect(row).toHaveCount(0)
+    await expect(page.locator('.toast-container')).toContainText(/已清除 \d+ 条运行记录/)
+    await expect(clean).toHaveCount(0)
   })
 })

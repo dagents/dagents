@@ -189,6 +189,32 @@ export const runs: Record<string, string> = {
     'Delete the webhook? External systems will no longer be able to trigger this flow.',
   '已删除 Webhook': 'Webhook deleted',
 
+  // ── 行内看产出 / 删除运行记录（2026-12-26 产品走查） ──
+  '展开这次运行的产出': 'Show what this run delivered',
+  '收起这次运行的产出': 'Hide what this run delivered',
+  '加载产出…': 'Loading output…',
+  '读取产出失败：{error}': 'Failed to load output: {error}',
+  '在画布中打开': 'Open in canvas',
+  终稿: 'Final output',
+  '运行还没结束，收尾后在这里看产出。': 'This run is still going — its output shows here once it finishes.',
+  '这次运行没有留下产出——看行里的错误摘要，或在画布里查过程。':
+    'This run left no output — see the error in the row, or open it in canvas for the details.',
+  '正文较长，只显示前 {n} 字（共 {total} 字）——全文在画布里':
+    'Long text — showing the first {n} of {total} characters. The full text is in the canvas.',
+  '这一项没有可显示的正文': 'This item has no text to show',
+  '产出项数较多，只列出前一部分——完整清单在画布里':
+    'Many output items — only the first part is listed. The full list is in the canvas.',
+  '删除这条运行记录？执行轨迹会一并删除，账单保留；此操作不可撤销。':
+    'Delete this run record? Its execution trace is removed too; billing is kept. This cannot be undone.',
+  已删除运行记录: 'Run record deleted',
+  '删除运行记录失败：{reason}': 'Failed to delete run record: {reason}',
+  '清除已删除流程的记录（{n}）': 'Clear records of deleted flows ({n})',
+  '流程已经删了、运行记录还留着的行': 'Runs whose flow has since been deleted',
+  '清除 {n} 条已删除流程的运行记录？账单保留；此操作不可撤销。':
+    'Clear {n} run records of deleted flows? Billing is kept. This cannot be undone.',
+  '已清除 {n} 条运行记录': 'Cleared {n} run records',
+  '清除失败：{reason}': 'Clear failed: {reason}',
+
   // ── 成本（案例盈利轮：每次运行的实测成本上表） ──
   '耗时 / 成本': 'Duration / cost',
   成本按厂商上报金额或内置价格表估算:

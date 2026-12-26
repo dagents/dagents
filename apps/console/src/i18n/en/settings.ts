@@ -232,6 +232,7 @@ export const settings: Record<string, string> = {
   // ── 审计日志 ──
   '全部目标': 'All targets',
   '工作流 (workflow)': 'Workflows (workflow)',
+  '运行 (run)': 'Runs (run)',
   'Agent (agent)': 'Agents (agent)',
   '对话 (chat)': 'Chats (chat)',
   '令牌 (token)': 'Tokens (token)',

@@ -29,10 +29,19 @@ const PAGE_SIZE = 50
 /** targetType 下拉选项 —— 覆盖审计表 CHECK 约束里的全部 target_type（网关
  *  现在写 workflow / llm_provider；token / pipeline_version / chat 是已移除路径
  *  留下的历史行）。此前漏了 workflow —— 写得进审计却筛不出来。 */
-type TargetFilter = 'all' | 'workflow' | 'llm_provider' | 'pipeline_version' | 'token' | 'agent' | 'chat'
+type TargetFilter =
+  | 'all'
+  | 'workflow'
+  | 'llm_provider'
+  | 'pipeline_version'
+  | 'token'
+  | 'agent'
+  | 'chat'
+  | 'run'
 const TARGET_OPTIONS: ReadonlyArray<{ value: TargetFilter; label: string }> = [
   { value: 'all', label: '全部目标' },
   { value: 'workflow', label: '工作流 (workflow)' },
+  { value: 'run', label: '运行 (run)' },
   { value: 'llm_provider', label: 'LLM Provider (llm_provider)' },
   { value: 'agent', label: 'Agent (agent)' },
   { value: 'pipeline_version', label: '流水线版本 (pipeline_version)' },

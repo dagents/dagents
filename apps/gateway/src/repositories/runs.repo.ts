@@ -10,6 +10,20 @@
 import { runQuery, type NodeSpanStatus } from '@dagents/db'
 import { RUN_BILL_LATERAL_SQL } from './usage-events.repo.js'
 
+/**
+ * 终态词表（R3 九态里已收尾的六种；pending / running / awaiting_input 不是）。
+ * 保留清理（retention.ts）与用户删除运行记录（routes/runs.ts）共用——
+ * 「哪些 run 可以删」只在这里定义一次。
+ */
+export const TERMINAL_RUN_STATUSES = [
+  'completed',
+  'failed',
+  'cancelled',
+  'partial_success',
+  'budget_exceeded',
+  'stopped',
+] as const
+
 export interface NodeSpanRow {
   node_id: string
   node_label: string | null
@@ -423,4 +437,85 @@ export async function stampRunSpansTraceId(traceId: string, runId: string): Prom
     traceId,
     runId,
   ])
+}
+
+// ── 运行页：行内看产出 / 删除运行记录（2026-12-26 产品走查） ─────────────
+
+/** 行内看产出的读源：终稿（runs.output）+ 归属 + 状态；无行 → null。 */
+export async function getRunResultSource(runId: string): Promise<{
+  status: string
+  pipeline_id: string
+  flow_name: string | null
+  output: unknown
+} | null> {
+  const { records } = await runQuery<{
+    status: string
+    pipeline_id: string
+    flow_name: string | null
+    output: unknown
+  }>(
+    `SELECT r.status, r.pipeline_id, f.name AS flow_name, r.output
+       FROM runs r
+       LEFT JOIN flows f ON f.id::text = r.pipeline_id
+      WHERE r.id = $1::uuid`,
+    [runId],
+  )
+  return records[0] ?? null
+}
+
+/** 删除前的判据读源：状态 + 归属；无行 → null。 */
+export async function getRunRowStatus(
+  runId: string,
+): Promise<{ status: string; pipeline_id: string } | null> {
+  const { records } = await runQuery<{ status: string; pipeline_id: string }>(
+    `SELECT status, pipeline_id FROM runs WHERE id = $1::uuid`,
+    [runId],
+  )
+  return records[0] ?? null
+}
+
+/** 某流程下已收尾的 run id（删流程级联删除的对象）；在途的不在其中。 */
+export async function listTerminalRunIdsByFlow(flowId: string): Promise<string[]> {
+  const { records } = await runQuery<{ id: string }>(
+    `SELECT id FROM runs
+      WHERE pipeline_id = $1 AND status = ANY($2::text[])`,
+    [flowId, [...TERMINAL_RUN_STATUSES]],
+  )
+  return records.map((r) => r.id)
+}
+
+/** 某流程下仍在途（排队 / 运行 / 待输入）的 run 数——级联删除时如实报告留下的部分。 */
+export async function countActiveRunsByFlow(flowId: string): Promise<number> {
+  const { records } = await runQuery<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM runs
+      WHERE pipeline_id = $1 AND status IN ('pending', 'running', 'awaiting_input')`,
+    [flowId],
+  )
+  return records[0]?.n ?? 0
+}
+
+/**
+ * 流程已不存在的终态 run id（runs.pipeline_id 是 TEXT、无外键——删流程后它的
+ * 运行记录会留下来成为「已删除的 Flow」行）。运行页「清除已删除流程的记录」
+ * 的删除对象。
+ */
+export async function listOrphanTerminalRunIds(): Promise<string[]> {
+  const { records } = await runQuery<{ id: string }>(
+    `SELECT r.id FROM runs r
+      WHERE r.status = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM flows f WHERE f.id::text = r.pipeline_id)`,
+    [[...TERMINAL_RUN_STATUSES]],
+  )
+  return records.map((r) => r.id)
+}
+
+/** 孤儿终态 run 数（运行页那个按钮旁边显示的条数；无外键全表扫，运行页量级无碍）。 */
+export async function countOrphanTerminalRuns(): Promise<number> {
+  const { records } = await runQuery<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM runs r
+      WHERE r.status = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM flows f WHERE f.id::text = r.pipeline_id)`,
+    [[...TERMINAL_RUN_STATUSES]],
+  )
+  return records[0]?.n ?? 0
 }

@@ -574,6 +574,24 @@ export function CanvasResultsPanel({
     },
     [switchResultView],
   )
+  // 已结束的运行（2026-12-26 产品走查）：摘要视图首次渲染时把视线带到产出——
+  // 有产出清单卡滚到卡，没有（小 run 不出卡）就滚到最后一行（终稿多半在最深
+  // 的那个节点）。运行中的行为不变（上面的跟随 running 行）；每个 run 只做
+  // 一次，用户随后自己滚动不会被抢回。block: nearest —— 已经在视口里就不动。
+  const settledJumpForRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (runState !== 'done' && runState !== 'failed' && runState !== 'stopped') return
+    if (resultView !== 'summary') return
+    const key = runId ?? 'current'
+    if (settledJumpForRef.current === key) return
+    const root = panelRootRef.current
+    if (!root) return
+    const rows = root.querySelectorAll('.canvas-result-row')
+    const target = root.querySelector('.canvas-deliverables-card') ?? rows[rows.length - 1] ?? null
+    if (!target) return
+    settledJumpForRef.current = key
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' })
+  }, [spans, runState, resultView, runId, deliverables])
   // 挂起应答输入态（awaiting bar 受控）：提交回执 true 才清空
   const [answerText, setAnswerText] = useState('')
   const [answerBusy, setAnswerBusy] = useState(false)

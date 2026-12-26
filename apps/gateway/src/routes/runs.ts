@@ -8,17 +8,35 @@
  * 退位为混跑窗口兜底；2026-11 起含 schedule / webhook 两个无人值守来源）。
  *
  * `GET /api/v1/runs/stats` —— 运行中 / 待输入的水位（全局运行页角标）。
+ *
+ * 运行页行内看产出与删除运行记录（2026-12-26 产品走查——此前想看一次运行
+ * 交了什么、想清掉一条记录，都得进画布）：
+ *   `GET    /api/v1/runs/:runId/result` —— 终稿 + 产出清单（不带过程）；
+ *   `DELETE /api/v1/runs/:runId`        —— 删一条已收尾的运行（在途 409）；
+ *   `DELETE /api/v1/runs/orphans`       —— 清除已删流程留下的运行记录。
+ * 删除只动执行轨迹（runs / spans / journal / checkpoints）；账单 usage_events
+ * 与审计 audit_log 不删——成本历史不因删记录而改写。
  */
 import { Hono } from 'hono'
 import { createLogger } from '@dagents/shared'
+import { extractDeliverableText, type DeliverableItem } from '@dagents/contracts'
 import {
+  TERMINAL_RUN_STATUSES,
+  countOrphanTerminalRuns,
   countRunActivity,
+  getRunResultSource,
+  getRunRowStatus,
+  listOrphanTerminalRunIds,
   listRunsHistory,
   summarizeRunsByFlow,
   type RunHistoryRow,
 } from '../repositories/runs.repo.js'
+import { getRunDeliverables } from '../repositories/run-deliverables.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { getFlowEconomics } from '../repositories/flow-economics.repo.js'
+import { deleteOrphanRunArtifacts, deleteRunsByIds } from '../retention.js'
+import { executionRegistry } from '../execution-registry.js'
+import { recordAudit } from '../audit.js'
 
 const log = createLogger({ svc: 'gateway:runs' })
 
@@ -144,6 +162,152 @@ runsRoutes.get('/', async (c) => {
     // err.message 可能携带连接串/表名等内部细节 —— 日志留全文，回包只给类别（2026-09-17 评审修复）
     log.error('runs list query failed', { error: err instanceof Error ? err.message : String(err) })
     return fail(c, 500, '运行历史查询失败')
+  }
+})
+
+// ── 行内看产出（2026-12-26） ──────────────────────────────────────────────
+
+/** 一段产出正文的上限（字符）：运行页行内是「看一眼、复制走」，全文在画布。 */
+const RESULT_TEXT_CAP = 60_000
+/** 产出清单最多带多少项（防御：病态迭代体不让单次响应无限膨胀）。 */
+const RESULT_ITEMS_CAP = 200
+
+export interface ResultText {
+  text: string
+  /** 超出上限被截断（全文在画布 / node-spans）。 */
+  truncated: boolean
+  /** 截断前的全长（字符）。 */
+  chars: number
+}
+
+/**
+ * 任意产出 → 正文：text/content 直出（提取单源 extractDeliverableText，
+ * 与画布产出清单同一口径），不是文本的对象退回格式化 JSON。
+ */
+export function toResultText(output: unknown): ResultText | null {
+  const direct = extractDeliverableText(
+    output as Record<string, unknown> | string | null | undefined,
+  )
+  let text: string | null = direct
+  // 没有任何字段的对象没有可读正文（别把「{}」当产出显示）
+  if (!text && output != null && typeof output === 'object' && Object.keys(output).length > 0) {
+    try {
+      text = JSON.stringify(output, null, 2)
+    } catch {
+      text = null
+    }
+  }
+  if (!text) return null
+  return {
+    text: text.length > RESULT_TEXT_CAP ? text.slice(0, RESULT_TEXT_CAP) : text,
+    truncated: text.length > RESULT_TEXT_CAP,
+    chars: text.length,
+  }
+}
+
+function deliverableText(item: DeliverableItem): ResultText | null {
+  return toResultText(item.output)
+}
+
+runsRoutes.get('/:runId/result', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  try {
+    const source = await getRunResultSource(runId)
+    if (!source) return fail(c, 404, 'run not found', { runId })
+    const live = ['pending', 'running', 'awaiting_input'].includes(source.status)
+    // 运行未结束就不查产出清单：过程中间态对「这次交了什么」没有意义，等收尾再看
+    const deliverables = live ? [] : (await getRunDeliverables(runId)).items
+    const final = toResultText(source.output)
+    return ok(c, {
+      runId,
+      flowId: source.pipeline_id,
+      flowName: source.flow_name,
+      status: source.status,
+      final,
+      // running = 运行还没结束（终稿要等收尾）；none = 已结束但没有终稿
+      //（流程没有标 finalOutput 的节点，或零产出）；null = 有终稿
+      finalNote: live ? 'running' : final ? null : 'none',
+      deliverables: deliverables.slice(0, RESULT_ITEMS_CAP).map((item) => ({
+        nodeId: item.nodeId,
+        nodeLabel: item.nodeLabel,
+        ordinal: item.ordinal,
+        status: item.status,
+        subflowName: item.subflowName,
+        text: deliverableText(item),
+      })),
+      deliverablesTruncated: deliverables.length > RESULT_ITEMS_CAP,
+    })
+  } catch (err) {
+    log.error('run result query failed', {
+      runId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '运行产出读取失败')
+  }
+})
+
+// ── 删除运行记录（2026-12-26） ────────────────────────────────────────────
+
+/** 在途判据：库里的状态非终态，或本进程里还挂着它的执行句柄。 */
+function isRunInFlight(status: string, runId: string): boolean {
+  return (
+    !TERMINAL_RUN_STATUSES.includes(status as (typeof TERMINAL_RUN_STATUSES)[number]) ||
+    executionRegistry.getByRun(runId) !== undefined
+  )
+}
+
+runsRoutes.delete('/orphans', async (c) => {
+  try {
+    const ids = await listOrphanTerminalRunIds()
+    const deleted = await deleteRunsByIds(ids)
+    // run 行早已不在的轨迹碎片顺手一并回收（与保留清理同一函数）
+    await deleteOrphanRunArtifacts()
+    await recordAudit(c, {
+      action: 'runs.delete_orphans',
+      target: { type: 'workflow', id: 'orphan-runs' },
+      detail: { deleted },
+    })
+    return ok(c, { deleted })
+  } catch (err) {
+    log.error('orphan runs delete failed', { error: String(err) })
+    return fail(c, 500, '清除已删除流程的运行记录失败')
+  }
+})
+
+runsRoutes.delete('/:runId', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  try {
+    const row = await getRunRowStatus(runId)
+    if (!row) return fail(c, 404, 'run not found', { runId })
+    if (isRunInFlight(row.status, runId)) {
+      return fail(c, 409, '运行仍在进行（或正在等待输入）——先取消，收尾后再删除', { runId })
+    }
+    const deleted = await deleteRunsByIds([runId])
+    if (deleted === 0) return fail(c, 404, 'run not found', { runId })
+    await recordAudit(c, {
+      action: 'run.delete',
+      target: { type: 'run', id: runId },
+      detail: { flowId: row.pipeline_id, status: row.status },
+    })
+    return ok(c, { runId, deleted: true })
+  } catch (err) {
+    log.error('run delete failed', {
+      runId,
+      error: err instanceof Error ? err.message : String(err),
+    })
+    return fail(c, 500, '删除运行记录失败')
+  }
+})
+
+/** 孤儿终态 run 数——运行页「清除已删除流程的记录」按钮旁的条数。 */
+runsRoutes.get('/orphans/count', async (c) => {
+  try {
+    return ok(c, { count: await countOrphanTerminalRuns() })
+  } catch (err) {
+    log.error('orphan runs count failed', { error: String(err) })
+    return fail(c, 500, '统计已删除流程的运行记录失败')
   }
 })
 

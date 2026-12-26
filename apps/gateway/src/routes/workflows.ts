@@ -65,6 +65,8 @@ import {
   insertNodeSpansBatch,
   stampRunSpansTraceId,
   toNodeSpanStatus,
+  listTerminalRunIdsByFlow,
+  countActiveRunsByFlow,
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
@@ -77,6 +79,7 @@ import {
   MAX_CONCURRENT_RUNS,
 } from '../lib/run-gate.js'
 import { budgetGateRejection } from '../lib/run-budget.js'
+import { deleteRunsByIds } from '../retention.js'
 import {
   snapshotFlowVersion,
   listFlowVersions,
@@ -374,13 +377,37 @@ workflowsRoutes.delete('/:id', async (c) => {
     return fail(c, 404, 'flow not found', { id })
   }
 
+  // 级联删除运行记录（2026-12-26）：`?deleteRuns=1` 时把这个流程下已收尾的
+  // 运行一并删掉——runs.pipeline_id 没有外键，不删就永远留在运行页里顶着
+  // 「已删除的 Flow」。账单 usage_events 不动；在途的运行也留着（收尾后可在
+  // 运行页删），响应里如实报留下的条数。级联失败不回滚流程删除（流程已经
+  // 没了），记日志并把 runsDeleted 报成 0——用户在运行页还看得到这些行。
+  const deleteRuns = c.req.query('deleteRuns') === '1'
+  let runsDeleted = 0
+  let runsKept = 0
+  if (deleteRuns) {
+    try {
+      runsDeleted = await deleteRunsByIds(await listTerminalRunIdsByFlow(deletedId))
+      runsKept = await countActiveRunsByFlow(deletedId)
+    } catch (err) {
+      log.warn('workflow runs cascade delete failed — flow deleted, runs kept', {
+        id: deletedId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
+  }
+
   await recordAudit(c, {
     action: 'workflow.delete',
     target: { type: 'workflow', id: deletedId },
-    detail: {},
+    detail: deleteRuns ? { deleteRuns: true, runsDeleted, runsKept } : {},
   })
 
-  return ok(c, { deleted: true, id: deletedId })
+  return ok(c, {
+    deleted: true,
+    id: deletedId,
+    ...(deleteRuns ? { runsDeleted, runsKept } : {}),
+  })
 })
 
 const runBodySchema = z.object({
