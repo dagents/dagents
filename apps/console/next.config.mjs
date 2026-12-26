@@ -27,12 +27,34 @@ const nextConfig = {
   // 双路：webpack（next build / 裸 next dev）走下面的 fallback 置空；
   // Turbopack（pnpm dev 的 --turbopack）忽略 webpack() 配置，走 resolveAlias
   // 指到空模块替身（src/stubs/worker-threads-stub.js），两路等价。
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, dev }) => {
     if (!isServer) {
       config.resolve.fallback = {
         ...config.resolve.fallback,
         'node:worker_threads': false,
         worker_threads: false,
+      }
+    }
+    // dev 监视器忽略 Playwright 产物目录（2026-12-26）。e2e 的 `next dev`
+    // 是 webpack 模式，trace 分块运行期间实时写进 test-results/，落在监视
+    // 范围里 —— 每写一块触发一次空重建 + HMR 热更新，把进行中的客户端跳转
+    // 冲掉（18-runs-page RN-03：首页点侧栏「运行」停在原地；关掉 trace 3/3 过）。
+    // Next 自己的 watchOptions 是冻结的、只对外认 pollIntervalMs，只能在
+    // 用户 webpack 钩子里整份换掉；webpack 的 schema 只认 glob / RegExp /
+    // glob 数组，所以内置的那几项（node_modules / .git / 构建目录）得照抄。
+    // 只影响 dev，生产构建无 watchOptions。
+    if (dev) {
+      config.watchOptions = {
+        ...config.watchOptions,
+        ignored: [
+          '**/node_modules/**',
+          '**/.git/**',
+          // 构建目录的三种在用形态：dev 的 .next、e2e 的 .next-e2e、隔离构建的 .next-build
+          '**/.next/**',
+          '**/.next-*/**',
+          '**/test-results/**',
+          '**/playwright-report/**',
+        ],
       }
     }
     return config
