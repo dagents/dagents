@@ -48,6 +48,20 @@ All notable changes to Dagents are documented here. The format follows
   加粗成形），纯文本与 JSON 仍是原样（`lib/markdown-detect.ts`：要有明确的 Markdown
   结构才渲染，日志里的 `---` 分隔线不算）；全屏查看器加「原文 / 渲染」切换，复制始终
   是原始文本。画布产出清单卡的全屏查看同样按渲染读（内联仍是一行预览）。
+- **一键打开项目目录：用 IDE 或文件管理器直接打开这次运行干活的地方（2026-12-26）** —
+  看完一次运行的产出想接着干，此前得自己去文件管理器里找那个目录。现在运行现场页的
+  页头显示项目目录名（悬停看全路径；目录登记已被注销就如实写「项目目录已删除」），
+  旁边一个「打开目录」菜单：各 IDE（「用 VS Code 打开」「用 Cursor 打开」……只列网关
+  所在机器上真装了的）+ 系统文件管理器（访达 / 资源管理器 / 文件管理器）；设置 →
+  项目目录每一行也有同一个按钮，没有可用的打开器（Docker、无桌面机器）就不出现。网关
+  新增 `GET /api/v1/directories/openers`（探测结果 30 秒缓存）与
+  `POST /api/v1/directories/:id/open`：目录**只按数据库 id 解析**，浏览器永远不传路径；
+  目录已不在磁盘上 → 410「目录已不在磁盘上：…」；可选 `reveal` 是目录内的相对路径，
+  `realpath` 后必须落在目录里（防符号链接逃逸）。启动不走 shell（命令与参数是数组）：
+  macOS 用应用包的完整路径 `open -a <App.app>`，Windows 只认安装位置上的真实 `.exe`
+  （只有 npm 垫片 `.cmd` 的 IDE 起不来，如实不列），Linux 走 PATH 上的命令行入口。
+  IDE 清单是单源表（VS Code / Cursor / Windsurf / Zed / Trae（含国内版与 SOLO）/
+  Sublime Text），加一个 = 加一行；不提供「自定义命令」（那等于开一个任意执行面）。
 
 ## [0.3.0] - 2026-12-26
 

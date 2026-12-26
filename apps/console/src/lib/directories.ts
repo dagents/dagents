@@ -58,3 +58,128 @@ export async function updateDirectory(
 export async function deleteDirectory(id: string): Promise<{ deleted: boolean; id: string }> {
   return apiFetch<{ deleted: boolean; id: string }>(`/api/directories/${encodeURIComponent(id)}`, { method: 'DELETE' }, 'delete directory')
 }
+
+// ── 一键打开项目目录（2026-12-26，产品走查）──────────────────────────────────
+//
+// 数据路径：浏览器 → console BFF → gateway `GET /api/v1/directories/openers`（这台
+// 机器上能用的打开器；Docker 里为空）与 `POST /api/v1/directories/:id/open`。
+// 目录只按 id 传给网关——网关按数据库里登记的路径去开，网页从头到尾不知道、也
+// 不传裸路径。
+
+/** 网关探测到的打开器之一：系统文件管理器，或一个 IDE。 */
+export interface DirectoryOpener {
+  id: string
+  kind: 'files' | 'ide'
+  /** 产品名（不翻译）。 */
+  label: string
+}
+
+export interface DirectoryOpeners {
+  deployment: 'native' | 'docker'
+  /** 网关所在机器的平台（darwin / win32 / linux）——文件管理器叫什么看它。 */
+  platform: string
+  openers: DirectoryOpener[]
+}
+
+/**
+ * 「打开目录」失败。reason 是网关给的、可以直接给用户看的一句（「目录已不在
+ * 磁盘上：…」「这台机器上没有找到…」）；code 供界面分支（directory_missing /
+ * unsupported_in_docker / opener_unavailable / …）。
+ */
+export class DirectoryOpenError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(message)
+    this.name = 'DirectoryOpenError'
+  }
+}
+
+let openersCache: { at: number; value: DirectoryOpeners } | null = null
+const OPENERS_CACHE_MS = 60_000
+
+/** 边界归一：网关回包 → 打开器清单（形状不对的项丢掉，别让一条坏数据挡住其余）。 */
+export function normalizeDirectoryOpeners(raw: unknown): DirectoryOpeners {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+  const list = Array.isArray(r.openers) ? r.openers : []
+  const openers = list.flatMap((item) => {
+    const o = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>
+    const id = typeof o.id === 'string' ? o.id : ''
+    const label = typeof o.label === 'string' ? o.label : id
+    const kind: DirectoryOpener['kind'] | null =
+      o.kind === 'ide' ? 'ide' : o.kind === 'files' ? 'files' : null
+    return id && kind ? [{ id, kind, label }] : []
+  })
+  return {
+    deployment: r.deployment === 'docker' ? 'docker' : 'native',
+    platform: typeof r.platform === 'string' ? r.platform : '',
+    openers,
+  }
+}
+
+/**
+ * 这台机器上能用的打开器。装没装 IDE 不会在一分钟之内变——模块级缓存，首页 /
+ * 运行现场页 / 设置页各挂一个按钮也只探一次。
+ */
+export async function fetchDirectoryOpeners(): Promise<DirectoryOpeners> {
+  if (openersCache && Date.now() - openersCache.at < OPENERS_CACHE_MS) return openersCache.value
+  const value = normalizeDirectoryOpeners(
+    await apiFetch<unknown>('/api/directories/openers', undefined, 'directory openers'),
+  )
+  openersCache = { at: Date.now(), value }
+  return value
+}
+
+/** 测试钩子：丢掉打开器缓存。 */
+export function resetDirectoryOpenersCacheForTests(): void {
+  openersCache = null
+}
+
+/**
+ * 用某个打开器打开一个**已登记**的项目目录。`reveal` 给了就是「在文件管理器里
+ * 显示目录里的这个文件」（相对路径），只有文件管理器这一个打开器有意义。
+ * 失败抛 DirectoryOpenError（原因已在 message 里）。
+ */
+export async function openDirectory(
+  id: string,
+  opts: { opener: string; reveal?: string },
+): Promise<void> {
+  const res = await fetch(`/api/directories/${encodeURIComponent(id)}/open`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(opts.reveal ? { opener: opts.opener, reveal: opts.reveal } : { opener: opts.opener }),
+    cache: 'no-store',
+  })
+  const body = (await res.json().catch(() => null)) as {
+    success?: boolean
+    error?: string
+    code?: string
+    detail?: unknown
+  } | null
+  if (res.ok && body?.success) return
+  // 网关把可以直接给用户看的原因放在 detail；没有就退回 error / 状态码
+  const reason =
+    typeof body?.detail === 'string' && body.detail.trim()
+      ? body.detail.trim()
+      : (body?.error?.trim() || `HTTP ${res.status}`)
+  throw new DirectoryOpenError(reason, res.status, typeof body?.code === 'string' ? body.code : null)
+}
+
+type TFn = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * 菜单项的文字：IDE 是「用 X 打开」，文件管理器按平台叫名字（访达 / 资源管理器 /
+ * 文件管理器）——平台是**网关所在机器**的，不是浏览器的（远程访问时两者不同）。
+ */
+export function openerMenuItemLabel(
+  opener: Pick<DirectoryOpener, 'kind' | 'label'>,
+  platform: string,
+  t: TFn,
+): string {
+  if (opener.kind === 'ide') return t('用 {app} 打开', { app: opener.label })
+  if (platform === 'darwin') return t('在访达中打开')
+  if (platform === 'win32') return t('在资源管理器中打开')
+  return t('在文件管理器中打开')
+}

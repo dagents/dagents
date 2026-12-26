@@ -11,13 +11,18 @@
  *      路径当场拦下不发 POST，绝对路径 POST 后新行出现；网关跑在 Docker 里
  *      （/api/cli-runtimes 的 deployment = docker）时没有系统选择框，「添加目录」
  *      直接走这条路，说明文字换成容器内路径
+ *   §6 一键打开（2026-12-26）：每行一个「打开目录」小图标钮（无障碍名称带目录名），
+ *      点开是「用 X 打开 / 在文件管理器中打开」；网关在 Docker 里（没有可用的
+ *      打开器）整个按钮不出现
  *
  * fetch 经 `globalThis.fetch` 桩掉，套件无需网关（与 settings.test.tsx 同款）。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { DirectoriesTab } from '@/components/directories-tab'
 import { ToastProvider } from '@/components/toast'
+import { resetDirectoryOpenersCacheForTests } from '@/lib/directories'
+import userEvent from '@testing-library/user-event'
 
 interface DirDTO {
   id: string
@@ -67,12 +72,16 @@ let pickedPath: string | null = '/Users/dev/gamma'
 let listPayload: DirDTO[] = DIRS
 /** 网关的部署形态（/api/cli-runtimes 的 deployment 字段）。 */
 let deployment: 'native' | 'docker' = 'native'
+/** 网关探测到的打开器清单；null = 清单读不到（整个按钮不渲染）。 */
+let openersPayload: unknown = null
 
 beforeEach(() => {
   calls.length = 0
   pickedPath = '/Users/dev/gamma'
   listPayload = DIRS
   deployment = 'native'
+  openersPayload = null
+  resetDirectoryOpenersCacheForTests()
   originalFetch = globalThis.fetch
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
@@ -82,6 +91,14 @@ beforeEach(() => {
 
     if (path === '/api/directories' && method === 'GET') {
       return jsonResponse({ success: true, data: { items: listPayload } })
+    }
+    if (path === '/api/directories/openers' && method === 'GET') {
+      return openersPayload === null
+        ? jsonResponse({ success: false, error: 'not found' }, 404)
+        : jsonResponse({ success: true, data: openersPayload })
+    }
+    if (/^\/api\/directories\/[^/]+\/open$/.test(path) && method === 'POST') {
+      return jsonResponse({ success: true, data: { opened: true, opener: 'vscode' } })
     }
     if (path === '/api/directories/pick' && method === 'GET') {
       return jsonResponse({ success: true, data: { path: pickedPath } })
@@ -337,3 +354,62 @@ describe('DirectoriesTab — §5 手动输入路径', () => {
     expect(calls.some((c) => c.path === '/api/directories/pick')).toBe(false)
   })
 })
+
+describe('DirectoriesTab — §6 一键打开', () => {
+  const NATIVE_OPENERS = {
+    deployment: 'native',
+    platform: 'darwin',
+    openers: [
+      { id: 'vscode', kind: 'ide', label: 'Visual Studio Code' },
+      { id: 'files', kind: 'files', label: 'Finder' },
+    ],
+  }
+
+  it('每行一个打开钮（无障碍名称带目录名）；选「用 VS Code 打开」→ POST 该目录 id 与打开器', async () => {
+    const user = userEvent.setup()
+    openersPayload = NATIVE_OPENERS
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    const triggers = await screen.findAllByTestId('dir-open-trigger')
+    expect(triggers).toHaveLength(2)
+    const alpha = screen.getByRole('button', { name: '打开目录「Alpha 项目」' })
+    expect(alpha).toBe(triggers[0])
+    await user.click(alpha)
+    await user.click(
+      within(screen.getByTestId('dir-open-menu')).getByRole('menuitem', {
+        name: '用 Visual Studio Code 打开',
+      }),
+    )
+    await waitFor(() => {
+      expect(
+        calls.filter((c) => c.method === 'POST' && c.path === '/api/directories/dir-alpha/open'),
+      ).toEqual([
+        { method: 'POST', path: '/api/directories/dir-alpha/open', body: { opener: 'vscode' } },
+      ])
+    })
+  })
+
+  it('网关在 Docker 里（没有可用的打开器）或清单读不到：行里不出打开钮', async () => {
+    // 两行各探一次清单；都回来了，却一个按钮都没有
+    openersPayload = { deployment: 'docker', platform: 'linux', openers: [] }
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    await waitFor(() => expect(cals()).toHaveLength(2))
+    await act(async () => {})
+    expect(screen.queryByTestId('dir-open-trigger')).toBeNull()
+
+    cleanup()
+    openersPayload = null
+    resetDirectoryOpenersCacheForTests()
+    await renderTab()
+    expect(await screen.findByText('Beta 项目')).toBeInTheDocument()
+    await waitFor(() => expect(cals()).toHaveLength(4))
+    await act(async () => {})
+    expect(screen.queryByTestId('dir-open-trigger')).toBeNull()
+  })
+})
+
+/** 打开器清单的请求。 */
+function cals(): Call[] {
+  return calls.filter((c) => c.path === '/api/directories/openers')
+}

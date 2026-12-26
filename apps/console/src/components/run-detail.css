@@ -69,6 +69,19 @@
   margin-left: var(--space-2);
   color: var(--border-strong);
 }
+/* 页头的项目目录标签：名称 + 悬停全路径；登记被删后只剩一句如实说明 */
+.rd-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rd-dir-gone {
+  color: var(--muted);
+}
 .rd-actions {
   display: flex;
   flex-wrap: wrap;

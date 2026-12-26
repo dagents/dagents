@@ -26,6 +26,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icon'
+import { DirectoryOpenButton } from '@/components/directory-open-button'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { formatDateTime } from '@/lib/format'
@@ -322,6 +323,8 @@ export function DirectoriesTab(): React.ReactElement {
                     </td>
                     <td>
                       <div className="tk-actions">
+                        {/* 一键打开（IDE / 文件管理器）；Docker 里或没装 IDE 时按钮自己不渲染 */}
+                        <DirectoryOpenButton variant="icon" directoryId={dir.id} name={dir.name} />
                         <button
                           type="button"
                           className="mini-btn"

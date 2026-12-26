@@ -31,6 +31,7 @@ const toastSpy = vi.hoisted(() => ({
 vi.mock('@/components/toast', () => ({ useToast: () => toastSpy }))
 
 import { RunDetail, pickRunError, shouldShowInput } from '@/components/run-detail'
+import { resetDirectoryOpenersCacheForTests } from '@/lib/directories'
 import { saveReviseNote, type RunItem, type RunResult } from '@/lib/runs'
 import type { RunNodeSpansResult } from '@/lib/node-spans'
 
@@ -125,8 +126,14 @@ describe('RunDetail（运行现场页）', () => {
   let spansReply: Reply
   let resultReply: Reply
   let checkpointReply: Reply
+  // 页头的目录名与「打开目录」菜单（2026-12-26）。缺省 404：其余用例里
+  // 目录清单读不到 → 不出目录名、按钮自己不渲染，不打扰那些用例的断言。
+  let dirsReply: Reply
+  let openersReply: Reply
+  let openReply: Reply
 
   beforeEach(() => {
+    resetDirectoryOpenersCacheForTests()
     originalFetch = globalThis.fetch
     originalConfirm = window.confirm
     calls = []
@@ -145,12 +152,20 @@ describe('RunDetail（运行现场页）', () => {
         data: { runId: RUN_ID, status: 'consumed', completedNodeCount: 1, awaiting: null },
       },
     }
+    dirsReply = { status: 404, body: { success: false, error: 'not stubbed' } }
+    openersReply = { status: 404, body: { success: false, error: 'not stubbed' } }
+    openReply = { status: 200, body: { success: true, data: { opened: true } } }
     window.confirm = vi.fn(() => true)
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = init?.method ?? 'GET'
       calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : null })
       if (url === `/api/runs/${RUN_ID}`) return json(metaReply.status, metaReply.body)
+      if (url === '/api/directories') return json(dirsReply.status, dirsReply.body)
+      if (url === '/api/directories/openers') return json(openersReply.status, openersReply.body)
+      if (/^\/api\/directories\/[^/]+\/open$/.test(url)) {
+        return json(openReply.status, openReply.body)
+      }
       if (url.endsWith('/node-spans')) return json(spansReply.status, spansReply.body)
       if (url === `/api/runs/${RUN_ID}/result`) return json(resultReply.status, resultReply.body)
       if (url.endsWith('/checkpoint')) return json(checkpointReply.status, checkpointReply.body)
@@ -175,6 +190,24 @@ describe('RunDetail（运行现场页）', () => {
 
   const callsTo = (suffix: string, method = 'GET') =>
     calls.filter((c) => c.url.endsWith(suffix) && c.method === method)
+
+  /** 让页头的「打开目录」有东西可选（一个 IDE + 文件管理器，macOS 网关）。 */
+  const stubOpeners = (): void => {
+    openersReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          deployment: 'native',
+          platform: 'darwin',
+          openers: [
+            { id: 'vscode', kind: 'ide', label: 'Visual Studio Code' },
+            { id: 'files', kind: 'files', label: 'Finder' },
+          ],
+        },
+      },
+    }
+  }
 
   it('已完成：终稿与产出清单在上、「查看过程」折叠在下，画布入口指向这次运行', async () => {
     render(<RunDetail runId={RUN_ID} />)
@@ -215,6 +248,69 @@ describe('RunDetail（运行现场页）', () => {
       directoryId: 'd1',
       warmFromRunId: RUN_ID,
     })
+  })
+
+  it('页头：项目目录名（悬停看全路径）+「打开目录」菜单；选 IDE 只 POST 目录 id 与打开器', async () => {
+    const user = userEvent.setup()
+    stubOpeners()
+    dirsReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          items: [
+            {
+              id: 'd1',
+              path: '/Users/dev/我的项目',
+              name: '我的项目',
+              settings: {},
+              createdAt: '2026-11-01T08:00:00Z',
+              updatedAt: '2026-11-01T08:00:00Z',
+            },
+          ],
+        },
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const chip = await screen.findByTestId('run-detail-directory')
+    expect(chip).toHaveTextContent('我的项目')
+    expect(chip.getAttribute('title')).toBe('/Users/dev/我的项目')
+
+    await user.click(await screen.findByTestId('dir-open-trigger'))
+    const menu = screen.getByTestId('dir-open-menu')
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((m) => m.textContent),
+    ).toEqual(['用 Visual Studio Code 打开', '在访达中打开'])
+    await user.click(within(menu).getByRole('menuitem', { name: '用 Visual Studio Code 打开' }))
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'POST' && c.url.endsWith('/open'))).toHaveLength(1),
+    )
+    // 目录只传 id：请求里不出现路径（路径只在网关侧按 id 解析）
+    expect(calls.find((c) => c.method === 'POST' && c.url.endsWith('/open'))).toEqual({
+      url: '/api/directories/d1/open',
+      method: 'POST',
+      body: { opener: 'vscode' },
+    })
+  })
+
+  it('这次运行登记的目录已被注销：页头如实写「项目目录已删除」，不给打不开的按钮', async () => {
+    stubOpeners()
+    dirsReply = { status: 200, body: { success: true, data: { items: [] } } }
+    render(<RunDetail runId={RUN_ID} />)
+    expect(await screen.findByTestId('run-detail-directory')).toHaveTextContent('项目目录已删除')
+    await screen.findByTestId('runs-final-text')
+    expect(screen.queryByTestId('dir-open-trigger')).toBeNull()
+  })
+
+  it('运行没有登记目录（如旧运行）：页头不出目录名、也不出打开按钮', async () => {
+    stubOpeners()
+    metaReply = { status: 200, body: { success: true, data: meta({ directoryId: null }) } }
+    render(<RunDetail runId={RUN_ID} />)
+    await screen.findByTestId('runs-final-text')
+    expect(screen.queryByTestId('run-detail-directory')).toBeNull()
+    expect(screen.queryByTestId('dir-open-trigger')).toBeNull()
   })
 
   it('运行中：直播区显示在跑的节点、可停止；没有结果区与「再跑一次」', async () => {

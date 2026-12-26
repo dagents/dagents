@@ -60,6 +60,11 @@ Webhook（routes/webhooks.ts） ─┘      → 执行引擎（异步，立即�
 - **旁观**：`/workflows/:id/canvas?run=<runId>` 可旁观任意运行，无论谁起的跑。
 - **项目目录语境**：run body `directoryId` → 解析 `directories.path` → CLI client 闭包
   注入 cwd（Agent 在选定项目里干活）。
+- **打开项目目录（2026-12-26）**：`GET /api/v1/directories/openers` 探测网关所在机器上能用的
+  IDE 与文件管理器（`lib/directory-openers.ts`，依赖全注入、30 秒缓存；Docker 里恒为空），
+  `POST /api/v1/directories/:id/open` `{ opener, reveal? }` 按数据库 id 解析目录后以
+  `shell:false` 起一个 detached 进程（目录不在磁盘上 410）；`reveal` 经 `lib/safe-path.ts`
+  校验必须落在目录内。写日志、不写审计。
 - **花费闸（2026-12-26）**：`lib/run-budget.ts`——日 / 月美元上限存 `app_settings`，已花取
   `usage_events.cost` 自网关本地日历窗口起算；超限回 402 `budget_exceeded`（手动 / 续跑 /
   应答三处入口，试运行豁免）。只拦新的起跑，在途不受影响；读库出错放行。调度器被拒记
@@ -128,7 +133,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | `usage_events` | 成本账单真相源（append-only） |
 | `flow_schedules` | 流程级 cron 调度（`next_run_at` 游标 + 上次触发结果） |
 | `flow_webhooks` | 入站 Webhook（每流程一条，只存 token 的 sha-256） |
-| `directories` | 项目目录注册表（运行的工作目录语境） |
+| `directories` | 项目目录注册表（运行的工作目录语境；「打开目录」也只按它的 id 解析路径） |
 | `llm_providers` | HTTP Provider 配置（key AES-GCM 加密存储） |
 | `audit_log` / `generator_attempts` | 审计留痕 / AI 生成埋点（目标类型含 `run`） |
 | `app_settings` | 应用设置（`key` → JSONB `value`，`secret` 列存加密值）：站外通知配置、花费上限；设置页可改，环境变量兜底（2026-12-26） |
@@ -167,7 +172,7 @@ SSRF 守卫（私网/环回/链路本地阻断，逃生门 `DAGENTS_HTTP_ALLOW_P
 | 轨迹投影 + 视图 | `lib/run-trace-model.ts` + `canvas/canvas-trace-view.tsx` | 帧流/spans → 统一 `RunTraceModel`；节点泳道甘特/事件台账/Inspector |
 | 工作流首页 | `components/flows-view.tsx` + `flow-card-result.tsx` + `lib/flow-card-result.ts` | 流程卡片：状态徽章 / 成品率 / 标题下「上次产出」两行预览（点进运行现场页）+「定时 · 下次 …」「Webhook」标签；摘要经 `useRunActivity` 的通配帧驱动刷新（后台触发的起跑 / 收尾看得到） |
 | 运行中心 | `components/runs-view.tsx` + `runs-result-detail.tsx` + `lib/runs.ts` + `lib/use-run-activity.ts` | 跨流程运行列表：状态分组/来源/流程筛选、加载更多、行内动作（含删除已收尾的运行、页首清除已删流程的记录）；行首展开钮行内看产出（终稿 + 按节点折叠的产出清单，`GET /api/v1/runs/:id/result`，按需取、取过即缓存）；`use-run-activity` 是页面级单例 store（一个 `/runs/stats` 轮询 + 一个 WS 通配订阅，侧栏角标与运行页共用） |
-| 运行现场页 | `components/run-detail.tsx` + `run-feedback.tsx` + `markdown-view.tsx` + `lib/runs.ts`（`startRun` / `fetchRunItem` / `runPageHref` / `saveReviseNote`）+ `lib/flow-revise.ts` | `/runs/:runId`：说需求 → 直接出结果的落点。运行中直播终端 + 停止；结束后失败原因 → 终稿（按 Markdown 渲染，零依赖、不走 innerHTML）→ 产出清单 → 折叠的过程；再跑一次（暖缓存）/ 断点可续时「从这里继续」/「查看是怎么做的」回画布旁观；结果下方「对结果提意见」→ 修改同一个流程 + 暖缓存重跑，新运行页头交代改了什么。数据三条线：单行元信息、node-spans 轮询（终态判据 + 回放源）、SSE 直播 |
+| 运行现场页 | `components/run-detail.tsx` + `run-feedback.tsx` + `markdown-view.tsx` + `lib/markdown-detect.ts`（`looksLikeMarkdown`：像 Markdown 的节点产出才渲染）+ `directory-open-button.tsx`（一键打开项目目录，设置页目录行共用）+ `lib/runs.ts`（`startRun` / `fetchRunItem` / `runPageHref` / `saveReviseNote`）+ `lib/flow-revise.ts` | `/runs/:runId`：说需求 → 直接出结果的落点。运行中直播终端 + 停止；结束后失败原因 → 终稿（按 Markdown 渲染，零依赖、不走 innerHTML）→ 产出清单 → 折叠的过程；再跑一次（暖缓存）/ 断点可续时「从这里继续」/「查看是怎么做的」回画布旁观；结果下方「对结果提意见」→ 修改同一个流程 + 暖缓存重跑，新运行页头交代改了什么。数据三条线：单行元信息、node-spans 轮询（终态判据 + 回放源）、SSE 直播 |
 | 智能体工厂 | `components/agent-factory/` + `lib/agent-factory-plan.ts` | 指挥台（阵容 / 名单池 / 方案）；纯逻辑下沉 lib 并单测 |
 | 模板库 | `components/flow-template-gallery.tsx` | 模板库（分类筛选含团队）/ 我的模板 |
 | 设置 | `components/settings-view.tsx` | LLM Provider / CLI 运行时 / 项目目录 / 通知 / 用量与成本（含花费上限）/ 审计 / 规划中 |

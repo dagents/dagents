@@ -4,6 +4,7 @@ import {
   createSeedContext,
   mockLlmCalls,
   resetMockLlm,
+  seedDirectory,
   seedFlow,
   seedMockLlmProvider,
   setMockLlmScript,
@@ -30,6 +31,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *          旧结构进版本快照、流程被改、同输入 + 暖缓存重跑、新运行页头有交代
  *   SR-07  首页卡片以结果为中心：上次产出两行预览，点进那次运行的现场页
  *   SR-08  首页卡片带触发源：挂了定时的流程显示「定时 · 下次 …」，摘下就没有
+ *   SR-09  页头的项目目录名 +「打开目录」菜单（2026-12-26）：打开器清单与打开
+ *          动作都走路由桩——CI 的 ubuntu 上没有桌面，不能真去开窗口
  *
  * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
  * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
@@ -50,6 +53,24 @@ let ctx!: SeedContext
 let seededFlowId!: string
 let runningRunId!: string
 let failedRunId!: string
+/** SR-09：登记了项目目录的已完成运行，与目录登记已被注销的一条。 */
+let dirRunId!: string
+let goneDirRunId!: string
+let dirId!: string
+const DIR_NAME = 'E2E 三步开发链沙箱'
+const DIR_PATH = '/e2e/projects/three-step-dev'
+/** SR-09 的打开器桩：一个 IDE + 文件管理器，网关在 macOS 上。 */
+const OPENERS_STUB = {
+  success: true,
+  data: {
+    deployment: 'native',
+    platform: 'darwin',
+    openers: [
+      { id: 'vscode', kind: 'ide', label: 'Visual Studio Code' },
+      { id: 'files', kind: 'files', label: 'Files' },
+    ],
+  },
+}
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const RUN_PAGE_RE = new RegExp(`/runs/(${UUID})$`)
@@ -110,7 +131,31 @@ test.describe('说需求 → 直接出结果（SR）', () => {
        VALUES ($1::uuid, $2::uuid, 'reply', '撰稿', 'directReplyAgentflow', 'failed', 'e2e 节点炸了：boom', NOW())`,
       [failedRunId, seededFlowId],
     )
-    ctx.runIds.push(runningRunId, failedRunId)
+    dirId = await seedDirectory(ctx, { name: DIR_NAME, path: DIR_PATH })
+    dirRunId = randomUUID()
+    goneDirRunId = randomUUID()
+    // 两条已完成运行：一条登记了上面这个目录；另一条登记的目录 id 在表里不存在
+    // （runs.directory_id 没有外键——删除目录登记后留下的就是这种运行）
+    for (const [id, directory] of [
+      [dirRunId, dirId],
+      [goneDirRunId, randomUUID()],
+    ] as const) {
+      await ctx.db.runQuery(
+        `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                           finished_at, duration_ms, source, directory_id)
+         VALUES ($1::uuid, $2, $3::uuid, 'completed', '{"input":"e2e-say-dir"}'::jsonb,
+                 $4::jsonb, NOW() - INTERVAL '3 minutes', NOW() - INTERVAL '1 minute', 120000,
+                 'canvas', $5::uuid)`,
+        [
+          id,
+          `e2e-say-${id.slice(0, 8)}`,
+          seededFlowId,
+          JSON.stringify({ text: FINAL_TEXT }),
+          directory,
+        ],
+      )
+    }
+    ctx.runIds.push(runningRunId, failedRunId, dirRunId, goneDirRunId)
   })
 
   test.afterAll(async () => {
@@ -445,5 +490,46 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     await page.reload()
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card.getByTestId('flow-card-next-run')).toHaveCount(0)
+  })
+
+  test('SR-09: 页头的项目目录名 +「打开目录」菜单 —— 只传目录 id；目录登记已注销时如实说明', async ({
+    page,
+  }) => {
+    await page.route('**/api/directories/openers', (route) => route.fulfill({ json: OPENERS_STUB }))
+    const opens: Array<{ url: string; body: unknown }> = []
+    await page.route('**/api/directories/*/open', async (route) => {
+      opens.push({ url: route.request().url(), body: route.request().postDataJSON() })
+      await route.fulfill({
+        json: { success: true, data: { opened: true, opener: 'files', path: DIR_PATH } },
+      })
+    })
+
+    await page.goto(`/runs/${dirRunId}`)
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT, {
+      timeout: 30_000,
+    })
+    // 元信息行：目录名，悬停是全路径
+    const chip = page.getByTestId('run-detail-directory')
+    await expect(chip).toHaveText(DIR_NAME)
+    await expect(chip).toHaveAttribute('title', DIR_PATH)
+
+    // 打开目录：IDE 在前、文件管理器在后（按网关所在机器的平台叫名字）
+    await page.getByTestId('dir-open-trigger').click()
+    const menu = page.getByTestId('dir-open-menu')
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      '用 Visual Studio Code 打开',
+      '在访达中打开',
+    ])
+    await menu.getByRole('menuitem', { name: '在访达中打开' }).click()
+    await expect(menu).toHaveCount(0)
+    await expect.poll(() => opens.length).toBe(1)
+    // 目录只按 id 交给网关，请求里没有路径
+    expect(opens[0]!.url.endsWith(`/api/directories/${dirId}/open`)).toBe(true)
+    expect(opens[0]!.body).toEqual({ opener: 'files' })
+
+    // 目录登记已被注销的运行：页头如实写出来，不给一个点了只会失败的按钮
+    await page.goto(`/runs/${goneDirRunId}`)
+    await expect(page.getByTestId('run-detail-directory')).toHaveText('项目目录已删除')
+    await expect(page.getByTestId('dir-open-trigger')).toHaveCount(0)
   })
 })

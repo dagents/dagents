@@ -227,6 +227,7 @@ export const runs: Record<string, string> = {
   '回到运行页': 'Back to runs',
   运行页: 'Runs',
   '查看是怎么做的': 'See how it was done',
+  '项目目录已删除': 'Project folder unregistered',
   '从这里继续': 'Resume from here',
   '再跑一次': 'Run again',
   '提交中…': 'Submitting…',

@@ -26,7 +26,9 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { PageShell } from '@/components/page-shell'
+import { DirectoryOpenButton } from '@/components/directory-open-button'
 import { RunFeedback } from '@/components/run-feedback'
+import { useDirectories } from '@/components/use-directories'
 import { RunTerminal } from '@/components/run-terminal'
 import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
 import { useToast } from '@/components/toast'
@@ -126,6 +128,9 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const failStreak = useRef(0)
 
   const live = useRunLive(runId || null)
+  // 这次运行的项目目录：名称 / 路径给页头，id 给「打开目录」。目录清单是另一个请求——
+  // 读不到就少显示一个标签，主流程不受影响（测试里的桩对它一律 404）。
+  const { directories, loading: dirsLoading, error: dirsError } = useDirectories()
 
   // sessionStorage 只在浏览器有：放 effect 里读，服务端渲染与首帧客户端一致（不闪
   // hydrated 警告）。留言读一次即清——所以**读到才设置**：开发模式会把 effect
@@ -186,6 +191,11 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const terminalStatus = status != null && isTerminalRunStatus(status) ? status : null
   const flowId = run?.flowId || ''
   const flowGone = run != null && !run.flowName
+  const runDirectory = run?.directoryId
+    ? (directories.find((d) => d.id === run.directoryId) ?? null)
+    : null
+  // 目录清单读到了、里面却没有这次运行的目录 id：这条登记已经被删了
+  const runDirectoryGone = !!run?.directoryId && !dirsLoading && !dirsError && !runDirectory
 
   // 运行中每秒走表（已用时长）；收尾后停。
   useEffect(() => {
@@ -353,6 +363,16 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
                 </span>
               </>
             ) : null}
+            {runDirectory ? (
+              <span className="rd-dir" title={runDirectory.path} data-testid="run-detail-directory">
+                <Icon name="folder" className="ic-12" aria-hidden="true" />
+                {runDirectory.name}
+              </span>
+            ) : runDirectoryGone ? (
+              <span className="rd-dir rd-dir-gone" data-testid="run-detail-directory">
+                {t('项目目录已删除')}
+              </span>
+            ) : null}
             {durationLabel != null ? <span>{formatDuration(durationLabel)}</span> : null}
             {costLabel ? (
               <span title={costLabel.unpriced ? t('有 token 用量但单价未知') : undefined}>
@@ -361,6 +381,10 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
             ) : null}
           </div>
           <div className="rd-actions">
+            {/* 目录登记已删就不再给按钮（点了也只会是 404）；目录还在磁盘上与否由网关点开时判断 */}
+            {run?.directoryId && !runDirectoryGone ? (
+              <DirectoryOpenButton directoryId={run.directoryId} />
+            ) : null}
             {canvasHref ? (
               <Link
                 className="btn btn-ghost btn-sm"

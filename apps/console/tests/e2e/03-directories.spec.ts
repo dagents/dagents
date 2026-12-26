@@ -20,6 +20,9 @@ import { createSeedContext, seedDirectory, type SeedContext } from './helpers/se
  *   - UC-DIR-05  （已删）「查看目录下对话列表」—— 会话面退役，无对话可列；
  *                目录作为运行属性（run body `directoryId`）由画布 / 运行对话框
  *                的目录选择覆盖，不在本 spec 范围
+ *   - UC-DIR-06  一键打开项目目录 ................. ✅ implemented（2026-12-26：
+ *                `GET /api/directories/openers` + `POST /:id/open`；设置页每行一个
+ *                打开钮。运行现场页页头的同一个按钮见 31-say-and-get-result SR-09）
  *
  * Each implemented case asserts BOTH visible DOM state (`page`) AND the HTTP
  * contract (`request` fixture against the console proxy, which forwards to the
@@ -80,6 +83,27 @@ interface DirDeleteEnvelope {
   data?: { deleted: boolean; id: string }
   error?: string
 }
+interface OpenersEnvelope {
+  success: boolean
+  data?: {
+    deployment: 'native' | 'docker'
+    platform: string
+    openers: Array<{ id: string; kind: 'ide' | 'files'; label: string }>
+  }
+  error?: string
+}
+/** UC-DIR-06 的打开器桩：一个 IDE + 文件管理器，网关在 macOS 上。 */
+const OPENERS_STUB: OpenersEnvelope = {
+  success: true,
+  data: {
+    deployment: 'native',
+    platform: 'darwin',
+    openers: [
+      { id: 'vscode', kind: 'ide', label: 'Visual Studio Code' },
+      { id: 'files', kind: 'files', label: 'Files' },
+    ],
+  },
+}
 
 // ── Seeded IDs (created in beforeAll, cleaned up by ctx.dispose()) ──
 
@@ -129,7 +153,7 @@ async function openDirectoriesTab(page: Page): Promise<void> {
   await expect(page.getByText('加载中…')).toHaveCount(0, { timeout: 15_000 })
 }
 
-test.describe('Directories module (UC-DIR-01 ~ 04)', () => {
+test.describe('Directories module (UC-DIR-01 ~ 06)', () => {
   test.beforeAll(async () => {
     ctx = await createSeedContext()
 
@@ -390,5 +414,101 @@ test.describe('Directories module (UC-DIR-01 ~ 04)', () => {
         timeout: 10_000,
       })
       .toBe(404)
+  })
+
+  // ─── UC-DIR-06: 一键打开项目目录（2026-12-26） ──────────────────────────
+  //
+  // 打开器清单与打开动作在 UI 用例里都走路由桩：这台机器上真有什么 IDE 取决于
+  // 运行 e2e 的那台机器，CI 的 ubuntu 上更没有桌面可开——桩住才能钉住菜单的
+  // 文案与「只传目录 id」的请求形状。接口契约由 (API) 用例对真网关钉。
+
+  test('UC-DIR-06 (API): GET /api/directories/openers 信封 + 形状', async ({ request }) => {
+    const res = await request.get('/api/directories/openers')
+    expect(res.ok(), `GET /api/directories/openers should be 2xx, got ${res.status()}`).toBe(true)
+    const body = (await res.json()) as OpenersEnvelope
+    expect(body.success).toBe(true)
+    expect(['native', 'docker']).toContain(body.data?.deployment)
+    expect(typeof body.data?.platform).toBe('string')
+    expect(Array.isArray(body.data?.openers)).toBe(true)
+    for (const o of body.data?.openers ?? []) {
+      expect(o.kind === 'ide' || o.kind === 'files').toBe(true)
+      expect(o.id).toMatch(/^[a-z][a-z0-9-]{0,31}$/)
+      expect(typeof o.label).toBe('string')
+    }
+    // Docker 里没有桌面可开：清单恒为空
+    if (body.data?.deployment === 'docker') expect(body.data?.openers).toEqual([])
+  })
+
+  test('UC-DIR-06 (API): POST /:id/open —— 未知目录 404、非 JSON 415、目录不在磁盘上 410', async ({
+    request,
+  }) => {
+    const unknown = await request.post(`/api/directories/${randomUUID()}/open`, {
+      data: { opener: 'vscode' },
+    })
+    expect(unknown.status()).toBe(404)
+
+    // 路由要求 JSON：表单编码的请求被拒，不当成空体去起进程
+    const form = await request.post(`/api/directories/${listDirId}/open`, {
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      data: 'opener=vscode',
+    })
+    expect(form.status()).toBe(415)
+
+    // 种子目录只登记、磁盘上没有 → 如实说，不去起任何打开器
+    const gone = await request.post(`/api/directories/${listDirId}/open`, {
+      data: { opener: 'vscode' },
+    })
+    expect(gone.status()).toBe(410)
+    expect(((await gone.json()) as { code?: string; detail?: string }).code).toBe(
+      'directory_missing',
+    )
+  })
+
+  test('UC-DIR-06 (UI): 行里的打开钮 → 菜单 →「用 X 打开」只 POST 目录 id 与打开器', async ({
+    page,
+  }) => {
+    await page.route('**/api/directories/openers', (route) => route.fulfill({ json: OPENERS_STUB }))
+    const opens: Array<{ url: string; body: unknown }> = []
+    await page.route('**/api/directories/*/open', async (route) => {
+      opens.push({ url: route.request().url(), body: route.request().postDataJSON() })
+      await route.fulfill({
+        json: { success: true, data: { opened: true, opener: 'vscode', path: '/e2e/anywhere' } },
+      })
+    })
+
+    await openDirectoriesTab(page)
+    // 可访问名带目录名：表里一行一个按钮，屏幕阅读器分得清
+    const trigger = page.getByRole('button', { name: `打开目录「${LIST_NAME}」` })
+    await expect(trigger).toBeVisible({ timeout: 15_000 })
+
+    await trigger.click()
+    const menu = page.getByTestId('dir-open-menu')
+    await expect(menu.getByRole('menuitem')).toHaveText([
+      '用 Visual Studio Code 打开',
+      '在访达中打开',
+    ])
+    await menu.getByRole('menuitem', { name: '用 Visual Studio Code 打开' }).click()
+    await expect(menu).toHaveCount(0)
+    await expect.poll(() => opens.length).toBe(1)
+    expect(opens[0]!.url.endsWith(`/api/directories/${listDirId}/open`)).toBe(true)
+    // 路径不经过浏览器：请求体里只有打开器
+    expect(opens[0]!.body).toEqual({ opener: 'vscode' })
+  })
+
+  test('UC-DIR-06 (UI): 网关没有任何可用打开器（Docker / 无桌面）→ 行里不出打开钮', async ({
+    page,
+  }) => {
+    await page.route('**/api/directories/openers', (route) =>
+      route.fulfill({
+        json: { success: true, data: { deployment: 'docker', platform: 'linux', openers: [] } },
+      }),
+    )
+    const openersLoaded = page.waitForResponse((r) => r.url().endsWith('/api/directories/openers'))
+    await openDirectoriesTab(page)
+    await openersLoaded
+    // 清单回来了（空的），页面也静了——却一个按钮都没有
+    await page.waitForLoadState('networkidle')
+    await expect(row(page, LIST_NAME)).toBeVisible()
+    await expect(page.getByTestId('dir-open-trigger')).toHaveCount(0)
   })
 })
