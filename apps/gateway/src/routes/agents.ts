@@ -120,7 +120,65 @@ interface AgentFlowReference {
   flowName: string
   /** The canvas node instance ids referencing this agent. */
   nodeIds: string[]
+  /** 节点在画布上的名字（与 nodeIds 同序；没有 label 时回落 id）——删除确认框直接给人看。 */
+  nodeLabels: string[]
 }
+
+/** 扫描所有仍引用该 agent 的流程（LIKE 预筛 + 应用层精确判定）；出错返回 null（调用方回 502）。 */
+async function scanAgentReferences(id: string): Promise<AgentFlowReference[] | null> {
+  let flowRows: Awaited<ReturnType<typeof listFlowsContainingText>>
+  try {
+    // A cheap SQL LIKE prefilter narrows the scan to flows whose JSONB actually
+    // contains the id（引用必含 id 字面量）；精确判定仍在应用层做。
+    flowRows = await listFlowsContainingText(id)
+  } catch (err) {
+    log.error('agent reference scan failed', { id, error: String(err) })
+    return null
+  }
+
+  const references: AgentFlowReference[] = []
+  for (const f of flowRows) {
+    const nodeIds = findAgentReferences(f.flow_data, id)
+    if (nodeIds.length === 0) continue
+    const nodes = Array.isArray((f.flow_data as { nodes?: unknown })?.nodes)
+      ? ((f.flow_data as { nodes: unknown[] }).nodes as Array<{
+          id?: unknown
+          data?: { label?: unknown }
+        }>)
+      : []
+    const labelById = new Map<string, string>()
+    for (const n of nodes) {
+      if (typeof n.id === 'string' && typeof n.data?.label === 'string' && n.data.label) {
+        labelById.set(n.id, n.data.label)
+      }
+    }
+    references.push({
+      flowId: f.id,
+      flowName: f.name,
+      nodeIds,
+      nodeLabels: nodeIds.map((nid) => labelById.get(nid) ?? nid),
+    })
+  }
+  return references
+}
+
+/**
+ * GET /api/v1/agents/:id/references — 删除前的预检：哪些流程还在引用这个 agent。
+ *
+ * 形状与 DELETE 被 409 拦下时的 `references` 相同（单源 `scanAgentReferences`），
+ * 控制台的删除确认框据此在用户点「确认删除」之前就把「被哪些工作流引用」摆出来。
+ */
+agentsRoutes.get('/:id/references', async (c) => {
+  const id = c.req.param('id')
+  if (!UUID_RE.test(id)) {
+    return fail(c, 400, 'invalid agent id', { id })
+  }
+  const references = await scanAgentReferences(id)
+  if (references === null) {
+    return fail(c, 502, 'agent reference scan failed')
+  }
+  return ok(c, { references })
+})
 
 /**
  * DELETE /api/v1/agents/:id — delete an agent, blocked while any flow still
@@ -141,22 +199,9 @@ agentsRoutes.delete('/:id', async (c) => {
     return fail(c, 400, 'invalid agent id', { id })
   }
 
-  // A cheap SQL LIKE prefilter narrows the scan to flows whose JSONB actually
-  // contains the id（引用必含 id 字面量）；精确判定仍在应用层做。
-  let flowRows: Awaited<ReturnType<typeof listFlowsContainingText>>
-  try {
-    flowRows = await listFlowsContainingText(id)
-  } catch (err) {
-    log.error('agent delete: flows scan failed', { id, error: String(err) })
+  const references = await scanAgentReferences(id)
+  if (references === null) {
     return fail(c, 502, 'agent delete reference scan failed')
-  }
-
-  const references: AgentFlowReference[] = []
-  for (const f of flowRows) {
-    const nodeIds = findAgentReferences(f.flow_data, id)
-    if (nodeIds.length > 0) {
-      references.push({ flowId: f.id, flowName: f.name, nodeIds })
-    }
   }
 
   if (references.length > 0) {

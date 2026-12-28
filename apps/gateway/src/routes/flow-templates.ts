@@ -42,16 +42,30 @@ const log = createLogger({ svc: 'gateway:flow-templates' })
 interface MemberSummary {
   personaName: string | null
   nodeId: string
+  /** 节点在画布上的名字（data.label）：确认步的主文案，nodeId 退为悬停细节（挑刺客户第 2 轮）。 */
+  nodeLabel: string | null
   available: boolean
   division: string | null
 }
 
-function memberSummaries(refs: AgentRef[], entriesByName: Map<string, { division: string }>): MemberSummary[] {
+function memberSummaries(
+  refs: AgentRef[],
+  entriesByName: Map<string, { division: string }>,
+  flowData: { nodes: Record<string, unknown>[] },
+): MemberSummary[] {
+  const labelByNodeId = new Map<string, string>()
+  for (const n of flowData.nodes) {
+    const data = n.data as Record<string, unknown> | undefined
+    if (typeof n.id === 'string' && typeof data?.label === 'string' && data.label) {
+      labelByNodeId.set(n.id, data.label)
+    }
+  }
   return refs.map((r) => {
     const hit = r.personaName ? entriesByName.get(r.personaName) : undefined
     return {
       personaName: r.personaName,
       nodeId: r.nodeId,
+      nodeLabel: labelByNodeId.get(r.nodeId) ?? null,
       available: !!hit,
       division: hit?.division ?? null,
     }
@@ -86,7 +100,7 @@ flowTemplateRoutes.get('/', async (c) => {
       category: t.category,
       source: t.source,
       nodeCount: t.flowData.nodes.length,
-      agentRefs: memberSummaries(t.agentRefs, entriesByName),
+      agentRefs: memberSummaries(t.agentRefs, entriesByName, t.flowData),
       // 结构预览：拓扑分层（同层并行）—— 确认步骤链渲染的数据源
       layers: templateLayers(t.flowData, t.agentRefs),
       // 参数化（方案 G）：完整投影 {name, defaultValue} —— 缺省值在表单

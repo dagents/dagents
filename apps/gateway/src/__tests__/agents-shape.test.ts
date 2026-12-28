@@ -406,3 +406,83 @@ describe('PATCH /api/v1/agents/:id — skills（本地技能导入）', () => {
     expect(body.data.agent.skills).toEqual([])
   })
 })
+
+/**
+ * 引用预检（挑刺客户第 2 轮）：`GET /agents/:id/references` 与 DELETE 被 409 拦下时的
+ * `references` 同形（单源 scanAgentReferences），并带节点在画布上的名字。
+ */
+describe('GET /api/v1/agents/:id/references — 删除前预检', () => {
+  const seededFlowIds: string[] = []
+  afterEach(async () => {
+    if (seededFlowIds.length === 0) return
+    await runQuery(`DELETE FROM flows WHERE id = ANY($1::uuid[])`, [seededFlowIds.splice(0)])
+  })
+
+  it('列出引用它的工作流 + 节点名；没被引用回空数组；坏 id 400', async () => {
+    const { agentId } = await seedAgent()
+    const other = await seedAgent({ name: '没被引用的' })
+    const flowId = randomUUID()
+    seededFlowIds.push(flowId)
+    await runQuery(
+      `INSERT INTO flows (id, name, description, flow_data, status)
+       VALUES ($1::uuid, 'refs-test-flow', '', $2::jsonb, 'draft')`,
+      [
+        flowId,
+        JSON.stringify({
+          nodes: [
+            { id: 'start_0', type: 'flowNode', data: { name: 'startAgentflow', label: '开始' } },
+            {
+              id: 'n1',
+              type: 'flowNode',
+              data: { name: 'platformAgentAgentflow', label: '调研取证', agentId },
+            },
+          ],
+          edges: [],
+        }),
+      ],
+    )
+
+    const res = await app.request(`/api/v1/agents/${agentId}/references`)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as {
+      data: { references: Array<Record<string, unknown>> }
+    }
+    expect(body.data.references).toEqual([
+      { flowId, flowName: 'refs-test-flow', nodeIds: ['n1'], nodeLabels: ['调研取证'] },
+    ])
+
+    const none = await app.request(`/api/v1/agents/${other.agentId}/references`)
+    expect(none.status).toBe(200)
+    expect(((await none.json()) as { data: { references: unknown[] } }).data.references).toEqual([])
+
+    const bad = await app.request('/api/v1/agents/not-a-uuid/references')
+    expect(bad.status).toBe(400)
+  })
+
+  it('DELETE 被引用时 409 的 references 也带节点名', async () => {
+    const { agentId } = await seedAgent()
+    const flowId = randomUUID()
+    seededFlowIds.push(flowId)
+    await runQuery(
+      `INSERT INTO flows (id, name, description, flow_data, status)
+       VALUES ($1::uuid, 'refs-test-flow-2', '', $2::jsonb, 'draft')`,
+      [
+        flowId,
+        JSON.stringify({
+          nodes: [
+            {
+              id: 'n9',
+              type: 'flowNode',
+              data: { name: 'platformAgentAgentflow', label: '核查员', agentId },
+            },
+          ],
+          edges: [],
+        }),
+      ],
+    )
+    const res = await app.request(`/api/v1/agents/${agentId}`, { method: 'DELETE' })
+    expect(res.status).toBe(409)
+    const body = (await res.json()) as { references: Array<Record<string, unknown>> }
+    expect(body.references[0]).toMatchObject({ nodeIds: ['n9'], nodeLabels: ['核查员'] })
+  })
+})

@@ -91,18 +91,25 @@ export async function getUsageByFlow(days: number): Promise<Array<{
   flowName: string | null
   cost: number
   tokens: number
+  /** 记账条数与最近一次用量时间（挑刺客户第 2 轮：已删流程的账单此前只剩一个名字都没有的行）。 */
+  events: number
+  lastUsedAt: string | null
 }>> {
   const { records } = await runQuery<{
     flowId: string
     flowName: string | null
     cost: number
     tokens: number
+    events: number
+    lastUsedAt: string | null
   }>(
     `SELECT
        u.flow_id AS "flowId",
        f.name AS "flowName",
        COALESCE(SUM(u.cost), 0)::float8 AS cost,
-       COALESCE(SUM(${TOKENS_SQL}), 0)::float8 AS tokens
+       COALESCE(SUM(${TOKENS_SQL}), 0)::float8 AS tokens,
+       COUNT(*)::int AS events,
+       MAX(u.created_at) AS "lastUsedAt"
      FROM usage_events u
      LEFT JOIN flows f ON f.id::text = u.flow_id
      WHERE u.created_at >= NOW() - ($1::int * INTERVAL '1 day')
