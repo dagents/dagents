@@ -1,0 +1,56 @@
+/* usage-tab.css —— 设置 → 用量与成本（usage-tab.tsx 专属，2026-12-28）。
+   页头与「按工作流」表的专属样式：此前是一堆内联 style，手机上页头被挤成
+   一根竖条（标题逐字折行）、已删除流程一行一个铺满整屏。 */
+
+/* 页头：窄屏时标题块与窗口切换 / 刷新各占一行（.row-between 本身不换行） */
+.usage-head {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: var(--space-3);
+}
+.usage-head-main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.usage-head-title {
+  font-size: var(--text-lg);
+}
+.usage-head-sub {
+  font-size: var(--text-sm);
+}
+.usage-head-controls {
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (max-width: 640px) {
+  .usage-head-main {
+    flex-basis: 100%;
+  }
+}
+
+/* 「按工作流」表 */
+.usage-flow-table {
+  width: 100%;
+}
+.usage-col-name {
+  width: 40%;
+}
+.usage-col-last {
+  color: var(--meta);
+  white-space: nowrap;
+}
+.usage-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.usage-deleted-hint {
+  font-size: var(--text-xs);
+  margin-top: 2px;
+}
+.usage-empty-cell {
+  padding: var(--space-12);
+}
+.usage-fold-cell {
+  padding-top: var(--space-3);
+}

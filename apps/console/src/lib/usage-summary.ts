@@ -30,6 +30,81 @@ export interface UsageByFlow {
   flowName?: string | null
   cost: number
   tokens: number
+  /** 记账条数与最近一次用量时间（旧网关不回这两个字段）。 */
+  events?: number
+  lastUsedAt?: string | null
+}
+
+/** 「按 Flow」表的展示行：活流程一行一个，已删除流程聚合成一行。 */
+export interface UsageFlowRow {
+  key: string
+  name: string | null
+  /** 聚合的已删除流程条数（0 = 活流程）。 */
+  deletedCount: number
+  cost: number
+  tokens: number
+  events: number
+  lastUsedAt: string | null
+}
+
+/** 「按 Flow」表超过这么多行先折叠（挑刺客户第 2 轮：清理过运行记录的库上曾退化成 307 行「（已删除）」）。 */
+export const USAGE_FLOW_ROWS_FOLD = 20
+
+/**
+ * 把网关的 byFlow 行整理成展示行（纯函数）：
+ * - 已删除流程（flowName 为 null）的每一行都叫「（已删除）」，逐行渲染既认不出
+ *   也没法追溯 —— 聚合成一行「已删除的 N 个流程」，成本 / token / 条数相加、
+ *   取最近一次用量时间；
+ * - 其余按成本降序（聚合行也参与排序，贵就排前面）。
+ */
+export function usageFlowRows(byFlow: UsageByFlow[]): UsageFlowRow[] {
+  const rows: UsageFlowRow[] = []
+  const deleted = { count: 0, cost: 0, tokens: 0, events: 0, lastUsedAt: null as string | null }
+  for (const f of byFlow) {
+    const lastUsedAt = f.lastUsedAt ?? null
+    if (f.flowName) {
+      rows.push({
+        key: f.flowId ?? f.flowName,
+        name: f.flowName,
+        deletedCount: 0,
+        cost: f.cost,
+        tokens: f.tokens,
+        events: f.events ?? 0,
+        lastUsedAt,
+      })
+      continue
+    }
+    deleted.count += 1
+    deleted.cost += f.cost
+    deleted.tokens += f.tokens
+    deleted.events += f.events ?? 0
+    if (lastUsedAt && (!deleted.lastUsedAt || lastUsedAt > deleted.lastUsedAt)) {
+      deleted.lastUsedAt = lastUsedAt
+    }
+  }
+  if (deleted.count > 0) {
+    rows.push({
+      key: '__deleted__',
+      name: null,
+      deletedCount: deleted.count,
+      cost: deleted.cost,
+      tokens: deleted.tokens,
+      events: deleted.events,
+      lastUsedAt: deleted.lastUsedAt,
+    })
+  }
+  return rows.sort((a, b) => b.cost - a.cost)
+}
+
+/** 用量时间的日期部分（ISO → YYYY-MM-DD）；没有时间给「—」。 */
+export function formatUsageDate(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
 }
 
 /** `GET /api/v1/usage/summary` 的 data 形状。 */

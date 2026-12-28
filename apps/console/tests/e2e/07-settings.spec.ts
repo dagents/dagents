@@ -197,10 +197,12 @@ test.describe('Settings module (UC-SET-01 ~ 06)', () => {
     await expect(section.getByText('Token 用量', { exact: true })).toBeVisible({ timeout: 15_000 })
     await expect(section.getByText('未计价 Token', { exact: true })).toBeVisible({ timeout: 15_000 })
 
-    // 两个维度区块：按天 / 按 Flow（「按 Agent」2026-11-30 随对话路径下线 ——
+    // 两个维度区块：按天 / 按工作流（「按 Agent」2026-11-30 随对话路径下线 ——
     // usage_events.agent_id 只有已移除的对话路径写过，该表对新数据永远为空）。
     await expect(section.getByText('按天成本', { exact: true })).toBeVisible({ timeout: 15_000 })
-    await expect(section.getByText('按 Flow', { exact: true })).toBeVisible({ timeout: 15_000 })
+    await expect(section.getByText('按工作流', { exact: true })).toBeVisible({ timeout: 15_000 })
+    // 列头带「最近用量」（2026-12-28：已删除的工作流聚合为一行，每行带最近一次用量日期）
+    await expect(section.getByRole('columnheader', { name: '最近用量' })).toBeVisible()
     await expect(section.getByText('按 Agent', { exact: true })).toHaveCount(0)
     await expect(section.getByText('工作流运行的终态记账条数')).toBeVisible()
   })

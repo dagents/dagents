@@ -102,7 +102,6 @@ export const settings: Record<string, string> = {
   '工作流运行的终态记账条数': 'Terminal-state billing entries for workflow runs',
   '按天成本': 'Cost by day',
   '{n} 天窗口': '{n}-day window',
-  '（已删除）': '(deleted)',
   // 站外通知（设置 → 通知：状态面 + 保存表单，2026-12-26 起配置存数据库、环境变量兜底）
   '站外通知': 'Outbound notifications',
   '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。':
@@ -122,8 +121,14 @@ export const settings: Record<string, string> = {
   '测试事件已送达': 'Test event delivered',
   '测试事件投递失败——查看网关日志': 'Test event delivery failed — check the gateway log',
   '尚未配置站外通知地址': 'No outbound webhook URL configured yet',
-  '按 Flow': 'By flow',
+  '按工作流': 'By workflow',
   '工作流 run 的执行用量': 'Workflow-run execution usage',
+  '最近用量': 'Last used',
+  '已删除的 {n} 个流程': '{n} deleted workflows',
+  '流程删除后账单不再带名字，这里合并显示；想留名字就先别删流程。':
+    'Deleting a workflow strips its name from the bill, so these are merged here; keep the workflow if you want the name to stay.',
+  '显示全部 {n} 行': 'Show all {n} rows',
+  '只显示前 {n} 行': 'Show only the first {n} rows',
   'Token': 'Tokens',
   '窗口内没有工作流用量。': 'No workflow usage in this window.',
   '成本 = 实测 token × 模型单价。本地 CLI 的用量优先取 CLI 上报的厂商金额，其余按内置参考价（可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。':

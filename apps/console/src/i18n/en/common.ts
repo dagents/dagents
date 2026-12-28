@@ -30,7 +30,6 @@ export const common: Record<string, string> = {
   '智能体': 'Agents',
   '主导航': 'Main navigation',
   // 英文源串：用量表「Flow」列头（zh.ts 把它映射回「工作流」）
-  Flow: 'Flow',
 
   // ── 通用状态与动作 ──
   '刚刚': 'now',
