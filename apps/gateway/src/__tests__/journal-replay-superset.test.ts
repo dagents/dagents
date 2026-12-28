@@ -76,6 +76,13 @@ describe('AC-R7-1：kill 后 journal 回放 ⊇ 已收前缀（逐字节一致�
     tap.nodeStart({ nodeId: 'n1', nodeName: 'LLM 1', ordinal: 0 })
     tap.delta({ nodeId: 'n1', nodeName: 'LLM 1' }, { type: 'text', text: '部分输出' })
     tap.delta({ nodeId: 'n1', nodeName: 'LLM 1' }, { type: 'text', text: '（尚未收尾）' })
+    // 订阅者确实收到这三帧再「kill」：结构帧 write-through 是落库之后才 deliver，
+    // 落库耗时随机器负载浮动——此前固定等 50ms，CI 满载时只收到 2 帧就断言
+    //（≥ 3）红过一次；改为等到收齐（上限 5s）。
+    const deadline = Date.now() + 5_000
+    while (received.length < 3 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 10))
+    }
     // 「kill」：nodeEnd 永不发出（在途边界帧的任意时机模型）、进程死亡
     // = 停止发射；close 把 delta 微批尾部落库（write-behind 尾部兑现）。
     writer.close()
