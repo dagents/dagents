@@ -25,7 +25,8 @@ import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
 import { Icon } from '@/components/icon'
 import { pickDirectory, createDirectory, directoryOptionLabel } from '@/lib/directories'
-import { fetchRunNodeSpans, type RunNodeSpan } from '@/lib/node-spans'
+import { fetchRunNodeSpans, runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
+import { formatDuration } from '@/lib/format'
 import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
 import type { DeliverableItem } from '@dagents/contracts'
 import { usePolling } from '@/lib/use-polling'
@@ -159,6 +160,8 @@ export function CanvasKitPage({
     options: string[]
   } | null>(null)
   const [runSummary, setRunSummary] = useState<string | null>(null)
+  // 信封里的 runs.duration_ms（终态才有）：顶栏摘要与结果面板的耗时同一个数
+  const [runDurationMs, setRunDurationMs] = useState<number | null>(null)
   // 画布直跑的旁观目标（handleRun 成功后置位）：runId + 起跑时刻。
   // 轮询循环本身走 usePolling（700ms + 可见性暂停），这里只持有目标。
   const [watch, setWatch] = useState<{ runId: string; startedAt: number } | null>(null)
@@ -416,6 +419,7 @@ export function CanvasKitPage({
       hasRunning: boolean
       hasSpans: boolean
       spans: RunNodeSpan[]
+      runDurationMs: number | null
     }> => {
       const r = await fetchRunNodeSpans(runId)
       // !ok（含 404 = 尚未落库）→ 下轮再试；轮询失败静默，最终状态以
@@ -427,8 +431,10 @@ export function CanvasKitPage({
           hasRunning: false,
           hasSpans: false,
           spans: [],
+          runDurationMs: null,
         }
       }
+      setRunDurationMs(r.runDurationMs ?? null)
       applySpans(r.spans)
       setLatestSpans(r.spans)
       setDeliverables(r.deliverables)
@@ -444,6 +450,7 @@ export function CanvasKitPage({
         hasRunning: r.spans.some((sp) => (sp.status ?? '') === 'running'),
         hasSpans: r.spans.length > 0,
         spans: r.spans,
+        runDurationMs: r.runDurationMs ?? null,
       }
     },
     [applySpans],
@@ -538,15 +545,19 @@ export function CanvasKitPage({
     // 「已中断（可恢复）」（有 resumable 亮「从此处继续」，AC-R1-6）；
     // user → 「已停止」中性态（非失败红）。
     if (isTerminalRunStatus(runStatus)) {
-      await fetchSpans(watch.runId) // 收尾定格：终态徽章齐全
-      const duration = ((Date.now() - watch.startedAt) / 1000).toFixed(1)
+      // 收尾定格：终态徽章齐全。耗时取这一轮信封（见下）——与结果面板、运行页
+      // 同一个数（2026-12-28：此前顶栏用浏览器墙钟，含轮询延迟，和面板对不上）。
+      const settled = await fetchSpans(watch.runId)
+      const ms = runDurationMsOf(settled.spans, settled.runDurationMs)
+      const duration = ms != null ? formatDuration(ms) : null
+      const withDuration = (text: string): string => (duration ? `${text} · ${duration}` : text)
       if (runStatus === 'completed') {
         setRunState('done')
-        setRunSummary(t('运行完成 · {n}s', { n: duration }))
-        toast.show(t('运行完成 · {n}s', { n: duration }), 'success', 4000)
+        setRunSummary(withDuration(t('运行完成')))
+        toast.show(withDuration(t('运行完成')), 'success', 4000)
       } else if (runStatus === 'cancelled') {
         setRunState('stopped')
-        setRunSummary(t('已取消 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('已取消')))
       } else if (runStatus === 'stopped') {
         setRunState('stopped')
         if (stopReason === 'interrupted') {
@@ -554,21 +565,21 @@ export function CanvasKitPage({
           // 置 resumeInfo）；无 checkpoint 只显示「已中断」不渲染入口（AC-R1-6）。
           void refreshCheckpointState(watch.runId).then(() => {
             setRunSummary(
-              t(resumeInfoRef.current ? '已中断（可恢复）' : '已中断') + ` · ${duration}s`,
+              withDuration(t(resumeInfoRef.current ? '已中断（可恢复）' : '已中断')),
             )
           })
           return false
         }
-        setRunSummary(t('已停止 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('已停止')))
       } else if (runStatus === 'partial_success') {
         setRunState('done')
-        setRunSummary(t('部分成功 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('部分成功')))
       } else if (runStatus === 'budget_exceeded') {
         setRunState('failed')
-        setRunSummary(t('预算停机 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('预算停机')))
       } else {
         setRunState('failed')
-        setRunSummary(t('运行失败 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('运行失败')))
         toast.error(t('运行失败 — 详见「运行结果」面板中红色节点'), 6000)
       }
       return false
@@ -1354,6 +1365,7 @@ export function CanvasKitPage({
             <CanvasResultsPanel
               runState={runState}
               spans={latestSpans}
+              runDurationMs={runDurationMs}
               runError={runError}
               totalNodes={initialFlow.nodes.length}
               topoOrder={topoOrder}
@@ -1385,6 +1397,7 @@ export function CanvasKitPage({
       readOnly,
       runState,
       runSummary,
+      runDurationMs,
       handleRun,
       trial,
       trialActive,

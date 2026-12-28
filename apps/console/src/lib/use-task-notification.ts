@@ -104,6 +104,77 @@ export function canvasRunHref(flowId: string | undefined, runId: string): string
   return `/workflows/${encodeURIComponent(flowId)}/canvas?run=${encodeURIComponent(runId)}`
 }
 
+/* ── 通知正文里的流程名（2026-12-28 产品走查）────────────────────────────
+ * 「运行 a1b2c3d4 已完成」没人知道是哪个流程跑完了——正文写流程名：「周报生成 已完成」。
+ * run-updated 帧只带 flowId，名字按 flowId 读一次 `GET /api/workflows/:id`，小缓存
+ * （同一个流程的通知反复来，只问一次）。起跑帧先预热，终态帧到的时候多半已经在
+ * 缓存里，正文同步可得；真没等到（网关重启窗口 / 2 秒超时）退回 runId 短码——
+ * 名字是锦上添花，不能拖住更不能吃掉通知。 */
+const flowNames = new Map<string, string | null>()
+const flowNameLookups = new Map<string, Promise<string | null>>()
+const FLOW_NAME_TIMEOUT_MS = 2000
+
+/** 导出仅供单测清缓存。 */
+export function resetFlowNameCacheForTests(): void {
+  flowNames.clear()
+  flowNameLookups.clear()
+}
+
+/**
+ * flowId → 流程名。null = 没有名字可用：没带 flowId / 流程已删（404，缓存这个
+ * 结论，不再反复问）/ 这次读失败或超时（不缓存，下次再试）。
+ */
+export function lookupFlowName(flowId: string | undefined): Promise<string | null> {
+  if (!flowId) return Promise.resolve(null)
+  const cached = flowNames.get(flowId)
+  if (cached !== undefined) return Promise.resolve(cached)
+  const inflight = flowNameLookups.get(flowId)
+  if (inflight) return inflight
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), FLOW_NAME_TIMEOUT_MS)
+  const lookup = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch(`/api/workflows/${encodeURIComponent(flowId)}`, {
+        signal: controller.signal,
+      })
+      if (res.status === 404) {
+        flowNames.set(flowId, null)
+        return null
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = (await res.json()) as { data?: { flow?: { name?: unknown } } }
+      const raw = json.data?.flow?.name
+      const name = typeof raw === 'string' && raw ? raw : null
+      flowNames.set(flowId, name)
+      return name
+    } catch {
+      return null // 读不到不缓存：下次再试
+    } finally {
+      clearTimeout(timer)
+      flowNameLookups.delete(flowId)
+    }
+  })()
+  flowNameLookups.set(flowId, lookup)
+  return lookup
+}
+
+/**
+ * 通知正文：名字已经在缓存里（或没带 flowId）→ 同步返回字符串；否则先预热
+ * 缓存并返回一个 Promise（查到用名字，查不到退回 runId 短码）。
+ */
+function notificationBody(
+  flowId: string | undefined,
+  runId: string,
+  named: (name: string) => string,
+  byRunId: (shortId: string) => string,
+): string | Promise<string> {
+  const fallback = (): string => byRunId(runId.slice(0, 8))
+  if (!flowId) return fallback()
+  const cached = flowNames.get(flowId)
+  if (cached !== undefined) return cached ? named(cached) : fallback()
+  return lookupFlowName(flowId).then((name) => (name ? named(name) : fallback()))
+}
+
 export interface UseTaskNotificationResult {
   /**
    * run-updated 帧的通知入口（R9b，design-sharp §2.2 console 侧第 2 条）：
@@ -215,21 +286,34 @@ export function useTaskNotification(): UseTaskNotificationResult {
       // 等待输入（案例盈利轮 R3）：挂起的 run 要有人应答才会继续——无人值守
       // 的交付停在这里就是漏发。claim 键与终态分开：同一个 run 之后到终态
       // 还要再通知一次。
+      // 名字预热：起跑帧 / 终态帧先到先问，后面要用的时候多半已经在缓存里
+      if (frame.flowId) void lookupFlowName(frame.flowId)
+
       if (frame.status === 'awaiting_input') {
         const awaitingClaim = sharedRunNotifyClaim()
         if (awaitingClaim && !awaitingClaim.claim(`${frame.runId}:awaiting`)) return
         if (!shouldNotify) return
-        const body = t('运行 {id} 等待输入', { id: frame.runId.slice(0, 8) })
-        if (settings.desktopEnabled) {
-          showDesktop(
-            t('⏸ 工作流等待输入'),
-            body,
-            'dagents-task-awaiting',
-            canvasRunHref(frame.flowId, frame.runId),
-          )
-        }
+        // 声音同步响；文字（toast / 桌面通知）可能要等一次名字查询（有上限）
         if (settings.soundEnabled) playErrorSound()
-        toast.warning(body, 8000)
+        const body = notificationBody(
+          frame.flowId,
+          frame.runId,
+          (name) => t('「{name}」等待输入', { name }),
+          (id) => t('运行 {id} 等待输入', { id }),
+        )
+        const showAwaiting = (text: string): void => {
+          if (settings.desktopEnabled) {
+            showDesktop(
+              t('⏸ 工作流等待输入'),
+              text,
+              'dagents-task-awaiting',
+              canvasRunHref(frame.flowId, frame.runId),
+            )
+          }
+          toast.warning(text, 8000)
+        }
+        if (typeof body === 'string') showAwaiting(body)
+        else void body.then(showAwaiting)
         return
       }
 
@@ -258,16 +342,26 @@ export function useTaskNotification(): UseTaskNotificationResult {
         cancelled: '已取消',
         failed: '失败',
       }
-      const body = t('运行 {id} {label}', { id: frame.runId.slice(0, 8), label: t(statusLabel[frame.status] ?? frame.status) })
-      if (settings.desktopEnabled) {
-        showDesktop(title, body, 'dagents-task-done', canvasRunHref(frame.flowId, frame.runId))
-      }
+      const label = t(statusLabel[frame.status] ?? frame.status)
+      const body = notificationBody(
+        frame.flowId,
+        frame.runId,
+        (name) => t('「{name}」{label}', { name, label }),
+        (id) => t('运行 {id} {label}', { id, label }),
+      )
       if (settings.soundEnabled) {
         if (ok) playSuccessSound()
         else playErrorSound()
       }
-      if (ok) toast.success(body, { duration: 5000 })
-      else toast.error(body, 6000)
+      const showDone = (text: string): void => {
+        if (settings.desktopEnabled) {
+          showDesktop(title, text, 'dagents-task-done', canvasRunHref(frame.flowId, frame.runId))
+        }
+        if (ok) toast.success(text, { duration: 5000 })
+        else toast.error(text, 6000)
+      }
+      if (typeof body === 'string') showDone(body)
+      else void body.then(showDone)
     },
     [showDesktop, toast, t],
   )

@@ -40,7 +40,8 @@ import { StickyNoteView } from './kit/StickyNoteView'
 import { EMPTY_RUN_STATE, RunStateProvider, type NodeRunStatus, type RunState } from './kit/run-state'
 import { INPUT_HANDLE_ID, type CanvasDocument, type FlowNodeData, type StickyNoteData } from './model/flow-document'
 import { normalizeDocument, serializeDocument } from './model/normalize'
-import { getSpec, type NodeSpec } from './registry/node-spec'
+import { getSpec, knownNodeTypeLabel, nodeTypeLabel, type NodeSpec } from './registry/node-spec'
+import { useI18n } from '@/i18n'
 import { connectionAllowed } from './kit/connection-rules'
 import { PALETTE_DND_TYPE, Palette } from './palette/Palette'
 import { InspectorPanel } from './inspector/InspectorPanel'
@@ -105,7 +106,12 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
   { initialFlow, readOnly = false, onSaveRequest, onLayoutPersist, header },
   ref,
 ) {
-  const initialDoc = useMemo<CanvasDocument>(() => normalizeDocument(initialFlow), [initialFlow])
+  const { t } = useI18n()
+  // 没有 label 的存量节点：缺省名 = 类型的界面名（展示名单源，与面板同一个名字）
+  const initialDoc = useMemo<CanvasDocument>(
+    () => normalizeDocument(initialFlow, (name) => t(knownNodeTypeLabel(name) ?? '')),
+    [initialFlow, t],
+  )
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowRFNode>(initialDoc.nodes as FlowRFNode[])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>(initialDoc.edges as Edge[])
   const [dirty, setDirty] = useState(false)
@@ -265,8 +271,10 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
     (specName: string, position: { x: number; y: number }, opts?: { markDirty?: boolean }): string => {
       const spec = getSpec(specName)
       const id = nextId(specName)
+      // 缺省名 = 类型的界面名（展示名单源 nodeTypeLabel，与面板 / 模板预览同一个名字；
+      // 2026-12-28 此前是注册表英文 label）。落盘的是创建那一刻的语言，之后是用户自己的名字。
       const data: FlowNodeData = spec
-        ? { name: specName, label: spec.label, ...structuredClone(spec.defaultData) }
+        ? { name: specName, label: t(nodeTypeLabel(specName)), ...structuredClone(spec.defaultData) }
         : { name: specName, label: specName }
       setNodes((ns) => [
         ...ns,
@@ -277,7 +285,7 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
     },
     // nextId 读 nodes 快照 —— 通过 setNodes 函数式更新内部推导，避免依赖漂移
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [nodes, setNodes],
+    [nodes, setNodes, t],
   )
 
   const addStickyNote = useCallback(

@@ -7,7 +7,13 @@
 import { useMemo, useState } from 'react'
 import { useI18n } from '@/i18n'
 import { NodeIcon } from '../registry/icons'
-import { nodeDescription, specGroups, type NodeSpec } from '../registry/node-spec'
+import {
+  nodeCategoryLabel,
+  nodeDescription,
+  nodeTypeLabel,
+  specGroups,
+  type NodeSpec,
+} from '../registry/node-spec'
 
 export const PALETTE_DND_TYPE = 'application/x-dagents-node'
 
@@ -32,6 +38,9 @@ export function Palette({
             !q ||
             s.label.toLowerCase().includes(q) ||
             s.name.toLowerCase().includes(q) ||
+            // 类型名按界面文案检索（中文键 + 当前语言译文都算命中）
+            nodeTypeLabel(s.name).toLowerCase().includes(q) ||
+            t(nodeTypeLabel(s.name)).toLowerCase().includes(q) ||
             // 说明按界面文案检索（中文键 + 当前语言译文都算命中）
             (nodeDescription(s) ?? '').toLowerCase().includes(q) ||
             t(nodeDescription(s) ?? '').toLowerCase().includes(q),
@@ -68,14 +77,16 @@ export function Palette({
           <div className="fc-palette-groups">
             {groups.map((g) => (
               <div key={g.key} className="fc-palette-group">
-                <div className="fc-palette-group-title">{g.label}</div>
+                <div className="fc-palette-group-title">
+                  {g.key === 'canvas' ? g.label : t(nodeCategoryLabel(g.key))}
+                </div>
                 {g.specs.map((s) => (
                   <button
                     key={s.name}
                     type="button"
                     className="fc-palette-item"
                     draggable
-                    title={nodeDescription(s) ? t(nodeDescription(s)!) : s.label}
+                    title={nodeDescription(s) ? t(nodeDescription(s)!) : t(nodeTypeLabel(s.name))}
                     onDragStart={(e) => {
                       e.dataTransfer.setData(PALETTE_DND_TYPE, s.name)
                       e.dataTransfer.effectAllowed = 'move'
@@ -85,7 +96,7 @@ export function Palette({
                     <span className="fc-palette-item-icon" style={{ color: s.color }}>
                       <NodeIcon icon={s.icon} size={15} />
                     </span>
-                    <span className="fc-palette-item-label">{s.label}</span>
+                    <span className="fc-palette-item-label">{t(nodeTypeLabel(s.name))}</span>
                   </button>
                 ))}
                 {g.key === 'canvas' && (

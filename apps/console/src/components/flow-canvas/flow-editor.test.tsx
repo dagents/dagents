@@ -33,8 +33,9 @@ describe('FlowEditor', () => {
   it('渲染存量 flow 的节点（normalize → NodeView），含 label 解析', async () => {
     render(<FlowEditor initialFlow={generatedFlow} />)
     expect(await screen.findByText('总结一下')).toBeInTheDocument()
-    expect(screen.getByText('Start')).toBeInTheDocument()
-    expect(screen.getByText('Direct Reply')).toBeInTheDocument()
+    // 没有 label 的节点用类型的界面名（展示名单源，2026-12-28；缺省中文）
+    expect(screen.getByText('开始')).toBeInTheDocument()
+    expect(screen.getByText('直接回复')).toBeInTheDocument()
   })
 
   it('condition 节点渲染双分支锚点标签（True/False = sourceHandle 执行语义）', async () => {
@@ -71,8 +72,8 @@ describe('FlowEditor', () => {
     )
     // 两个节点都渲染（边 DOM 断言在 jsdom 不可靠 —— RF 依赖节点实测尺寸，
     // noop ResizeObserver 下边不挂载；边的形状契约由 model/normalize 测试钉）
-    expect(await screen.findByText('Start')).toBeInTheDocument()
-    expect(screen.getByText('Direct Reply')).toBeInTheDocument()
+    expect(await screen.findByText('开始')).toBeInTheDocument()
+    expect(screen.getByText('直接回复')).toBeInTheDocument()
   })
 
   it('未知节点渲染占位卡（不崩、显示类型名）', async () => {
@@ -101,7 +102,7 @@ describe('FlowEditor', () => {
     await screen.findByTestId('hdr')
     expect(seen.at(-1)?.isDirty).toBe(false)
     // 自动 seed
-    await waitFor(() => expect(screen.getByText('Start')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('开始')).toBeInTheDocument())
   })
 
   it('节点面板：FAB 展开后按 D8 保留集 9 类渲染', async () => {

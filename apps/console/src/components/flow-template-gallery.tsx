@@ -18,6 +18,7 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
+import { useModelReadiness } from '@/lib/use-model-readiness'
 import {
   FLOW_TEMPLATE_CATEGORIES,
   type FlowTemplateCategory,
@@ -27,6 +28,8 @@ import {
   flowTemplateCategoryLabel,
   instantiateFlowTemplate,
 } from '@/lib/flow-templates'
+import { nodeTypeLabelOfKind } from '@/components/flow-canvas/registry/node-spec'
+import { localizeTemplate } from '@/lib/builtin-template-i18n'
 import '@/styles/dialog.css'
 import '@/styles/agent-templates.css'
 import '@/styles/agent-library.css'
@@ -74,11 +77,17 @@ export function FlowTemplateGallery({
 }: FlowTemplateGalleryProps): React.ReactElement | null {
   const router = useRouter()
   const toast = useToast()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
 
   const [tab, setTab] = useState<FlowTemplateGalleryTab>('library')
   const [category, setCategory] = useState<FlowTemplateGalleryCategory>('all')
   const [templates, setTemplates] = useState<FlowTemplateSummary[]>([])
+  // 内置模板按界面语言换文案（2026-12-28）：英文界面里模板中心不再是整片中文；
+  // 用户自己存的模板与没翻的新模板原样
+  const shownTemplates = useMemo(
+    () => templates.map((tpl) => localizeTemplate(tpl, locale)),
+    [templates, locale],
+  )
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmTpl, setConfirmTpl] = useState<FlowTemplateSummary | null>(null)
@@ -91,6 +100,8 @@ export function FlowTemplateGallery({
   const [deleting, setDeleting] = useState<string | null>(null)
   // Two-step delete confirmation — the armed template id awaiting a second click.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  // 现在能不能跑模型（2026-12-28）：皆无时不再说「开箱即跑」，改成先去配
+  const readiness = useModelReadiness()
   // 加载请求序号：关闭 / 重新发起时递增，在途的旧响应作废 —— 否则关闭后才
   // 返回的「直达模板」会把确认步状态留在已关闭的对话框里。
   const loadSeq = useRef(0)
@@ -143,8 +154,9 @@ export function FlowTemplateGallery({
     setParamAnswers({})
   }, [confirmTpl])
   useEffect(() => {
-    setFlowName(confirmTpl?.name ?? '')
-  }, [confirmTpl])
+    // 缺省名 = 模板名（英文界面用英文模板名，2026-12-28）
+    setFlowName(confirmTpl ? localizeTemplate(confirmTpl, locale).name : '')
+  }, [confirmTpl, locale])
 
   useEffect(() => {
     if (!open) return
@@ -158,8 +170,14 @@ export function FlowTemplateGallery({
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose, submitting, confirmTpl])
 
-  const builtin = useMemo(() => templates.filter((x) => x.source === 'builtin'), [templates])
-  const userTemplates = useMemo(() => templates.filter((x) => x.source === 'user'), [templates])
+  const builtin = useMemo(
+    () => shownTemplates.filter((x) => x.source === 'builtin'),
+    [shownTemplates],
+  )
+  const userTemplates = useMemo(
+    () => shownTemplates.filter((x) => x.source === 'user'),
+    [shownTemplates],
+  )
   const categoryCounts = useMemo(() => {
     const counts = new Map<string, number>()
     for (const tpl of builtin) counts.set(tpl.category, (counts.get(tpl.category) ?? 0) + 1)
@@ -182,14 +200,16 @@ export function FlowTemplateGallery({
     setSubmitting(true)
     try {
       const result = await instantiateFlowTemplate(confirmTpl.id, {
-        flowName: flowName.trim() || confirmTpl.name,
+        flowName: flowName.trim() || localizeTemplate(confirmTpl, locale).name,
         answers: paramAnswers,
       })
       const degraded = result.members.filter((m) => m.degraded).length
       toast.success(
         degraded > 0
           ? t('工作流已创建；{n} 个节点未解析到人格，已降级为 LLM 节点', { n: degraded })
-          : t('工作流「{name}」已创建', { name: confirmTpl.name }),
+          : t('工作流「{name}」已创建', {
+              name: localizeTemplate(confirmTpl, locale).name,
+            }),
       )
       onClose()
       router.push(`/workflows/${result.flowId}/canvas?created=1`)
@@ -311,8 +331,12 @@ export function FlowTemplateGallery({
                   {confirmTpl.icon}
                 </span>
                 <div>
-                  <div className="alib-confirm-name">{confirmTpl.name}</div>
-                  <div className="alib-confirm-desc">{confirmTpl.description}</div>
+                  <div className="alib-confirm-name">
+                    {localizeTemplate(confirmTpl, locale).name}
+                  </div>
+                  <div className="alib-confirm-desc">
+                    {localizeTemplate(confirmTpl, locale).description}
+                  </div>
                 </div>
               </div>
               <label className="ftpl-name-row">
@@ -321,7 +345,7 @@ export function FlowTemplateGallery({
                   className="input ftpl-name-input"
                   value={flowName}
                   maxLength={128}
-                  placeholder={confirmTpl.name}
+                  placeholder={localizeTemplate(confirmTpl, locale).name}
                   onChange={(e) => setFlowName(e.target.value)}
                 />
               </label>
@@ -345,7 +369,7 @@ export function FlowTemplateGallery({
                               title={n.persona ?? undefined}
                               onClick={() => setExpandedNode((cur) => (cur === n.id ? null : n.id))}
                             >
-                              <span className="ftpl-node-kind">{n.kind}</span>
+                              <span className="ftpl-node-kind">{t(nodeTypeLabelOfKind(n.kind))}</span>
                               <span className="ftpl-node-label">{n.label}</span>
                               {n.prompt ? (
                                 <span className="ftpl-node-more" aria-hidden="true">
@@ -365,11 +389,22 @@ export function FlowTemplateGallery({
               )}
               <div className="alib-team-shape-hint">
                 {confirmTpl.agentRefs.length === 0
-                  ? t('纯 LLM 模板，零依赖开箱即跑。')
+                  ? t('纯 LLM 模板：不需要 Agent，用你配好的模型服务就能跑。')
                   : t(
                       '可解析的人格将绑定真实 Agent；未解析的节点自动降级为 LLM（任务指令照常执行）。',
                     )}
               </div>
+              {/* 环境没就绪就别再说「开箱即跑」（2026-12-28）：先说清楚缺什么、去哪儿配 */}
+              {readiness === 'missing' ? (
+                <div className="alib-team-shape-hint ftpl-not-ready">
+                  {confirmTpl.agentRefs.length === 0
+                    ? t('本机还没有可用的模型服务——先配一个 LLM Provider（或装好 CLI）就能跑。')
+                    : t(
+                        '本机还没有可用的模型服务：绑定的人格与降级的 LLM 节点都跑不起来——先配一个 LLM Provider（或装好 CLI）。',
+                      )}{' '}
+                  <a href="/settings?tab=keys">{t('去设置')}</a>
+                </div>
+              ) : null}
               {(confirmTpl.params?.length ?? confirmTpl.paramNames?.length ?? 0) > 0 && (
                 <div className="ft-params">
                   <div className="alib-team-shape-hint">

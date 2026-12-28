@@ -209,3 +209,45 @@ export async function fetchRunNodeSpans(runId: string): Promise<RunNodeSpansResu
     }
   }
 }
+
+/**
+ * 运行总耗时（毫秒）的单源（2026-12-28 产品走查）：网关信封的 runDurationMs
+ * （= runs.duration_ms，与运行列表 / 运行现场页是同一个数）优先；在途或老网关没有
+ * 这个值时，退回 spans 的时间窗 max(时间戳) − min(时间戳)。null = 算不出来。
+ * 此前画布上两本账：顶栏用浏览器墙钟（含 700ms 轮询延迟，后台标签页能差出几分钟），
+ * 结果面板用 spans 时间窗——同一次失败运行两个耗时。展示统一走 formatDuration。
+ */
+export function runDurationMsOf(
+  spans: readonly Pick<RunNodeSpan, 'startedAt' | 'finishedAt'>[],
+  reported: number | null | undefined,
+): number | null {
+  if (typeof reported === 'number' && reported > 0) return reported
+  let min = Infinity
+  let max = -Infinity
+  for (const sp of spans) {
+    for (const iso of [sp.startedAt, sp.finishedAt]) {
+      if (!iso) continue
+      const n = Date.parse(iso)
+      if (Number.isNaN(n)) continue
+      if (n < min) min = n
+      if (n > max) max = n
+    }
+  }
+  return max > min ? max - min : null
+}
+
+/** 整个信封的便捷入口：null / 非 ok 信封 → null。 */
+export function runDurationOf(
+  result:
+    | {
+        ok: boolean
+        spans: readonly Pick<RunNodeSpan, 'startedAt' | 'finishedAt'>[]
+        runDurationMs?: number | null
+      }
+    | RunNodeSpansResult
+    | null
+    | undefined,
+): number | null {
+  if (!result || !result.ok) return null
+  return runDurationMsOf(result.spans, result.runDurationMs)
+}

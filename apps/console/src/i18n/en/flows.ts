@@ -95,7 +95,25 @@ export const flows: Record<string, string> = {
   '降级 LLM': 'degrades to LLM',
   '节点': 'nodes',
   '删除模板 {name}': 'Delete template {name}',
-  '纯 LLM 模板，零依赖开箱即跑。': 'Pure-LLM template — runs out of the box with zero dependencies.',
+  // 节点类型的界面名（node-spec.ts 的展示名单源，2026-12-28）：面板 / 新建节点缺省名 /
+  // 模板预览 / 检查器同一处。'开始' / '子流程' / '工具' 既有词条复用。
+  'Agent (CLI)': 'Agent (CLI)',
+  'HTTP 请求': 'HTTP request',
+  '条件分支': 'Condition',
+  '循环': 'Loop',
+  '人工输入': 'Human input',
+  '直接回复': 'Direct reply',
+  '自定义函数': 'Custom function',
+  '入口': 'Entry',
+  '逻辑': 'Logic',
+  '流程控制': 'Flow control',
+  // 模板确认框的运行时就绪提示（2026-12-28）
+  '纯 LLM 模板：不需要 Agent，用你配好的模型服务就能跑。':
+    'Pure-LLM template: no Agent needed — it runs on the model service you have configured.',
+  '本机还没有可用的模型服务——先配一个 LLM Provider（或装好 CLI）就能跑。':
+    'No model service is available on this machine yet — add an LLM Provider (or install a CLI) and it will run.',
+  '本机还没有可用的模型服务：绑定的人格与降级的 LLM 节点都跑不起来——先配一个 LLM Provider（或装好 CLI）。':
+    'No model service is available on this machine: neither the bound personas nor the fallback LLM nodes can run — add an LLM Provider (or install a CLI) first.',
   '可解析的人格将绑定真实 Agent；未解析的节点自动降级为 LLM（任务指令照常执行）。': 'Resolvable personas bind to real agents; unresolved nodes degrade to LLM (tasks still run).',
   '将绑定 Agent': 'will bind agent',
   '将降级为 LLM': 'will degrade to LLM',
@@ -170,8 +188,11 @@ export const flows: Record<string, string> = {
   'tokens': 'tokens',
   '创建失败（HTTP {status}）': 'Create failed (HTTP {status})',
   '未命名 Flow': 'Untitled Flow',
-  '找不到这个 Flow': 'Flow not found',
   '工作流加载失败': 'Failed to load workflow',
+  // 画布页找不到 / 加载失败的空态（2026-12-28）
+  '找不到这个工作流': 'Workflow not found',
+  '回到工作流': 'Back to workflows',
+  '加载失败：{reason}。请刷新重试。': 'Failed to load: {reason}. Refresh and try again.',
   '确认删除？': 'Delete?',
 
 // ── /runs 运行历史页（PRD F5）──
@@ -349,9 +370,6 @@ export const flows: Record<string, string> = {
   '已停止': 'Stopped',
   '已中断': 'Interrupted',
   '已中断（可恢复）': 'Interrupted (resumable)',
-  '已停止 · {n}s': 'Stopped · {n}s',
-  '部分成功 · {n}s': 'Partial success · {n}s',
-  '预算停机 · {n}s': 'Budget stop · {n}s',
   '▶ 重新运行': '▶ Run again',
   '来自缓存': 'From cache',
   '暖缓存重跑': 'Warm re-run',

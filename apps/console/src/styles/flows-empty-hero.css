@@ -149,6 +149,23 @@
   text-align: left;
 }
 
+.flows-hero-strip-wrap {
+  position: relative;
+}
+
+/* 右缘渐隐 = 「后面还有卡」：只在还能往右滚时出现（.has-more 由组件按滚动位置打上），
+   不挡点击；滚到底就消失，最后一张卡完整露出。 */
+.flows-hero-strip-wrap.has-more::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 40px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--bg));
+}
+
 .flows-hero-templates-strip {
   display: flex;
   gap: var(--space-2);

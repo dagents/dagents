@@ -53,5 +53,21 @@
   .canvas-header .canvas-header-actions {
     flex: 1 0 100%;
     margin-left: 0;
+    /* 右缘渐隐 = 「后面还有按钮」的提示（滚动条是藏起来的）；给尾部留出内边距，
+       滚到底时最后一个按钮能完全走出渐隐区 */
+    padding-right: 20px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  /* 主操作排到横滚区的最前面：窄屏上「▶ 运行 / 保存」不该藏在看不见的最右端
+     （此前手机上没有任何可见的运行入口，2026-12-28 挑刺客户评审第 1 轮） */
+  .canvas-header .canvas-header-actions > .canvas-run-summary {
+    order: -3;
+  }
+  .canvas-header .canvas-header-actions > .canvas-run-btn {
+    order: -2;
+  }
+  .canvas-header .canvas-header-actions > .canvas-save-btn {
+    order: -1;
   }
 }

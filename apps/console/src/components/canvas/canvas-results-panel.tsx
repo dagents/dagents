@@ -18,7 +18,9 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
 import { Icon, type IconName } from '@/components/icon'
 import { detectRefusal } from '@/lib/refusal-detect'
-import type { RunNodeSpan } from '@/lib/node-spans'
+import { runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
+import { RunErrorTitle } from '@/components/run-error-title'
+import { formatDuration } from '@/lib/format'
 import { RunTerminal, type TerminalSendResult } from '@/components/run-terminal'
 import {
   spanToTerminalSection,
@@ -58,6 +60,9 @@ export interface CanvasResultsPanelProps {
   runState: CanvasRunState
   /** 本轮 run 的节点 spans（增量刷新由页面轮询驱动）。 */
   spans: RunNodeSpan[]
+  /** 信封里的 runs.duration_ms（终态才有；与顶栏摘要同一个数，2026-12-28）。
+   *  缺席 = 老网关 / 在途 → 头部耗时退回 spans 时间窗（runDurationMsOf）。 */
+  runDurationMs?: number | null
   /** run 级失败原因（2026-09-22）：零 span 的整体失败（拓扑成环 / 启动即挂）
    *  唯一的失败线索 —— 顶部横幅展示；成功 / 旧网关为 null。 */
   runError?: string | null
@@ -502,6 +507,7 @@ export function DeliverablesCard({
 export function CanvasResultsPanel({
   runState,
   spans,
+  runDurationMs = null,
   runError,
   totalNodes,
   topoOrder,
@@ -618,10 +624,9 @@ export function CanvasResultsPanel({
   // 谱系继承（暖缓存时）。完成态用户最想看的三个数字第一眼可见——
   // 此前散落在各行 meta 里要自己加总。
   const runSummary = (() => {
-    const times = latestSpans
-      .flatMap((sp) => [sp.startedAt ? Date.parse(sp.startedAt) : NaN, sp.finishedAt ? Date.parse(sp.finishedAt) : NaN])
-      .filter((n) => !Number.isNaN(n))
-    const totalMs = times.length >= 2 ? Math.max(...times) - Math.min(...times) : null
+    // 耗时单源（2026-12-28）：网关的 runs.duration_ms 优先，退回 spans 时间窗——
+    // 与顶栏摘要、运行页同一个数、同一种写法（formatDuration）
+    const totalMs = runDurationMsOf(latestSpans, runDurationMs)
     let inputTokens = 0
     let outputTokens = 0
     let hasTokens = false
@@ -643,12 +648,7 @@ export function CanvasResultsPanel({
           : formatUsdPrecise(freshCost.cost)
         : null,
       costUnpriced: freshCost?.unpriced ?? false,
-      duration:
-        totalMs != null && totalMs > 0
-          ? totalMs >= 100_000
-            ? `${Math.round(totalMs / 60_000)}m ${Math.round((totalMs % 60_000) / 1000)}s`
-            : `${(totalMs / 1000).toFixed(1)}s`
-          : null,
+      duration: totalMs != null && totalMs > 0 ? formatDuration(totalMs) : null,
       tokens: hasTokens ? `↑${fmt(inputTokens)} ↓${fmt(outputTokens)}` : null,
       dual: dualBasisTokens(latestSpans, lineageTokens),
     }
@@ -1013,10 +1013,11 @@ export function CanvasResultsPanel({
       <>
       {/* 产出清单聚合区（R6 渐进产物）：只在有聚合增益时渲染（2026-10-09
           设计重构）——小 run 上它与逐节点行 1:1 重复，白占 40% 高度。门槛：
-          ≥4 项 / 失败停止挂起（未执行标注有价值）/ 聚合条目（迭代 ordinal /
-          子流程归属 / 谱系继承）。 */}
+          ≥3 项 / 失败停止挂起（未执行标注有价值）/ 聚合条目（迭代 ordinal /
+          子流程归属 / 谱系继承）。2026-12-28 起清单不含 start（它只是输入透传），
+          门槛从 4 降到 3——「三路汇总」这类流程照旧出卡，体感与此前一致。 */}
       {deliverables != null &&
-      (deliverables.length >= 4 ||
+      (deliverables.length >= 3 ||
         runState === 'failed' ||
         runState === 'stopped' ||
         runState === 'awaiting' ||
@@ -1114,7 +1115,13 @@ export function CanvasResultsPanel({
                     </span>
                   </summary>
                   <div className='canvas-result-body'>
-                    {sp.error ? <div className='canvas-result-error'>{sp.error}</div> : null}
+                    {sp.error ? (
+                      // 人话结论领头（2026-12-28），原文留在下面
+                      <div className='canvas-result-error'>
+                        <RunErrorTitle error={sp.error} />
+                        {sp.error ? <span className='run-error-raw'>{sp.error}</span> : null}
+                      </div>
+                    ) : null}
                     {display?.activity && display.activity.length > 0 ? (
                       <div className='canvas-result-activity' aria-label={t('执行活动')}>
                         {display.activity.slice(-6).map((a, idx) => (

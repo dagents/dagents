@@ -1,4 +1,5 @@
 import { PageShell } from '@/components/page-shell'
+import { CanvasFlowError } from '@/components/canvas/canvas-flow-error'
 import { CanvasKitLoader } from '@/components/canvas/canvas-kit-loader'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { gatewayUrl } from '@/lib/config'
@@ -64,7 +65,9 @@ export default async function CanvasWorkflowPage({
       } else {
         flowError = `HTTP ${res.status}`
       }
-    } else if (res.status === 404) {
+    } else if (res.status === 404 || res.status === 400) {
+      // 404 = 没有这个流程；400 = id 连格式都不对——对人来说都是「找不到这个工作流」
+      //（2026-12-28：此前 400 显示成「加载失败：HTTP 400，请刷新重试」，刷新一百次也没用）
       flowError = 'not-found'
     } else {
       flowError = `HTTP ${res.status}`
@@ -77,19 +80,11 @@ export default async function CanvasWorkflowPage({
   return (
     <PageShell fullBleed flush>
       {flowError ? (
-        <div className="not-found" style={{ gridColumn: '1 / -1' }}>
-          <div className="h">
-            {flowError === 'not-found' ? '找不到这个 Flow' : '工作流加载失败'}
-          </div>
-          <div className="d">
-            {flowError === 'not-found'
-              ? `id “${id}” 不存在，可能已被删除。`
-              : `加载失败：${flowError}。请刷新重试。`}
-          </div>
-          <a className="btn btn-secondary btn-sm" href="/flows">
-            返回 Flow 列表
-          </a>
-        </div>
+        // 找不到 / 加载失败：与运行现场页同一副空态长相（CanvasFlowError 里过 i18n）
+        <CanvasFlowError
+          kind={flowError === 'not-found' ? 'not-found' : 'failed'}
+          detail={flowError === 'not-found' ? undefined : flowError}
+        />
       ) : (
         <div className="ftpl-canvas-column">
           {/* 单一顶栏（2026-08-30 设计收敛）：流程名/运行/保存/另存为模板

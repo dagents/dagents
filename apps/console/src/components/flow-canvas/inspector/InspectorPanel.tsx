@@ -6,7 +6,7 @@
 import { useI18n } from '@/i18n'
 import type { CanvasDocument, CanvasNode, FlowNodeData } from '../model/flow-document'
 import { NodeIcon } from '../registry/icons'
-import { getSpec } from '../registry/node-spec'
+import { getSpec, nodeTypeLabel } from '../registry/node-spec'
 import { FieldWidget } from './form-engine'
 
 export function InspectorPanel({
@@ -63,7 +63,7 @@ export function InspectorPanel({
             <span className="fc-node-icon" style={{ color: spec.color }}>
               <NodeIcon icon={spec.icon} size={14} />
             </span>
-            {spec.label}
+            {t(nodeTypeLabel(spec.name))}
           </span>
         )}
         {!spec && <span className="fc-inspector-title">{t('未知节点')}</span>}

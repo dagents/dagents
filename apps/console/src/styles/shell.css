@@ -991,7 +991,10 @@ table.data .muted { color: var(--muted); }
    defined in flows.css (+ the unified .scope-tabs / .filter-chip / .result-count
    in the list-controls section above). The media queries below are kept for
    the run table responsiveness and updated to target .card-actions. */
-@media (max-width: 1024px) { .run-head, .run-row { grid-template-columns: 1fr; gap: 2px; } .flow-card .card-actions .btn:not(:first-child) { display: none; } }
+/* 窄屏只留「编辑画布」与主操作「运行」（.btn-accent）；删除钮等藏掉。此前连「运行」也一并藏了——
+   flows.css 的 ≤640px 块想把「运行」放回来，却没有任何规则恢复它的 display，手机上首页
+   于是没有任何发起运行的入口（2026-12-28 挑刺客户评审第 1 轮）。 */
+@media (max-width: 1024px) { .run-head, .run-row { grid-template-columns: 1fr; gap: 2px; } .flow-card .card-actions .btn:not(:first-child):not(.btn-accent) { display: none; } }
 @media (max-width: 640px) { .flow-card .card-actions { display: none; } }
 
 /* ─── settings page (sub-nav groups + content) ───────────────── */

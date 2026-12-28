@@ -1,0 +1,76 @@
+'use client'
+
+/**
+ * use-model-readiness —— 「现在能不能跑模型」的一个判定（2026-12-28 产品走查）。
+ *
+ * 两个来源：`/api/cli-runtimes`（本机 PATH 上有没有可用的 CLI 运行时）与
+ * `/api/llm-providers`（有没有配 HTTP 模型服务）。任一就绪 = 能跑；皆无 = LLM /
+ * Agent 节点一定在运行时失败。此前这个判定只写在首页的首次运行横幅里，而横幅
+ * 可以被「不再提示」关掉——关掉之后，模板对话框还在说「零依赖开箱即跑」。
+ * 判定抽到这里，横幅与模板对话框共用一个结论。
+ *
+ * 检测失败（网关没起来 / 超时）一律按「不知道」处理：宁可少提醒，不误报。
+ */
+import { useEffect, useState } from 'react'
+
+export interface ModelReadinessReport {
+  hasCli: boolean
+  hasProvider: boolean
+  deployment: 'native' | 'docker'
+}
+
+export type ModelReadiness = 'checking' | 'ready' | 'missing' | 'unknown'
+
+interface CliRuntimeLike {
+  kind?: string
+  available?: boolean
+}
+
+interface CliRuntimesEnvelope {
+  success?: boolean
+  data?: { deployment?: unknown; runtimes?: CliRuntimeLike[] }
+}
+
+/** 读一次事实（不缓存——首页横幅与模板对话框各读各的，量很小）。失败即抛。 */
+export async function fetchModelReadiness(signal?: AbortSignal): Promise<ModelReadinessReport> {
+  const [cliRes, provRes] = await Promise.all([
+    fetch('/api/cli-runtimes', signal ? { signal } : undefined)
+      .then((r) => r.json() as Promise<CliRuntimesEnvelope>)
+      .catch(() => null),
+    fetch('/api/llm-providers', signal ? { signal } : undefined)
+      .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown[] }>)
+      .catch(() => null),
+  ])
+  const hasCli = Boolean(
+    cliRes?.success &&
+    Array.isArray(cliRes.data?.runtimes) &&
+    // 字段是 available（2026-09-19 行为测试修正：此前读 r.installed ——
+    // 该字段不存在，恒 undefined → 已装 CLI 也误报「未检测到」）
+    cliRes.data.runtimes.some((r: CliRuntimeLike) => r.available),
+  )
+  const hasProvider = Boolean(
+    provRes?.success && Array.isArray(provRes.data) && provRes.data.length > 0,
+  )
+  return {
+    hasCli,
+    hasProvider,
+    deployment: cliRes?.data?.deployment === 'docker' ? 'docker' : 'native',
+  }
+}
+
+/** 组件里用：挂载时判一次。 */
+export function useModelReadiness(): ModelReadiness {
+  const [state, setState] = useState<ModelReadiness>('checking')
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchModelReadiness(controller.signal)
+      .then((r) => {
+        if (!controller.signal.aborted) setState(r.hasCli || r.hasProvider ? 'ready' : 'missing')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState('unknown')
+      })
+    return () => controller.abort()
+  }, [])
+  return state
+}

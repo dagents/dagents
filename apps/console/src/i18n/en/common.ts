@@ -62,6 +62,9 @@ export const common: Record<string, string> = {
   '⏸ 工作流等待输入': '⏸ Workflow awaiting input',
   '运行 {id} {label}': 'Run {id} {label}',
   '运行 {id} 等待输入': 'Run {id} is awaiting input',
+  // 通知正文查得到流程名时用名字（2026-12-28）
+  '「{name}」{label}': '“{name}” {label}',
+  '「{name}」等待输入': '“{name}” is awaiting input',
   '预算超限停机': 'Stopped: budget exceeded',
 
   // ── 主题 ──
@@ -135,6 +138,48 @@ export const common: Record<string, string> = {
   'Dagents 正运行在 Docker 容器里：容器内没有 CLI 运行时，也没有配置 LLM Provider。在「设置」里添加一个 LLM Provider 就能开始；想用 CLI 模式请看 README 的 Docker 一节':
     'Dagents is running in a Docker container: there is no CLI runtime inside it and no LLM provider configured. Add an LLM provider in Settings to get started; for CLI mode see the Docker section of the README.',
   '去设置': 'Open settings',
+  // 运行失败的人话层（lib/run-error-explain.ts，2026-12-28）
+  '技术细节': 'Technical details',
+  '查看 CLI 运行时': 'CLI runtimes',
+  '本机没有找到 {name} 命令行': 'The {name} command was not found on this machine',
+  '这个节点靠本机的 {name} CLI 执行（Agent 节点，或没配 Provider 时 LLM 节点的兜底），而网关在 PATH 上找不到它。装好并登录后再运行；或者改走 HTTP 模型服务——在「设置」里配一个 Provider。':
+    'This node runs through the local {name} CLI (Agent nodes, or LLM nodes when no Provider is configured), and the gateway cannot find it on PATH. Install it and sign in, then run again — or switch to an HTTP model service by adding a Provider in Settings.',
+  '模型账户被限速': 'The model account is being rate-limited',
+  '同一时间段请求太多（并行的运行、或你正在用的交互会话也在挤同一个账户）。稍等再试，或把并行数降下来；CLI 模式会自动重试几次，重试耗尽才会停在这里。':
+    'Too many requests in a short window (parallel runs, or an interactive session sharing the same account). Wait a moment and retry, or lower the parallelism; CLI mode retries a few times on its own and only stops here once those retries are used up.',
+  '模型账户额度不足或已欠费': 'The model account is out of quota or in arrears',
+  '到模型服务的控制台看一下余额 / 用量；CLI 模式是订阅或账户额度，HTTP 模式是 Provider 的密钥额度。':
+    'Check the balance / usage on the model service console; in CLI mode it is the subscription or account quota, in HTTP mode the Provider key’s quota.',
+  '{name} CLI 还没登录，或登录已失效': 'The {name} CLI is not signed in, or its session has expired',
+  '在终端里跑一次 {name} 完成登录（或 claude /login），再重新运行。':
+    'Run {name} once in a terminal to sign in (or claude /login), then run again.',
+  '模型服务拒绝了请求：密钥无效或没有权限': 'The model service rejected the request: invalid key or no access',
+  '到「设置 → 模型服务」检查这个 Provider 的密钥，或换一个你有权限的模型。':
+    'Check this Provider’s key under Settings → LLM Provider, or switch to a model you have access to.',
+  'CLI 卡住了：很长时间没有任何输出': 'The CLI stalled: no output for a long time',
+  'CLI 进程活着但一直不说话（卡在工具调用 / 等待确认）。已自动中止；重试一次，还卡就检查这个节点的指令是不是让它陷入了等待。':
+    'The CLI process stayed alive but went silent (stuck in a tool call / waiting for confirmation). It was stopped automatically; retry once, and if it stalls again check whether this node’s instructions leave it waiting.',
+  '等模型响应超时': 'Timed out waiting for the model',
+  '模型服务长时间没有响应。重试一次；总是超时就换个模型，或检查网络 / 代理。':
+    'The model service did not respond for a long time. Retry once; if it keeps timing out, switch models or check the network / proxy.',
+  '连不上模型服务': 'Cannot reach the model service',
+  '检查网络、代理，以及 Provider 的地址是否可达。':
+    'Check the network, the proxy, and that the Provider’s address is reachable.',
+  '节点被权限规则拒绝': 'The node was rejected by a permission rule',
+  'http 节点要声明允许访问的域名，customFunction 节点要声明允许执行的命令。到画布里打开这个节点补上声明。':
+    'http nodes must declare the domains they may call, and customFunction nodes the commands they may run. Open the node on the canvas and add the declaration.',
+  '节点配置有误': 'The node is misconfigured',
+  '错误指向的节点配置不合法（结构化输出的 schema / 请求头 JSON / URL）。到画布里改这个节点。':
+    'The node the error points to has an invalid setting (structured-output schema / headers JSON / URL). Fix it on the canvas.',
+  '模型返回了空内容': 'The model returned empty content',
+  '检查上游输入是不是空的、模型是不是拒绝了这个指令；把指令写得更具体一些。':
+    'Check whether the upstream input was empty or the model refused the instruction; make the instruction more specific.',
+  '{name} CLI 异常退出（退出码 {code}）': 'The {name} CLI exited abnormally (exit code {code})',
+  '多半是登录态、权限模式或模型账户的问题。原始输出在下面的「技术细节」里；「CLI 运行时」页能看到本机的安装与登录状态。':
+    'Most likely the sign-in state, permission mode, or model account. The raw output is under “Technical details” below; the CLI runtimes page shows the local install and sign-in state.',
+  '模型服务返回了 HTTP {status}': 'The model service returned HTTP {status}',
+  '多半是请求本身的问题（模型名 / 参数 / 上下文过长）。看下面的原始响应；换个模型再试。':
+    'Most likely the request itself (model name / parameters / context too long). See the raw response below; try another model.',
   '不再提示': "Don't show again",
 
   // ── 404 / 错误边界 ──

@@ -12,10 +12,11 @@
  * 分类）/ 一句话生成 / 空白画布。下方内置模板横滑卡按分类轮转取样，每张卡
  * 直达该模板。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@/components/icon'
 import { type FlowTemplateSummary, fetchFlowTemplates } from '@/lib/flow-templates'
 import { useI18n } from '@/i18n'
+import { localizeTemplate } from '@/lib/builtin-template-i18n'
 import '@/styles/flows-empty-hero.css'
 
 /** 横滑卡张数上限（560px 容器约露 3 张半，其余横滑）。 */
@@ -60,8 +61,26 @@ export function FlowsEmptyHero({
   onGenerate,
   onCreate,
 }: FlowsEmptyHeroProps): React.ReactElement {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [templates, setTemplates] = useState<FlowTemplateSummary[]>([])
+  // 横滑条右侧还有没有卡：有就亮出右缘渐隐（滚动条在 macOS 上平时是藏起来的，
+  // 第三张卡被容器边缘切断，看着像布局坏了——2026-12-28 挑刺客户评审第 1 轮）
+  const stripRef = useRef<HTMLDivElement>(null)
+  const [hasMore, setHasMore] = useState(false)
+  useEffect(() => {
+    const el = stripRef.current
+    if (!el) return
+    const update = (): void => {
+      setHasMore(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    window.addEventListener('resize', update)
+    return () => {
+      el.removeEventListener('scroll', update)
+      window.removeEventListener('resize', update)
+    }
+  }, [templates.length])
 
   // 内置模板横滑卡（失败静默 —— 四入口仍可用，卡片是增强）。
   useEffect(() => {
@@ -69,7 +88,9 @@ export function FlowsEmptyHero({
     void (async () => {
       try {
         const list = await fetchFlowTemplates()
-        if (!cancelled) setTemplates(pickHeroTemplates(list))
+        // 内置模板按界面语言换文案（2026-12-28）
+        if (!cancelled)
+          setTemplates(pickHeroTemplates(list).map((tpl) => localizeTemplate(tpl, locale)))
       } catch {
         // 静默降级
       }
@@ -77,7 +98,9 @@ export function FlowsEmptyHero({
     return () => {
       cancelled = true
     }
-  }, [])
+    // locale：切换语言时重新套译文
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale])
 
   const entries = [
     {
@@ -161,7 +184,8 @@ export function FlowsEmptyHero({
       {templates.length > 0 ? (
         <div className="flows-hero-templates">
           <div className="flows-hero-templates-label">{t('内置模板')}</div>
-          <div className="flows-hero-templates-strip">
+          <div className={`flows-hero-strip-wrap${hasMore ? ' has-more' : ''}`}>
+          <div className="flows-hero-templates-strip" ref={stripRef}>
             {/* 每张卡直达该模板（此前全部落到同一个入口，点了哪张都一样）。 */}
             {templates.map((tpl) => (
               <button
@@ -177,6 +201,7 @@ export function FlowsEmptyHero({
                 ) : null}
               </button>
             ))}
+          </div>
           </div>
         </div>
       ) : null}

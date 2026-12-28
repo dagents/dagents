@@ -228,8 +228,11 @@
   .flow-list-page .flow-toolbar { gap: var(--space-2); }
   .flow-list-page .flow-toolbar .list-search { flex: 1 1 100%; max-width: none; min-width: 0; }
   .flow-list-page .flow-card-head { padding: var(--space-3); gap: var(--space-2); }
-  /* 卡片操作不完全消失（shell.css 原样隐藏了整组）：只留「运行」主操作 */
+  /* 卡片操作不完全消失（shell.css 原样隐藏了整组）：只留「运行」主操作——
+     .btn-accent 得显式放回来：shell.css 的 ≤1024px 规则把它（非首个 .btn）也
+     display:none 了，只恢复容器的话手机上一个按钮都看不见 */
   .flow-list-page .flow-card .card-actions { display: flex; }
+  .flow-list-page .flow-card .card-actions .btn-accent { display: inline-flex; }
   .flow-list-page .flow-card .card-actions .btn-secondary,
   .flow-list-page .flow-card .card-actions .btn-ghost { display: none; opacity: 1; }
 }

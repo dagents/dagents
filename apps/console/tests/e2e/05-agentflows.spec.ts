@@ -170,8 +170,12 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     // 2026-08-26：加载失败/不存在不再渲染空画布（名为 Untitled 的空编辑器
     // 会诱导用户保存空流程、覆盖真实数据）——改为显式错误卡 + 返回入口。
     // 真实 flow 的画布渲染由 spec 15/17（save-as-template 旅程）覆盖。
-    await expect(page.getByText(/找不到这个 Flow|工作流加载失败/).first()).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByRole('link', { name: '返回 Flow 列表' })).toBeVisible()
+    // 2026-12-28：错误态是居中空态卡（CanvasFlowError，过 i18n）——不再是压着侧栏的裸文本。
+    const errorState = page.getByTestId('canvas-flow-error')
+    await expect(errorState).toBeVisible({ timeout: 20_000 })
+    await expect(errorState).toContainText('找不到这个工作流')
+    await expect(errorState).toContainText('它可能已被删除，或链接不对。')
+    await expect(errorState.getByRole('link', { name: '回到工作流' })).toHaveAttribute('href', '/')
   })
 
   test.fixme('UC-FLW-03 (workflow engine): PUT /api/v1/workflows/:id persists flow definition', async ({

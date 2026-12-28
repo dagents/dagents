@@ -11,7 +11,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { canvasRunHref, useTaskNotification } from '@/lib/use-task-notification'
+import {
+  canvasRunHref,
+  resetFlowNameCacheForTests,
+  useTaskNotification,
+} from '@/lib/use-task-notification'
 import { resetRunNotifyClaimForTests, sharedRunNotifyClaim } from '@/lib/run-notify-claim'
 import { playSuccessSound, playErrorSound } from '@/lib/notification-sound'
 import { ToastProvider } from '@/components/toast'
@@ -49,14 +53,19 @@ async function flushBroadcast(): Promise<void> {
 }
 
 describe('notifyOnRunUpdated（R9b 客户端半）', () => {
+  let originalFetch: typeof globalThis.fetch
+
   beforeEach(() => {
     vi.clearAllMocks()
     resetRunNotifyClaimForTests()
+    resetFlowNameCacheForTests()
     localStorage.removeItem('dagents:notification-settings')
     document.querySelectorAll('.toast-item').forEach((el) => el.remove())
+    originalFetch = globalThis.fetch
   })
   afterEach(() => {
     resetRunNotifyClaimForTests()
+    globalThis.fetch = originalFetch
   })
 
   it('终态 completed → 成功 toast + 成功声音（正文含 runId 短码与状态词）', async () => {
@@ -80,6 +89,78 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
     expect(playSuccessSound).not.toHaveBeenCalled()
     const msg = document.querySelector('.toast-item .toast-message')?.textContent ?? ''
     expect(msg).toContain('失败')
+  })
+
+  it('正文写流程名（2026-12-28）：「周报生成」已完成，不是「运行 a1b2c3d4 已完成」；同一个流程只查一次名字', async () => {
+    const asked: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response(JSON.stringify({ success: true, data: { flow: { name: '周报生成' } } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const { result } = renderNotifier()
+    const frame = { flowId: 'flow-1', runId: 'abcd1234-0000' }
+    // 起跑帧：不通知，但把名字预热进缓存
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'running', ...frame }))
+    await waitFor(() => expect(asked).toHaveLength(1))
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'completed', ...frame }))
+    await waitFor(() => {
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '「周报生成」已完成',
+      )
+    })
+    expect(document.querySelector('.toast-item .toast-message')?.textContent).not.toContain(
+      'abcd1234',
+    )
+    // 失败 / 等待输入同一个写法；名字都来自缓存
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'failed', runId: 'efgh5678-0000', flowId: 'flow-1' }),
+    )
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'ijkl9012-0000', flowId: 'flow-1' }),
+    )
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('.toast-item .toast-message')].map((el) => el.textContent),
+      ).toEqual(expect.arrayContaining(['「周报生成」失败', '「周报生成」等待输入'])),
+    )
+    expect(asked).toHaveLength(1)
+  })
+
+  it('名字查不到时退回 runId 短码：流程已删（404，结论缓存、不反复问）/ 读失败（不缓存，下次再试）', async () => {
+    let status = 404
+    const asked: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response('{}', { status })
+    })
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'completed', runId: 'abcd1234-0000', flowId: 'flow-gone' }),
+    )
+    await waitFor(() =>
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '运行 abcd1234 已完成',
+      ),
+    )
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'failed', runId: 'efgh5678-0000', flowId: 'flow-gone' }),
+    )
+    await waitFor(() => expect(playErrorSound).toHaveBeenCalledTimes(1))
+    expect(asked).toHaveLength(1) // 404 的结论缓存了
+    status = 500
+    // 第一次：请求失败 → 不缓存；等它落定后下一帧还会再问
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'stopped', runId: 'ijkl9012-0000', flowId: 'flow-500' }),
+    )
+    await waitFor(() => expect(asked.filter((u) => u.includes('flow-500'))).toHaveLength(1))
+    await flushBroadcast()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'stopped', runId: 'mnop3456-0000', flowId: 'flow-500' }),
+    )
+    await waitFor(() => expect(asked.filter((u) => u.includes('flow-500'))).toHaveLength(2))
   })
 
   it('superseded 帧零通知（AC-R3-6 最小实现客户端路径）', async () => {

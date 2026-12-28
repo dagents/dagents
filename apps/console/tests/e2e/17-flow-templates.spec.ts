@@ -99,7 +99,10 @@ test.describe('Flow Templates (spec-17)', () => {
     await expect(dialog.getByRole('button', { name: BUILTIN_CARD })).toBeVisible()
 
     await dialog.getByRole('button', { name: BUILTIN_CARD }).click()
-    await expect(dialog.getByText('纯 LLM 模板，零依赖开箱即跑。')).toBeVisible()
+    // 2026-12-28：不再无条件说「零依赖开箱即跑」——本机有可用的模型服务时说「用你配好的
+    // 模型服务就能跑」，皆无时改说缺什么 + 「去设置」（e2e 栈有 Mock Provider → 就绪）
+    await expect(dialog.getByText('纯 LLM 模板：不需要 Agent，用你配好的模型服务就能跑。')).toBeVisible()
+    await expect(dialog.getByText('ftpl-not-ready')).toHaveCount(0)
     await dialog.getByRole('button', { name: '创建工作流', exact: true }).click()
 
     // 落地带首跑引导（?created=1 —— 与画布页 firstRunHint 同一契约）

@@ -16,18 +16,9 @@
 import { useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
 import { useI18n } from '@/i18n'
+import { fetchModelReadiness } from '@/lib/use-model-readiness'
 
 const DISMISS_KEY = 'dagents.readiness.dismissed.v1'
-
-interface CliRuntimeLike {
-  kind?: string
-  available?: boolean
-}
-
-interface CliRuntimesEnvelope {
-  success?: boolean
-  data?: { deployment?: unknown; runtimes?: CliRuntimeLike[] }
-}
 
 export function FirstRunReadiness(): React.ReactElement | null {
   const { t } = useI18n()
@@ -38,30 +29,16 @@ export function FirstRunReadiness(): React.ReactElement | null {
     let cancelled = false
     try {
       if (window.localStorage.getItem(DISMISS_KEY) === '1') return
-    } catch { /* 私隐模式等场景忽略 */ }
+    } catch {
+      /* 私隐模式等场景忽略 */
+    }
     void (async () => {
       try {
-        const [cliRes, provRes] = await Promise.all([
-          fetch('/api/cli-runtimes')
-            .then((r) => r.json() as Promise<CliRuntimesEnvelope>)
-            .catch(() => null),
-          fetch('/api/llm-providers').then((r) => r.json()).catch(() => null),
-        ])
+        // 判定单源（2026-12-28）：与模板对话框的「能不能跑」同一份事实
+        const readiness = await fetchModelReadiness()
         if (cancelled) return
-        const hasCli = Boolean(
-          cliRes?.success &&
-          Array.isArray(cliRes.data?.runtimes) &&
-          // 字段是 available（2026-09-19 行为测试修正：此前读 r.installed ——
-          // 该字段不存在，恒 undefined → 已装 CLI 也误报「未检测到」）
-          cliRes.data.runtimes.some((r: CliRuntimeLike) => r.available),
-        )
-        const hasProvider = Boolean(
-          provRes?.success &&
-          Array.isArray(provRes.data) &&
-          provRes.data.length > 0,
-        )
-        setDeployment(cliRes?.data?.deployment === 'docker' ? 'docker' : 'native')
-        setWarn(!hasCli && !hasProvider)
+        setDeployment(readiness.deployment)
+        setWarn(!readiness.hasCli && !readiness.hasProvider)
       } catch {
         // 检测失败不打扰 —— 宁可漏报不误报
       }
@@ -77,7 +54,9 @@ export function FirstRunReadiness(): React.ReactElement | null {
     setWarn(false)
     try {
       window.localStorage.setItem(DISMISS_KEY, '1')
-    } catch { /* 忽略 */ }
+    } catch {
+      /* 忽略 */
+    }
   }
 
   return (
@@ -90,7 +69,9 @@ export function FirstRunReadiness(): React.ReactElement | null {
             )
           : t('未检测到任何 CLI 运行时，也未配置 LLM Provider —— LLM/Agent 节点将无法运行')}
       </span>
-      <a className="readiness-banner-link" href="/settings">{t('去设置')}</a>
+      <a className="readiness-banner-link" href="/settings">
+        {t('去设置')}
+      </a>
       <button type="button" className="readiness-banner-dismiss" onClick={dismiss}>
         {t('不再提示')}
       </button>

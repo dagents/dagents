@@ -14,6 +14,7 @@
 
 import type { FlowData } from '@dagents/workflow'
 import { getNodeMeta } from '@dagents/workflow'
+import { knownNodeTypeLabel } from '../registry/node-spec'
 import {
   DEFAULT_OUTPUT_ID,
   INPUT_HANDLE_ID,
@@ -62,7 +63,10 @@ function positionOf(raw: Record<string, unknown>): { x: number; y: number } {
   return { x: toNumber(p?.x), y: toNumber(p?.y) }
 }
 
-function normalizeNode(raw: Record<string, unknown>): CanvasNode | null {
+function normalizeNode(
+  raw: Record<string, unknown>,
+  labelFor: (name: string) => string | undefined,
+): CanvasNode | null {
   const id = typeof raw.id === 'string' && raw.id ? raw.id : null
   const rawType = typeof raw.type === 'string' ? raw.type : ''
   const rawData = (raw.data ?? {}) as Record<string, unknown>
@@ -99,10 +103,11 @@ function normalizeNode(raw: Record<string, unknown>): CanvasNode | null {
     }
     (data as Record<string, unknown>)[k] = v
   }
-  const meta = getNodeMeta(name)
+  // 没有 label 的节点：已知类型用展示名单源的界面名（labelFor 由编辑器入口注入——
+  // 已过 t()，落盘的是当时语言的名字；缺省是自然键），未知类型退回去后缀的注册名
   data.label =
     (typeof rawData.label === 'string' && rawData.label) ||
-    meta?.label ||
+    labelFor(name) ||
     (name ? name.replace(/Agentflow$/, '') : '未知节点') ||
     id
 
@@ -143,7 +148,10 @@ function normalizeEdge(
   }
 }
 
-export function normalizeDocument(raw: unknown): CanvasDocument {
+export function normalizeDocument(
+  raw: unknown,
+  labelFor: (name: string) => string | undefined = knownNodeTypeLabel,
+): CanvasDocument {
   const doc = (raw ?? {}) as { nodes?: unknown; edges?: unknown; viewport?: unknown }
   const rawNodes = Array.isArray(doc.nodes) ? (doc.nodes as Array<Record<string, unknown>>) : []
   const rawEdges = Array.isArray(doc.edges) ? (doc.edges as Array<Record<string, unknown>>) : []
@@ -151,7 +159,7 @@ export function normalizeDocument(raw: unknown): CanvasDocument {
   const nodes: CanvasNode[] = []
   const nodeById = new Map<string, CanvasNode>()
   for (const rn of rawNodes) {
-    const n = normalizeNode(rn)
+    const n = normalizeNode(rn, labelFor)
     if (!n) continue
     nodes.push(n)
     nodeById.set(n.id, n)

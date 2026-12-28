@@ -838,16 +838,22 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                   {/* 单 Flow 运行历史（2026-08-30 打通：原为静态提示行）。
                    * 发起运行后 runsTick bump → 面板重拉新 run；running 行
                    * 由面板自身 3s 轮询收尾。slot 只是挂 border-top 的壳，
-                   * 显隐与列表样式都在 FlowRunsPanel 根（.flow-runs）单源。 */}
-                  <div className="flow-runs-slot">
-                    <FlowRunsPanel
-                      flowId={f.id}
-                      refreshTick={runsTick}
-                      onRerun={(input) =>
-                        setRunDialogFlow({ id: f.id, name: f.name, rerunInput: input })
-                      }
-                    />
-                  </div>
+                   * 显隐与列表样式都在 FlowRunsPanel 根（.flow-runs）单源。
+                   * **展开才挂载**（2026-12-28 挑刺客户评审第 1 轮）：此前每张卡片
+                   * 无论展不展开都挂一个面板，各自拉运行历史与 analytics——折叠状态下
+                   * 这两组请求 100% 白打（卡片面的成品率 / 每份成本来自 summary 批量口），
+                   * 27 个流程开一次首页就是 100+ 请求，随流程数线性涨。 */}
+                  {expanded ? (
+                    <div className="flow-runs-slot">
+                      <FlowRunsPanel
+                        flowId={f.id}
+                        refreshTick={runsTick}
+                        onRerun={(input) =>
+                          setRunDialogFlow({ id: f.id, name: f.name, rerunInput: input })
+                        }
+                      />
+                    </div>
+                  ) : null}
                 </div>
               )
             })

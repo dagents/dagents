@@ -34,7 +34,6 @@ export const chat: Record<string, string> = {
   '随时打开此面板': 'anytime to open this panel',
 
   // ── 画布运行 ──
-  '运行完成 · {n}s': 'Run finished · {n}s',
   '▶ 再次运行': '▶ Run again',
   '▶ 重试运行': '▶ Retry run',
   '在画布上运行此工作流，节点将实时显示执行进度': 'Run this workflow on the canvas — nodes show live execution progress',
@@ -58,11 +57,9 @@ export const chat: Record<string, string> = {
   // ── 异步运行/失败即时检测 ──
   '启动失败 · {reason}': 'Failed to start · {reason}',
   '启动失败：{reason}': 'Failed to start: {reason}',
-  '运行失败 · {n}s': 'Run failed · {n}s',
   '运行失败 · {node}': 'Run failed · {node}',
   '运行失败 — 详见「运行结果」面板中红色节点': 'Run failed — see the red node in the results panel',
   '节点 {node} 失败 — 展开运行结果查看详情': 'Node {node} failed — expand results for details',
-  '已取消 · {n}s': 'Cancelled · {n}s',
 
   // ── 运行目录选择 ──
   '（无目录 — Agent 在网关目录运行）': '(no directory — agents run in the gateway dir)',
