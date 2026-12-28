@@ -137,6 +137,9 @@ function toRunItemDto(r: RunHistoryRow): Record<string, unknown> {
     cost: r.cost ?? null,
     priced: r.priced ?? null,
     tokens: r.tokens ?? null,
+    // 留有 resumable checkpoint（2026-12-28）：控制台据此直接决定「续跑」入口
+    // 出不出现，不再对候选行逐个探 GET /checkpoint（没有的行回 404）。
+    hasResumableCheckpoint: r.has_checkpoint ?? null,
   }
 }
 

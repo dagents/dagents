@@ -42,6 +42,14 @@ export const deliverablesCounter = declareCounter(
 /** 读源标记（metrics label 与调用方语义判别共用）。 */
 export type DeliverablesSource = 'journal' | 'spans'
 
+/**
+ * 不入清单的节点类型（引擎注册名）。start 节点的「产出」只是运行输入的原样透传，
+ * 不是这次运行做出来的东西——2026-12-28 产品走查：两节点流程的清单显示「产出清单 · 2」，
+ * 展开第一行就是自己敲进去的那句话。类型名缺席（journal 行借不到 span 元数据的边角）
+ * 时不猜，照旧入清单。
+ */
+export const NON_DELIVERABLE_NODE_TYPES: ReadonlySet<string> = new Set(['startAgentflow'])
+
 /** 投影输入行：journal decision 行与 spans 兜底行的宽松并集形状。 */
 export interface DeliverableSourceRow {
   node_id: string
@@ -73,6 +81,7 @@ export function projectDeliverableRows(rows: DeliverableSourceRow[]): Deliverabl
         : null
     const status = String(payload ? (payload.status ?? '') : (row.status ?? ''))
     if (!DELIVERABLE_STATUSES.includes(status)) continue
+    if (NON_DELIVERABLE_NODE_TYPES.has(row.node_type ?? '')) continue
     const lineage =
       payload?.lineage && typeof payload.lineage === 'object'
         ? (payload.lineage as { inheritedFromRunId?: unknown })
@@ -126,10 +135,12 @@ export function buildRunDeliverables(
   const items: DeliverableItem[] = []
   for (const en of executedNodes) {
     if (en.status !== 'success') continue
+    const nodeType = nodeTypeById?.get(en.nodeId) ?? en.nodeName ?? null
+    if (nodeType != null && NON_DELIVERABLE_NODE_TYPES.has(nodeType)) continue
     items.push({
       nodeId: en.nodeId,
       nodeLabel: nodeLabelById?.get(en.nodeId) ?? null,
-      nodeType: nodeTypeById?.get(en.nodeId) ?? en.nodeName ?? null,
+      nodeType,
       ordinal: typeof en.ordinal === 'number' ? en.ordinal : 0,
       status: 'done',
       tokens: en.tokens ?? null,

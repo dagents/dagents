@@ -276,6 +276,8 @@ export function assembleWorkflowEngine(
     opts.flowId,
     (nodeId) => nodeTypeById.get(nodeId) ?? null,
     journal,
+    // 终端段头用画布上的节点 label，不用类型注册名（2026-12-28 挑刺客户评审第 1 轮）
+    (nodeId) => nodeLabelById.get(nodeId) ?? null,
   )
 
   return {

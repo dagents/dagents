@@ -18,6 +18,7 @@ interface RunItem {
   status: string
   source: string
   stopReason: string | null
+  hasResumableCheckpoint: boolean | null
 }
 interface ListBody {
   success: boolean
@@ -64,6 +65,9 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
+  await runQuery(`DELETE FROM run_checkpoints WHERE run_id = ANY($1::uuid[])`, [
+    seeds.map((s) => s.id),
+  ])
   await runQuery(`DELETE FROM runs WHERE id = ANY($1::uuid[])`, [seeds.map((s) => s.id)])
   await runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [flowId])
   if (AppDataSource.isInitialized) await AppDataSource.destroy()
@@ -130,6 +134,30 @@ describe('GET /api/v1/runs — 运行页数据面', () => {
     expect(stopped.stopReason).toBe('user')
     const completed = (await list('status=completed')).data[0]!
     expect(completed.stopReason).toBeNull()
+  })
+
+  it('透出 hasResumableCheckpoint——控制台不再逐行探 GET /checkpoint（没有的行回 404）', async () => {
+    const stopped = seeds.find((s) => s.status === 'stopped')!
+    await runQuery(
+      `INSERT INTO run_checkpoints (run_id, flow_id, status, topo_hash, snapshot, updated_at)
+       VALUES ($1::uuid, $2::uuid, 'resumable', 'h', '{}'::jsonb, NOW())`,
+      [stopped.id, flowId],
+    )
+    try {
+      const rows = (await list('')).data
+      expect(rows.find((r) => r.runId === stopped.id)!.hasResumableCheckpoint).toBe(true)
+      // 其余行没有 checkpoint：false（不是 null——null 只出现在旧网关的响应里）
+      for (const r of rows.filter((x) => x.runId !== stopped.id)) {
+        expect(r.hasResumableCheckpoint).toBe(false)
+      }
+      // 单行读取（运行现场页）同一列
+      const one = await app.request(`/api/v1/runs/${stopped.id}`)
+      expect(one.status).toBe(200)
+      const body = (await one.json()) as { data: RunItem }
+      expect(body.data.hasResumableCheckpoint).toBe(true)
+    } finally {
+      await runQuery(`DELETE FROM run_checkpoints WHERE run_id = $1::uuid`, [stopped.id])
+    }
   })
 })
 

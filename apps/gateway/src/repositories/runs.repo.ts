@@ -167,16 +167,23 @@ export interface RunHistoryRow {
   priced: boolean | null
   /** 输入 + 输出 token 合计（不含缓存）；无记账行 = null。 */
   tokens: number | null
+  /** 留有 resumable checkpoint（「续跑」入口的判据）。 */
+  has_checkpoint: boolean
 }
 
 /**
  * 运行历史行的读源（列集只在这里定义一次）：运行页列表与单行读取
  * （GET /runs/:runId，运行现场页）共用——两处给控制台的行形状必须一致。
+ * has_checkpoint（2026-12-28）：EXISTS 子查询，判据与 GET /checkpoint 的
+ * resumable 同一口径——控制台此前对每个失败 / 中止行逐个探那个端点，绝大多数
+ * 是 404（网络面板里一排红）。
  */
 const RUN_HISTORY_SELECT_SQL = `SELECT r.id, r.pipeline_id AS flow_id, f.name AS flow_name,
             r.status, r.started_at, r.finished_at, r.duration_ms,
             r.input, r.chat_id, r.created_at, r.directory_id,
             r.resumed_from_run_id, r.source, r.stop_reason,
+            EXISTS (SELECT 1 FROM run_checkpoints c
+                     WHERE c.run_id = r.id AND c.status = 'resumable') AS has_checkpoint,
             (SELECT left(s.error, 160) FROM run_node_spans s
               WHERE s.run_id = r.id AND s.status = 'failed' AND s.error IS NOT NULL
               ORDER BY s.started_at ASC LIMIT 1) AS first_error,

@@ -256,6 +256,7 @@ export function forRunLive(
   flowId: string,
   nodeTypeOf?: (nodeId: string) => string | null | undefined,
   journal?: RunLiveJournalSink,
+  nodeNameOf?: (nodeId: string) => string | null | undefined,
 ): RunLiveTap {
   startSweeper()
   let entry = entries.get(runId)
@@ -283,7 +284,10 @@ export function forRunLive(
         {
           type: 'nodeStart',
           nodeId: n.nodeId,
-          nodeName: n.nodeName,
+          // 展示名优先取画布上的节点 label（宿主的 nodeNameOf：label ?? id）。引擎钩子
+          // 给的 nodeName 是节点的类型注册名（startAgentflow），不该出现在终端段头；
+          // 没注入解析器时（旧调用方 / 单测）照旧透传。
+          nodeName: nodeNameOf?.(n.nodeId) || n.nodeName,
           nodeType: nodeTypeOf?.(n.nodeId) ?? null,
           // 2026-10-07 地基：per-node 实例序号（AD-R4）随帧透传——终端 stdin
           // 行 `nodeId[ordinal]` 与并发迭代插话寻址用；缺省 0。
@@ -300,7 +304,7 @@ export function forRunLive(
       const frame: RunLiveFrame = {
         type: 'nodeEnd',
         nodeId: en.nodeId,
-        nodeName: en.nodeName,
+        nodeName: nodeNameOf?.(en.nodeId) || en.nodeName,
         // 2026-10-07 地基：cached（种子命中跳过）作为独立帧终态（契约枚举
         // 追加，帧形状不变——console 双 builder 兼容）；rejected（工程决策
         // 9d，design-sharp §2.4）= 声明型超限拒绝的可重试黄警档。
@@ -322,7 +326,11 @@ export function forRunLive(
       // 与 span-writer 同款噪音闸：空文本 / 空 label 且无 detail 的活动不发射。
       if (chunk.type === 'text' && chunk.text.length === 0) return
       if (chunk.type === 'activity' && chunk.label.length === 0 && chunk.detail == null) return
-      emit(entry, toDeltaFrame(n, chunk), journal)
+      emit(
+        entry,
+        toDeltaFrame({ nodeId: n.nodeId, nodeName: nodeNameOf?.(n.nodeId) || n.nodeName }, chunk),
+        journal,
+      )
     },
     finish: (status, stopReason) => {
       // 幂等：终态可能从多条路径收口（正常 settle + 异常 catch 兜底），
