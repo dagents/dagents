@@ -384,7 +384,7 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
               {t('运行页')}
             </Link>
             <h1 className="rd-title" data-testid="run-detail-title">
-              {run ? (run.flowName ?? t('（已删除的 Flow）')) : t('运行')}
+              {run ? (run.flowName ?? t('（已删除的工作流）')) : t('运行')}
             </h1>
             <span
               className={`runs-status rd-status runs-st-${tone}`}

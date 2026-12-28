@@ -5,27 +5,27 @@
 
 export const flows: Record<string, string> = {
   // ── 列表页：scope tabs / 工具栏 ──
-  'flow 范围': 'Flow scope',
-  '搜索 flow 名称或 ID…': 'Search flow name or ID…',
-  '搜索 flow': 'Search flows',
-  '{n} / {total} 个 flow': '{n} / {total} flows',
-  '新建 Flow': 'New flow',
+  '工作流范围': 'Workflow scope',
+  '搜索工作流名称或 ID…': 'Search workflows by name or ID…',
+  '搜索工作流': 'Search workflows',
+  '{n} / {total} 个工作流': '{n} / {total} workflows',
+  '新建工作流': 'New workflow',
 
-  // ── 新建 Flow 对话框 ──
+  // ── 新建工作流 对话框 ──
   '基本信息': 'Basics',
   '例如 代码审查流程': 'e.g. Code review pipeline',
-  '一句话说明这个 Flow 做什么': 'One line on what this flow does',
+  '一句话说明这个工作流做什么': 'One line on what this workflow does',
   '创建后会自动跳转到画布编辑器，可在其中添加节点和连线。':
     'After creation you jump straight into the canvas editor to add nodes and edges.',
   '创建并编辑': 'Create & edit',
 
   // ── 列表页：空态 ──
-  '还没有 Flow': 'No flows yet',
-  '没有匹配的 Flow': 'No matching flows',
-  '创建你的第一个 Flow，编排 Agent 协作流程。': 'Create your first Flow to orchestrate agent collaboration.',
+  '还没有工作流': 'No workflows yet',
+  '没有匹配的工作流': 'No matching workflows',
+  '创建你的第一个工作流，编排 Agent 协作。': 'Create your first workflow to orchestrate agent collaboration.',
 
   // ── 列表页：flow 卡片 ──
-  '展开 flow {name} 的运行记录': 'Expand run history of flow {name}',
+  '展开 flow {name} 的运行记录': 'Expand run history of workflow {name}',
   '1 节点': '1 node',
   '{n} 节点': '{n} nodes',
   '1 次运行': '1 run',
@@ -62,7 +62,7 @@ export const flows: Record<string, string> = {
   '{n} 次运行在途，未计入': '{n} runs in flight — not counted',
   '在画布中编辑': 'Edit on the canvas',
   '编辑画布': 'Edit canvas',
-  '运行此 flow': 'Run this flow',
+  '运行此工作流': 'Run this workflow',
   '运行中…': 'Running…',
   '▶ 运行': '▶ Run',
 
@@ -89,7 +89,7 @@ export const flows: Record<string, string> = {
   '模板包含变量，创建时回填到提示词（留空则按缺省值）。': 'This template has variables — they are substituted into prompts on creation (empty falls back to defaults).',
   '留空使用缺省值': 'Leave empty for default',
   '暂无模板。': 'No templates yet.',
-  '还没有自己的模板 —— 在画布页点「另存为模板」把跑通的流程固化下来。': 'No templates of your own yet — click “Save as template” on the canvas to capture a working flow.',
+  '还没有自己的模板 —— 在画布页点「另存为模板」把跑通的流程固化下来。': 'No templates of your own yet — click “Save as template” on the canvas to capture a working workflow.',
   '查看模板 {name}': 'View template {name}',
   '匿名节点': 'anonymous node',
   '降级 LLM': 'degrades to LLM',
@@ -149,19 +149,19 @@ export const flows: Record<string, string> = {
   '{name} 的默认值': 'Default value of {name}',
 
   // ── flowise-canvas 保存拓扑干跑（方案 A4，toast 提示） ──
-  '已保存，但该流程当前无法运行': 'Saved — but this flow cannot run in its current state',
-  '已保存，流程有可疑之处': 'Saved — the flow looks suspicious',
+  '已保存，但该流程当前无法运行': 'Saved — but this workflow cannot run in its current state',
+  '已保存，流程有可疑之处': 'Saved — the workflow looks suspicious',
   '等 {n} 条': '{n} issues in total',
 
   // ── 2026-08-26 全站 UX 优化新增词条 ──
-  'Flow 列表加载失败（HTTP {status}）': 'Flow list failed to load (HTTP {status})',
+  '工作流列表加载失败（HTTP {status}）': 'Workflow list failed to load (HTTP {status})',
   '运行失败（HTTP {status}）': 'Run failed (HTTP {status})',
   '运行已提交，但未能获取运行 ID': 'Run submitted, but no run id was returned',
-  'Flow 已删除': 'Flow deleted',
-  '删除 Flow 失败：{error}': 'Failed to delete flow: {error}',
-  '删除 Flow「{name}」？此操作不可撤销。': 'Delete flow “{name}”? This cannot be undone.',
-  '新工作流名称': 'New flow name',
-  '流程结构': 'Flow structure',
+  '工作流已删除': 'Workflow deleted',
+  '删除工作流失败：{error}': 'Failed to delete workflow: {error}',
+  '删除工作流「{name}」？此操作不可撤销。': 'Delete workflow “{name}”? This cannot be undone.',
+  '新工作流名称': 'New workflow name',
+  '流程结构': 'Workflow structure',
   '并行': 'parallel',
   '暂无运行记录 — 点「运行」或到画布中触发': 'No runs yet — press “Run” or trigger from the canvas',
   '运行记录': 'Run history',
@@ -187,17 +187,17 @@ export const flows: Record<string, string> = {
   '查看与回滚历史版本（保存结构变更时自动存档）': 'View & restore version history (snapshots are taken on structural saves)',
   '（当前结构会先自动存档，可再回滚回来）': ' (the current structure is snapshotted first, so you can roll back again)',
   '回滚中…': 'Restoring…',
-  '流程上下文': 'Flow context',
+  '流程上下文': 'Workflow context',
   '上下文': 'Context',
   '运行时注入每个 LLM / Agent 节点的系统提示前部（预算内截断）；随版本快照与回滚。': 'Injected at the front of every LLM / Agent node system prompt at runtime (truncated to budget); snapshotted and restored with versions.',
-  '例：本流程的领域背景、术语表、固定约束、输出风格要求…': 'e.g. domain background, glossary, fixed constraints, output style for this flow…',
+  '例：本流程的领域背景、术语表、固定约束、输出风格要求…': 'e.g. domain background, glossary, fixed constraints, output style for this workflow…',
   '保存失败：{error}': 'Save failed: {error}',
-  '编辑流程上下文（运行时注入 LLM / Agent 节点）': 'Edit flow context (injected into LLM / Agent nodes at runtime)',
+  '编辑流程上下文（运行时注入 LLM / Agent 节点）': 'Edit workflow context (injected into LLM / Agent nodes at runtime)',
   '续跑': 'Resumed',
   '从断点续跑：{id}': 'Resumed from checkpoint of run {id}',
   'tokens': 'tokens',
   '创建失败（HTTP {status}）': 'Create failed (HTTP {status})',
-  '未命名 Flow': 'Untitled Flow',
+  '未命名 Flow': 'Untitled workflow',
   '工作流加载失败': 'Failed to load workflow',
   // 画布页找不到 / 加载失败的空态（2026-12-28）
   '找不到这个工作流': 'Workflow not found',
@@ -212,7 +212,7 @@ export const flows: Record<string, string> = {
 '状态筛选': 'Status filter',
 '还没有运行记录': 'No runs yet',
 '加载运行历史…': 'Loading run history…',
-'（已删除的 Flow）': '(deleted flow)',
+'（已删除的工作流）': '(deleted workflow)',
 
 // ── 2026-09-04 像素级设计修复（PX-F01~F09）新增词条 ──
 // generate-flow-dialog：说明行 + 生成中步骤文案轮换（PX-F06）
@@ -235,7 +235,7 @@ export const flows: Record<string, string> = {
   '基于条件的分支': 'Branches on conditions',
   '遍历列表项，逐项执行循环体': 'Runs the loop body once per item of a JSON array',
   '执行子工作流（共享本次运行的智能体与技能）': 'Runs another flow as a subflow — shares this run’s agents and skills',
-  '暂停等待人工输入': 'Pauses the flow until the user answers in the run panel',
+  '暂停等待人工输入': 'Pauses the workflow until the user answers in the run panel',
   '直接回复用户': 'Sends a direct reply to the user',
   '执行自定义 JavaScript 代码': 'Runs custom JavaScript code',
   '添加节点': 'Add node',
@@ -277,11 +277,11 @@ export const flows: Record<string, string> = {
   '目录已添加：{name}': 'Directory added: {name}',
   '已保存 ✓': 'Saved ✓',
   '保存失败': 'Save failed',
-  '把这个流程的当前配置存为可复用模板': 'Save the current flow config as a reusable template',
+  '把这个流程的当前配置存为可复用模板': 'Save the current workflow config as a reusable template',
   '添加新的项目目录': 'Add a new project directory',
   '模板已就绪 —— 填入任务输入，跑起来看看效果': 'Template ready — fill in the task input and give it a run',
   '立即运行': 'Run now',
-  '删除此 Flow': 'Delete this flow',
+  '删除此工作流': 'Delete this workflow',
   '生成中…': 'Generating…',
   // ── 轨迹视图（2026-10-01，参考 deepseek-harness Trajectory）──
   '轨迹': 'Trace',
@@ -319,8 +319,8 @@ export const flows: Record<string, string> = {
   '同时删除它的运行记录': 'Also delete its run records',
   '运行记录只是执行轨迹；账单与审计不受影响':
     'Run records are only execution traces; billing and audit are unaffected',
-  'Flow 已删除，连同 {n} 条运行记录（账单保留）':
-    'Flow deleted, along with {n} run records (billing kept)',
+  '工作流已删除，连同 {n} 条运行记录（账单保留）':
+    'Workflow deleted, along with {n} run records (billing kept)',
   '{n} 条运行仍在进行，没有删——收尾后可在运行页删除':
     '{n} runs were still in progress and were kept — delete them from the Runs page once they finish',
   '共 {n} 项产出': '{n} deliverable(s)',
@@ -352,7 +352,7 @@ export const flows: Record<string, string> = {
   // ── 试运行（R10，2026-10-07 design-sharp §4.7）─────────────────────────
   '试运行': 'Trial run',
   '试运行此节点': 'Trial-run this node',
-  '试运行全图': 'Trial-run the whole flow',
+  '试运行全图': 'Trial-run the whole workflow',
   '试运行的模拟输入': 'Simulated input for the trial run',
   '外部上游输入（选中集外的入边来源）': 'External upstream inputs (incoming-edge sources outside the selection)',
   '正在查找最近一次运行的输出…': 'Looking up the latest run output…',

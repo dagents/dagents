@@ -112,22 +112,22 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
 
     // Scope tabs (全部 / 已归档) — 「我的」已按产品裁决删除（单机无账户
     // 体系，flows-view 内注释），断言与 UI 对齐。
-    // role=tablist aria-label="flow 范围". The tab accessible name includes
+    // role=tablist aria-label="工作流范围". The tab accessible name includes
     // the count span, so use a RegExp for partial matching.
-    const scopeTabs = page.getByRole('tablist', { name: 'flow 范围' })
+    const scopeTabs = page.getByRole('tablist', { name: '工作流范围' })
     await expect(scopeTabs).toBeVisible()
     await expect(scopeTabs.getByRole('tab', { name: /全部/ })).toBeVisible()
     await expect(scopeTabs.getByRole('tab', { name: /已归档/ })).toBeVisible()
 
     // Search input — flows-view.tsx:368-375, <input type="search"
-    // aria-label="搜索 flow">.
-    await expect(page.getByRole('searchbox', { name: '搜索 flow' })).toBeVisible()
+    // aria-label="搜索工作流">.
+    await expect(page.getByRole('searchbox', { name: '搜索工作流' })).toBeVisible()
 
     // 2026-08-19：状态筛选 chips（假筛选）已在全库审计中移除，不再断言。
 
-    // Result count — "<n> / <m> 个 flow"（精确到 .result-count，避免
+    // Result count — "<n> / <m> 个工作流"（精确到 .result-count，避免
     // 命中空状态文案「选择一个 flow 查看概览」的 strict violation）
-    await expect(page.locator('.result-count')).toContainText('个 flow')
+    await expect(page.locator('.result-count')).toContainText('个工作流')
 
     // The flow-cards container renders. When the workflow engine has AGENTFLOW
     // chatflows, .flow-card rows appear here; when empty, an empty-state
@@ -153,7 +153,7 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
     const card = page.locator('.flow-card', { hasText: 'e2e-flw02-run-jump' }).first()
-    await card.getByTitle('运行此 flow').click()
+    await card.getByTitle('运行此工作流').click()
     const dialog = page.locator('.modal-dialog.open')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: '开始运行' }).click()

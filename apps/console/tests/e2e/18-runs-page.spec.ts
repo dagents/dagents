@@ -490,7 +490,7 @@ test.describe('全局运行页 /runs（RN）', () => {
     await page.goto('/runs')
     await expect(page.locator('table.runs-table')).toBeVisible({ timeout: 30_000 })
     const row = rowOf(page, orphanRunId)
-    await expect(row).toContainText('（已删除的 Flow）')
+    await expect(row).toContainText('（已删除的工作流）')
     // 流程没了 = 画布 404：行内不给「打开 / 重跑」这些死入口
     await expect(row.getByRole('link', { name: '打开' })).toHaveCount(0)
     await expect(row.getByRole('button', { name: '重跑' })).toHaveCount(0)

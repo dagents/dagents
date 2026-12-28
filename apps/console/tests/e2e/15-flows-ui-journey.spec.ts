@@ -47,9 +47,9 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
 
-    // 新建 Flow 对话框 → 命名创建
-    await page.getByRole('button', { name: '新建 Flow' }).first().click()
-    const dialog = page.locator('[aria-label="新建 Flow"]')
+    // 新建工作流 对话框 → 命名创建
+    await page.getByRole('button', { name: '新建工作流' }).first().click()
+    const dialog = page.locator('[aria-label="新建工作流"]')
     await expect(dialog).toBeVisible()
     await dialog.locator('input').first().fill('e2e-ui01-journey')
     await dialog.getByRole('button', { name: /创建/ }).click()
@@ -65,7 +65,7 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     await page.goto('/')
     const card = page.locator('.flow-card').filter({ hasText: 'e2e-ui01-journey' }).first()
     await expect(card).toBeVisible({ timeout: 15_000 })
-    await card.getByTitle('运行此 flow').click()
+    await card.getByTitle('运行此工作流').click()
     const runDialog = page.locator('.modal-dialog.open')
     await expect(runDialog).toBeVisible()
     await runDialog.getByRole('button', { name: '开始运行' }).click()

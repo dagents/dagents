@@ -27,7 +27,7 @@ export const chat: Record<string, string> = {
   '关闭弹窗 / 菜单': 'Close dialog / menu',
   '前往首页': 'Go to Home',
   '前往 Agent': 'Go to Agents',
-  '前往 Flow': 'Go to Flows',
+  '前往 Flow': 'Go to Workflows',
   '前往设置': 'Go to Settings',
   '全局': 'Global',
   '按': 'Press',

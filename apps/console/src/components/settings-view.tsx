@@ -478,7 +478,7 @@ function LlmProvidersTab(): React.ReactElement {
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} className="tc muted settings-empty">
-                  {query || statusFilter ? t('没有匹配的 Provider。') : t('还没有 Provider。不配置也能跑：Flow 节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')}
+                  {query || statusFilter ? t('没有匹配的 Provider。') : t('还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')}
                 </td>
               </tr>
             ) : (

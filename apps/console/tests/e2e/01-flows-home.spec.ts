@@ -36,7 +36,7 @@ test.describe('Home — Workflow-First IA (UC-CHAT-01 / 01b)', () => {
     // 机器上空态 Hero 也有同名入口（可访问名带副标题），两个按钮会撞 strict。
     await expect(page.getByRole('button', { name: '从模板创建' })).toBeVisible()
     await expect(page.getByRole('button', { name: '一句话生成' }).first()).toBeVisible()
-    await expect(page.getByRole('button', { name: '新建 Flow' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '新建工作流' })).toBeVisible()
     // Chat 会话面已退役：悬浮副驾入口不再渲染（上面的正向断言已证明页面
     // 完成挂载，这条负向断言不是空过）
     await expect(page.getByRole('button', { name: '打开聊天' })).toHaveCount(0)

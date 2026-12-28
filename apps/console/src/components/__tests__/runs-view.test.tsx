@@ -649,12 +649,12 @@ describe('RunsView — §6b 空表也能被点亮', () => {
 })
 
 describe('RunsView — §7 流程已删', () => {
-  it('flowName 为 null 的行：显示（已删除的 Flow），不给任何跳转 / 重跑入口', async () => {
+  it('flowName 为 null 的行：显示（已删除的工作流），不给任何跳转 / 重跑入口', async () => {
     installFetch()
     render(<RunsView />)
     await screen.findByText('已加载 12 条')
     const gone = row('r-gone')
-    expect(within(gone).getByText('（已删除的 Flow）')).toBeInTheDocument()
+    expect(within(gone).getByText('（已删除的工作流）')).toBeInTheDocument()
     expect(gone.querySelector('a')).toBeNull()
     expect(within(gone).queryByRole('button', { name: '重跑' })).not.toBeInTheDocument()
     expect(within(gone).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()

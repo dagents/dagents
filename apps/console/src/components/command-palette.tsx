@@ -94,7 +94,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     })
     cmds.push({
       id: 'act-new-flow',
-      label: '新建 Flow',
+      label: '新建工作流',
       hint: '操作',
       group: '操作',
       icon: 'plus',

@@ -184,9 +184,9 @@ export const runs: Record<string, string> = {
     'Regenerate the token? The old URL stops working immediately, and the new token is shown only once.',
   重新生成失败: 'Failed to regenerate',
   '删除 Webhook': 'Delete webhook',
-  '外部系统将无法再触发这个流程。': 'External systems will no longer be able to trigger this flow.',
+  '外部系统将无法再触发这个流程。': 'External systems will no longer be able to trigger this workflow.',
   '删除 Webhook？外部系统将无法再触发这个流程。':
-    'Delete the webhook? External systems will no longer be able to trigger this flow.',
+    'Delete the webhook? External systems will no longer be able to trigger this workflow.',
   '已删除 Webhook': 'Webhook deleted',
 
   // ── 行内看产出 / 删除运行记录（2026-12-26 产品走查） ──
@@ -208,8 +208,8 @@ export const runs: Record<string, string> = {
     'Delete this run record? Its execution trace is removed too; billing is kept. This cannot be undone.',
   已删除运行记录: 'Run record deleted',
   '删除运行记录失败：{reason}': 'Failed to delete run record: {reason}',
-  '清除已删除流程的记录（{n}）': 'Clear records of deleted flows ({n})',
-  '流程已经删了、运行记录还留着的行': 'Runs whose flow has since been deleted',
+  '清除已删除流程的记录（{n}）': 'Clear records of deleted workflows ({n})',
+  '流程已经删了、运行记录还留着的行': 'Runs whose workflow has since been deleted',
   '清除 {n} 条已删除流程的运行记录？账单保留；此操作不可撤销。':
     'Clear {n} run records of deleted flows? Billing is kept. This cannot be undone.',
   '已清除 {n} 条运行记录': 'Cleared {n} run records',

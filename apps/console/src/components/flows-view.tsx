@@ -341,14 +341,14 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
       const runsKept = json.data?.runsKept ?? 0
       toast.success(
         deleteRuns && runsDeleted > 0
-          ? t('Flow 已删除，连同 {n} 条运行记录（账单保留）', { n: runsDeleted })
-          : t('Flow 已删除'),
+          ? t('工作流已删除，连同 {n} 条运行记录（账单保留）', { n: runsDeleted })
+          : t('工作流已删除'),
       )
       if (runsKept > 0) {
         toast.info(t('{n} 条运行仍在进行，没有删——收尾后可在运行页删除', { n: runsKept }), 6000)
       }
     } catch (err) {
-      toast.error(t('删除 Flow 失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
+      toast.error(t('删除工作流失败：{error}', { error: err instanceof Error ? err.message : String(err) }))
     } finally {
       setDeletingFlowPending(false)
       setDeletingFlowId(null)
@@ -375,7 +375,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         const json = (await res.json()) as FlowListResponse
         if (cancelled) return
         if (!res.ok || !json.success || !json.data) {
-          setListError(json.error ?? t('Flow 列表加载失败（HTTP {status}）', { status: res.status }))
+          setListError(json.error ?? t('工作流列表加载失败（HTTP {status}）', { status: res.status }))
           setFlows([])
         } else {
           setFlows(mapFlowList(json.data))
@@ -482,7 +482,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         {/* 首次运行环境自检（2026-09-18）：CLI/Provider 皆无时提前亮黄牌 ——
             「零配置基线」的前提是本机至少有一样；就绪时不渲染。 */}
         <FirstRunReadiness />
-        <div className="scope-tabs mb-6" role="tablist" aria-label={t('flow 范围')}>
+        <div className="scope-tabs mb-6" role="tablist" aria-label={t('工作流范围')}>
           <button
             type="button"
             role="tab"
@@ -510,15 +510,15 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             <Icon name="search" />
             <input
               type="search"
-              placeholder={t('搜索 flow 名称或 ID…')}
-              aria-label={t('搜索 flow')}
+              placeholder={t('搜索工作流名称或 ID…')}
+              aria-label={t('搜索工作流')}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
           </div>
           {!listError ? (
             <span className="result-count">
-              {t('{n} / {total} 个 flow', { n: visibleFlows.length, total: flows.length })}
+              {t('{n} / {total} 个工作流', { n: visibleFlows.length, total: flows.length })}
             </span>
           ) : null}
           <div className="toolbar-spacer" />
@@ -547,7 +547,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             onClick={() => setCreateOpen(true)}
           >
             <Icon name="plus" style={{ width: 14, height: 14 }} />
-            {t('新建 Flow')}
+            {t('新建工作流')}
           </button>
         </div>
 
@@ -599,10 +599,10 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
             ) : (
             <div className="empty-state">
               <div className="empty-state-icon" aria-hidden="true"><Icon name="zap" style={{ width: 28, height: 28 }} /></div>
-              <div className="h">{flows.length === 0 ? t('还没有 Flow') : t('没有匹配的 Flow')}</div>
+              <div className="h">{flows.length === 0 ? t('还没有工作流') : t('没有匹配的工作流')}</div>
               <div className="d">
                 {flows.length === 0
-                  ? t('创建你的第一个 Flow，编排 Agent 协作流程。')
+                  ? t('创建你的第一个工作流，编排 Agent 协作。')
                   : t('试试调整筛选条件或清除搜索。')}
               </div>
               {flows.length === 0 ? (
@@ -612,7 +612,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                   onClick={() => setCreateOpen(true)}
                 >
                   <Icon name="plus" style={{ width: 14, height: 14 }} />
-                  {t('新建 Flow')}
+                  {t('新建工作流')}
                 </button>
               ) : (
                 <button
@@ -762,7 +762,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                         className="btn btn-accent btn-sm"
                         data-action="run"
                         data-flow-id={f.id}
-                        title={t('运行此 flow')}
+                        title={t('运行此工作流')}
                         disabled={runningId === f.id}
                         onClick={(e) => {
                           e.stopPropagation()
@@ -775,8 +775,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                       <button
                         type="button"
                         className="btn btn-ghost btn-sm flow-del-icon"
-                        title={t('删除此 Flow')}
-                        aria-label={t('删除此 Flow')}
+                        title={t('删除此工作流')}
+                        aria-label={t('删除此工作流')}
                         disabled={deletingFlowPending && deletingFlowId === f.id}
                         onClick={(e) => {
                           e.stopPropagation()
@@ -801,7 +801,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                       onClick={(e) => e.stopPropagation()}
                     >
                       <span className="flow-delete-text">
-                        {t('删除 Flow「{name}」？此操作不可撤销。', { name: f.name })}
+                        {t('删除工作流「{name}」？此操作不可撤销。', { name: f.name })}
                       </span>
                       <label className="flow-delete-runs" title={t('运行记录只是执行轨迹；账单与审计不受影响')}>
                         <input

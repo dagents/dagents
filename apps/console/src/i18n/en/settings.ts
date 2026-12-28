@@ -26,7 +26,7 @@ export const settings: Record<string, string> = {
   '+ 新建 Provider': '+ New provider',
   '操作': 'Actions',
   '没有匹配的 Provider。': 'No matching providers.',
-  '还没有 Provider。不配置也能跑：Flow 节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。':
+  '还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。':
     'No providers yet — and that’s fine: flow nodes fall back to the local CLI (slower, uses your subscription). Configure an HTTP provider for speed and unified billing. Click “+ New provider” to get started.',
   '测试连接': 'Test connection',
   'Provider 配置由网关统一管理，API Key 以掩码形式显示，原文不返回前端。所有 LLM 调用经网关统一鉴权与路由。':

@@ -188,13 +188,13 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     expect(await screen.findByText('发布门控（HITL）')).toBeInTheDocument()
 
     // Type a query matching neither fixture — the list empties.
-    const search = screen.getByLabelText('搜索 flow')
+    const search = screen.getByLabelText('搜索工作流')
     await userEvent.type(search, '不存在的flow')
     expect(screen.queryByText('论文批量复现流水线')).not.toBeInTheDocument()
     expect(screen.queryByText('发布门控（HITL）')).not.toBeInTheDocument()
 
     // The empty-state copy the design renders when no flow matches.
-    expect(screen.getByText(/没有匹配的 flow/i)).toBeInTheDocument()
+    expect(screen.getByText(/没有匹配的工作流/)).toBeInTheDocument()
   })
 
   it('the edit button routes to /flows/:id/edit (M2.3 route wiring)', async () => {
@@ -225,7 +225,7 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
   /**
    * 在既有桩外面包一层：只记录 DELETE 打到哪，并按网关信封回执
    * （`{ success, data: { deleted, id, runsDeleted, runsKept } }` —— 计数在
-   * data 里；走查时前端从顶层读过一次，回执静默退化成「Flow 已删除」）。
+   * data 里；走查时前端从顶层读过一次，回执静默退化成「工作流已删除」）。
    */
   function captureDeletes(counts: { runsDeleted?: number; runsKept?: number } = {}): string[] {
     const deletes: string[] = []
@@ -249,7 +249,7 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
 
   async function openDeleteConfirm(): Promise<void> {
     const card = (await screen.findByText('发布门控（HITL）')).closest('.flow-card') as HTMLElement
-    await userEvent.click(within(card).getByRole('button', { name: '删除此 Flow' }))
+    await userEvent.click(within(card).getByRole('button', { name: '删除此工作流' }))
   }
 
   it('缺省勾上「同时删除运行记录」→ 确认 → DELETE 带 ?deleteRuns=1，回执报删了几条', async () => {
@@ -268,7 +268,7 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     expect(screen.getByText('同时删除 1 条运行记录')).toBeInTheDocument()
     await userEvent.click(screen.getByTestId('flow-delete-confirm'))
     await waitFor(() => expect(deletes).toEqual(['/api/workflows/flow_gate_03?deleteRuns=1']))
-    expect(await screen.findByText('Flow 已删除，连同 1 条运行记录（账单保留）')).toBeInTheDocument()
+    expect(await screen.findByText('工作流已删除，连同 1 条运行记录（账单保留）')).toBeInTheDocument()
   })
 
   it('还有在途运行的：如实说留下几条、去运行页删', async () => {
@@ -282,7 +282,7 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     await openDeleteConfirm()
     await userEvent.click(await screen.findByTestId('flow-delete-confirm'))
     expect(
-      await screen.findByText('Flow 已删除，连同 2 条运行记录（账单保留）'),
+      await screen.findByText('工作流已删除，连同 2 条运行记录（账单保留）'),
     ).toBeInTheDocument()
     expect(
       await screen.findByText('1 条运行仍在进行，没有删——收尾后可在运行页删除'),
@@ -302,7 +302,7 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     expect(screen.getByTestId('flow-delete-runs')).not.toBeChecked()
     await userEvent.click(screen.getByTestId('flow-delete-confirm'))
     await waitFor(() => expect(deletes).toEqual(['/api/workflows/flow_gate_03']))
-    expect(await screen.findByText('Flow 已删除')).toBeInTheDocument()
+    expect(await screen.findByText('工作流已删除')).toBeInTheDocument()
     expect(screen.queryByText(/连同 \d+ 条运行记录/)).toBeNull()
   })
 })

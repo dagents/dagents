@@ -776,7 +776,7 @@ export function RunsView(): React.ReactElement {
                             title={run.flowName ?? undefined}
                           >
                             {flowGone ? (
-                              <span className="runs-flow-name">{t('（已删除的 Flow）')}</span>
+                              <span className="runs-flow-name">{t('（已删除的工作流）')}</span>
                             ) : (
                               <Link className="runs-flow-link" href={href}>
                                 {run.flowName}
