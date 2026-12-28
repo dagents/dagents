@@ -98,8 +98,14 @@ URL（`?tab=plaza` 可深链、可分享），画布检查器入口直接指向�
 - 卡片显示 `vibe`（人格标语，斜体引用行）——取代对用户无意义的字节数（体积降级为次要信息）。
 - 「全部」视图按分区分组渲染（quickstart 置顶 → 各分部小节），配合 `content-visibility: auto`
   做廉价虚拟化（300+ 卡无虚拟滚动库依赖）。
-- 空态（理论上仅 builtin 目录被删时出现）保留挂载表单；底部常驻「挂载完整 The Agency 库」
-  引导（clone 命令一键复制）——广场从「断头路」变成「可扩展入口」。
+- 空态（理论上仅 builtin 目录被删时出现）保留挂载表单；底部「挂载完整 The Agency 库」引导
+  （clone 命令一键复制）——广场从「断头路」变成「可扩展入口」。**只在请求成功返回且本库不满
+  （条目数 < `FULL_LIBRARY_SIZE` 282）时出现**：扫描中 / 出错 / 已挂满都不出现（2026-12-28 挑刺客户
+  第 2 轮：扫描窗口里「0 / 0 个人格」+ clone 引导读起来像「库是空的、装坏了」）；扫描期间计数写
+  「正在扫描人格库…」，空态卡只在**成功返回 0 条**时渲染。
+- 部门标签是库目录数据：英文标签（Engineering…）的中文在 `apps/console/src/i18n/zh.ts`，「快速开始」
+  的英文在 `en/agents.ts`；quickstart 两个人格（中文 frontmatter）的英文展示文案在
+  `lib/builtin-persona-i18n.ts`（按库 id = frontmatter name 的 slug）。
 
 ### D5 — 归档 CHECK 修复（顺手）
 
