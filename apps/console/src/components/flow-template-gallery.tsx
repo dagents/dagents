@@ -438,9 +438,8 @@ export function FlowTemplateGallery({
                       </span>
                       <div className="alib-member-body">
                         <div className="alib-member-name">{r.personaName ?? t('匿名节点')}</div>
-                        <div className="alib-member-label">
-                          {r.division ? `${r.division} · ` : ''}
-                          {r.nodeId}
+                        <div className="alib-member-label" title={r.nodeId}>
+                          {r.nodeLabel || r.nodeId}
                         </div>
                       </div>
                       <span

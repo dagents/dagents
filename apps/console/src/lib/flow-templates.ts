@@ -34,6 +34,8 @@ export function flowTemplateCategoryLabel(category: string): string {
 export interface FlowTemplateMemberSummary {
   personaName: string | null
   nodeId: string
+  /** 节点在画布上的名字；旧网关不回这个字段（undefined）。 */
+  nodeLabel?: string | null
   available: boolean
   division: string | null
 }

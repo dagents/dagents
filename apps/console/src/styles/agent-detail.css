@@ -274,6 +274,32 @@
   color: var(--fg-2);
   margin-bottom: var(--space-4);
 }
+
+/* 删除确认框里的引用明细（挑刺客户第 2 轮）：哪些工作流在用它 + 节点名，名字可点去画布 */
+.agent-delete-refs {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft, var(--accent-soft));
+  border: 1px solid color-mix(in srgb, var(--warn, var(--accent)) 25%, transparent);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.agent-delete-refs ul {
+  margin: var(--space-2) 0 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.agent-delete-refs a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.agent-delete-ref-nodes {
+  font-size: var(--text-xs);
+}
 .agent-delete-actions {
   display: flex;
   justify-content: flex-end;

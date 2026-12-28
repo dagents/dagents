@@ -17,6 +17,7 @@ import {
   type RosterPick,
   type RosterSource,
 } from '@/lib/agent-factory-plan'
+import { localizePersona } from '@/lib/builtin-persona-i18n'
 
 export interface FactoryPoolProps {
   library: AgentLibraryCatalog | null
@@ -36,7 +37,7 @@ export function FactoryPool({
   busy,
   onTogglePick,
 }: FactoryPoolProps): React.ReactElement {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [sourceTab, setSourceTab] = useState<RosterSource>('library')
   const [division, setDivision] = useState('')
   const [search, setSearch] = useState('')
@@ -120,9 +121,11 @@ export function FactoryPool({
                 item={libraryEntryToPick(e)}
                 picked={picked}
                 disabled={busy}
-                title={e.description}
+                // 展示文案随界面语言；pick.name 仍是原名（协作方案按名匹配）
+                displayName={localizePersona(e, locale).name}
+                title={localizePersona(e, locale).description}
                 emoji={e.emoji ?? '🤖'}
-                desc={e.description}
+                desc={localizePersona(e, locale).description}
                 onToggle={onTogglePick}
               />
             ))
@@ -157,6 +160,8 @@ interface PickRowProps {
   desc: string
   /** 悬停全文（人格条目的简介）；已启用 agent 行不带。 */
   title?: string
+  /** 展示名（随界面语言译过的）；缺省用 item.name。 */
+  displayName?: string
   onToggle: (pick: RosterPick) => void
 }
 
@@ -168,6 +173,7 @@ function PickRow({
   emoji,
   desc,
   title,
+  displayName,
   onToggle,
 }: PickRowProps): React.ReactElement {
   const on = picked.has(item.selKey)
@@ -185,7 +191,7 @@ function PickRow({
       </span>
       <span className="af-pick-emoji">{emoji}</span>
       <span className="af-pick-body">
-        <span className="af-pick-name">{item.name}</span>
+        <span className="af-pick-name">{displayName ?? item.name}</span>
         <span className="af-pick-desc">{desc}</span>
       </span>
     </button>

@@ -273,6 +273,39 @@ export async function fetchAgents(): Promise<{ agents: CatalogAgent[]; truncated
   return { agents: (data.agents ?? []).map(mapDtoToCatalogAgent), truncated: data.truncated }
 }
 
+/** 仍在引用某个 Agent 的工作流（删除预检 / 409 明细共用一个形状，网关单源 scanAgentReferences）。 */
+export interface AgentFlowReference {
+  flowId: string
+  flowName: string
+  /** 引用它的画布节点 id。 */
+  nodeIds: string[]
+  /** 节点在画布上的名字（与 nodeIds 同序；旧网关不回这个字段）。 */
+  nodeLabels?: string[]
+}
+
+/**
+ * 删除前预检：`GET /api/v1/agents/:id/references` → 还在引用这个 Agent 的工作流。
+ * 读不到就当「未知」（调用方放行，DELETE 自己还会 409）——护栏不该放大成「删不了」。
+ */
+export async function fetchAgentReferences(id: string): Promise<AgentFlowReference[]> {
+  const data = await apiFetch<{ references: AgentFlowReference[] }>(
+    `/api/agents/${encodeURIComponent(id)}/references`,
+    undefined,
+    'agent references',
+  )
+  return data.references ?? []
+}
+
+/** 从 DELETE 的 409 响应体里取引用明细（网关 `fail` 把 extra 摊在信封顶层：`{ success, error, references, hint }`）。 */
+export function referencesFromDeleteResponse(body: unknown): AgentFlowReference[] | null {
+  const refs = (body as { references?: unknown } | null)?.references
+  if (!Array.isArray(refs)) return null
+  return refs.filter(
+    (r): r is AgentFlowReference =>
+      !!r && typeof r === 'object' && typeof (r as AgentFlowReference).flowId === 'string',
+  )
+}
+
 /** Fetch + map one agent (`GET /api/v1/agents/:id` → `{ data: { agent } }`). */
 export async function fetchAgentDetail(id: string): Promise<CatalogAgent> {
   const data = await apiFetch<{ agent: AgentDto }>(

@@ -28,6 +28,7 @@ import {
   type AgentKind,
 } from '@/lib/agents-catalog'
 import { formatBytes } from '@/lib/format'
+import { localizePersona } from '@/lib/builtin-persona-i18n'
 import {
   type AgentLibraryCatalog,
   type AgentLibraryDetail,
@@ -64,11 +65,13 @@ const DRIFT_BADGES: Record<string, string> = {
 /** 完整 The Agency 库的挂载引导命令（docs/agent-plaza.md §7）。 */
 const FULL_LIBRARY_CLONE_CMD =
   'git clone https://github.com/msitarzewski/agency-agents ~/.agents/agent-library'
+/** 完整库的人格数（同上文档）；本库少于这个数才提「想要完整库？」。 */
+const FULL_LIBRARY_SIZE = 282
 
 export function AgentPlaza(): React.ReactElement {
   const router = useRouter()
   const toast = useToast()
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
 
   const [catalog, setCatalog] = useState<AgentLibraryCatalog | null>(null)
   const [drift, setDrift] = useState<AgentLibraryDriftItem[]>([])
@@ -141,8 +144,10 @@ export function AgentPlaza(): React.ReactElement {
     return counts
   }, [entries])
 
-  // 部门标签是库目录（divisions.json）里的数据：内置库的中文标签经 t() 译出
-  // （「快速开始」→ Quick start），用户自挂库的标签没有词条、原样回退。
+  // 部门标签是库目录（divisions.json）里的数据：内置库与上游完整库的英文标签
+  // 经 zh 词典译出（Engineering → 工程，i18n/zh.ts；dict-hygiene §3 盯着内置库
+  // 每个标签都有译名），中文标签「快速开始」经 en 词典译出；自挂库的自定义
+  // 部门没有词条、原样回退。
   const divisionLabel = useCallback(
     (key: string): string => {
       const label = catalog?.divisions.find((d) => d.key === key)?.label ?? key
@@ -275,8 +280,8 @@ export function AgentPlaza(): React.ReactElement {
               {detail.emoji ?? '🤖'}
             </span>
             <div>
-              <div className="alib-confirm-name">{detail.name}</div>
-              <div className="alib-confirm-desc">{detail.description}</div>
+              <div className="alib-confirm-name">{localizePersona(detail, locale).name}</div>
+              <div className="alib-confirm-desc">{localizePersona(detail, locale).description}</div>
             </div>
           </div>
           <dl className="alib-confirm-meta">
@@ -400,8 +405,10 @@ export function AgentPlaza(): React.ReactElement {
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
-            <span className="alib-count">
-              {t('{n} / {total} 个人格', { n: visible.length, total: entries.length })}
+            <span className="alib-count" data-testid="alib-count">
+              {loading
+                ? t('正在扫描人格库…')
+                : t('{n} / {total} 个人格', { n: visible.length, total: entries.length })}
             </span>
           </div>
 
@@ -498,6 +505,8 @@ export function AgentPlaza(): React.ReactElement {
                   {section.entries.map((entry) => {
                     const d = driftById.get(entry.id)
                     const isBuiltin = entry.source === 'builtin'
+                    // 展示文案随界面语言（quickstart 两个人格是中文数据，EN 界面换译文）
+                    const shown = localizePersona(entry, locale)
                     return (
                       <div
                         key={entry.id}
@@ -508,9 +517,9 @@ export function AgentPlaza(): React.ReactElement {
                           {entry.emoji ?? '🤖'}
                         </div>
                         <div className="atg-card-body">
-                          <div className="atg-card-name">{entry.name}</div>
-                          <div className="atg-card-desc">{entry.description}</div>
-                          {entry.vibe ? <div className="alib-card-vibe">{entry.vibe}</div> : null}
+                          <div className="atg-card-name">{shown.name}</div>
+                          <div className="atg-card-desc">{shown.description}</div>
+                          {shown.vibe ? <div className="alib-card-vibe">{shown.vibe}</div> : null}
                         </div>
                         {/* 唯一主操作（启用/更新 = 墨色）；整卡可点开预览确认步。
                                 角标优先级：drift 状态 > 内置 > 体积（hover 次要信息）。 */}
@@ -548,20 +557,23 @@ export function AgentPlaza(): React.ReactElement {
           )}
 
           {/* 广场脚注：完整库挂载引导 + 当前挂载根（docs/agent-plaza.md D4）。 */}
-          {!detail && (
+          {!detail && !loading && !error && catalog && (
             <div className="alib-footer">
-              <div className="alib-footer-clone">
-                <span className="alib-footer-label">{t('想要完整库（282+ 人格）？')}</span>
-                <code className="alib-footer-cmd">{FULL_LIBRARY_CLONE_CMD}</code>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => void copyCloneCmd()}
-                >
-                  <Icon name={copied ? 'check' : 'copy'} style={{ width: 12, height: 12 }} />
-                  {copied ? t('已复制') : t('复制命令')}
-                </button>
-              </div>
+              {/* 完整库引导只在本库不满时出现：扫描中 / 已挂满还教人 git clone 是噪音（挑刺客户第 2 轮）。 */}
+              {entries.length < FULL_LIBRARY_SIZE && (
+                <div className="alib-footer-clone">
+                  <span className="alib-footer-label">{t('想要完整库（282+ 人格）？')}</span>
+                  <code className="alib-footer-cmd">{FULL_LIBRARY_CLONE_CMD}</code>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => void copyCloneCmd()}
+                  >
+                    <Icon name={copied ? 'check' : 'copy'} style={{ width: 12, height: 12 }} />
+                    {copied ? t('已复制') : t('复制命令')}
+                  </button>
+                </div>
+              )}
               {catalog && catalog.roots && catalog.roots.length > 0 && (
                 <div className="alib-roots">
                   {t('当前挂载：{dirs}', {

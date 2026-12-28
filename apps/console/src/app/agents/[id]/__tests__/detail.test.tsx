@@ -25,9 +25,14 @@
  * error card (`agent detail failed (404)…` is what the view keys off).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { type AgentDto, UNSUPPORTED_KIND, mapDtoToCatalogAgent } from '@/lib/agents-catalog'
+import {
+  type AgentDto,
+  UNSUPPORTED_KIND,
+  mapDtoToCatalogAgent,
+  referencesFromDeleteResponse,
+} from '@/lib/agents-catalog'
 import { derivePageModel, runtimeLabel } from '@/lib/agent-detail'
 import { AgentDetailView } from '@/components/agent-detail-view'
 
@@ -423,5 +428,111 @@ describe('AgentDetailView — inspector + tabs', () => {
 
     // 已挂载列表同步更新（卡片里出现技能名 + 目录描述）
     expect(screen.getByText('全网信息检索')).toBeInTheDocument()
+  })
+})
+
+/**
+ * 删除确认框的引用预检（挑刺客户第 2 轮）。
+ *
+ * 此前：被工作流引用的 Agent 点「删除」→「确认删除」→ 只吐一句「删除失败（HTTP 409）」，
+ * 网关递到嘴边的 references（哪些流程、哪些节点）整个被丢掉。
+ *   §1 纯函数：从 409 信封里取 references（网关 fail 把 extra 摊在顶层）
+ *   §2 打开确认框即预检：列出引用它的工作流（可点去画布）+ 节点名，「确认删除」禁用
+ *   §3 预检之后又多了引用（DELETE 409）：明细摆进对话框、不关、不吐状态码
+ *   §4 预检读不到（旧网关 404）：不拦——DELETE 自己会把关
+ */
+describe('AgentDetailView — 删除引用预检', () => {
+  let originalFetch: typeof globalThis.fetch
+  const REFS = [
+    {
+      flowId: '09f80140-0000-4000-8000-000000000001',
+      flowName: 'critic-r2-agentref-flow',
+      nodeIds: ['n1'],
+      nodeLabels: ['调研取证'],
+    },
+  ]
+
+  function stub(opts: { refsStatus?: number; deleteStatus?: number }): void {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const json = (body: unknown, status: number) =>
+        new Response(JSON.stringify(body), {
+          status,
+          headers: { 'content-type': 'application/json' },
+        })
+      if (url.endsWith('/references')) {
+        return json({ success: true, data: { references: REFS } }, opts.refsStatus ?? 200)
+      }
+      if (init?.method === 'DELETE') {
+        return json(
+          {
+            success: false,
+            error: 'agent is referenced by one or more flows',
+            references: REFS,
+            hint: 'Remove or rebind…',
+          },
+          opts.deleteStatus ?? 409,
+        )
+      }
+      return json({ success: true, data: { agent: dto() } }, 200)
+    }) as typeof globalThis.fetch
+  }
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+  })
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  it('§1 referencesFromDeleteResponse：认顶层 references、过滤坏行', () => {
+    expect(referencesFromDeleteResponse({ success: false, references: REFS })).toEqual(REFS)
+    expect(referencesFromDeleteResponse({ success: false })).toBeNull()
+    expect(
+      referencesFromDeleteResponse({
+        references: [{ flowId: 'ok', flowName: 'x', nodeIds: [] }, null, {}],
+      }),
+    ).toEqual([{ flowId: 'ok', flowName: 'x', nodeIds: [] }])
+  })
+
+  it('§2 打开确认框即预检：列出工作流 + 节点名，「确认删除」禁用', async () => {
+    stub({})
+    const user = userEvent.setup()
+    render(<AgentDetailView id="agent_01HFK" />)
+    await screen.findByText('论文阅读 · reader-04')
+    await user.click(screen.getByRole('button', { name: '删除' }))
+    const refs = await screen.findByTestId('agent-delete-refs')
+    expect(refs.textContent).toContain('critic-r2-agentref-flow')
+    expect(refs.textContent).toContain('节点：调研取证')
+    expect(refs.querySelector('a')?.getAttribute('href')).toBe(
+      `/workflows/${REFS[0].flowId}/canvas`,
+    )
+    expect(screen.getByRole('button', { name: '确认删除' })).toBeDisabled()
+  })
+
+  it('§3 预检之后又多了引用：DELETE 409 → 明细进对话框，对话框不关', async () => {
+    stub({ refsStatus: 404 })
+    const user = userEvent.setup()
+    render(<AgentDetailView id="agent_01HFK" />)
+    await screen.findByText('论文阅读 · reader-04')
+    await user.click(screen.getByRole('button', { name: '删除' }))
+    const confirm = screen.getByRole('button', { name: '确认删除' })
+    expect(confirm).toBeEnabled()
+    await user.click(confirm)
+    const refs = await screen.findByTestId('agent-delete-refs')
+    expect(refs.textContent).toContain('critic-r2-agentref-flow')
+    // 对话框还在
+    expect(screen.getByRole('dialog', { name: '删除 Agent' })).toBeTruthy()
+  })
+
+  it('§4 预检读不到不拦：确认按钮可点', async () => {
+    stub({ refsStatus: 404 })
+    const user = userEvent.setup()
+    render(<AgentDetailView id="agent_01HFK" />)
+    await screen.findByText('论文阅读 · reader-04')
+    await user.click(screen.getByRole('button', { name: '删除' }))
+    // 等 /references 请求落地
+    await waitFor(() => expect(screen.getByRole('button', { name: '确认删除' })).toBeEnabled())
+    expect(screen.queryByTestId('agent-delete-refs')).toBeNull()
   })
 })

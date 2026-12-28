@@ -48,6 +48,26 @@ const DYNAMIC_KEYS: string[] = [
   // 内置快速开始库的分区标签：值在 apps/gateway/quickstart-library/divisions.json，
   // console 经 t(d.label) / t(divisionLabel(key)) 渲染（agent-plaza / factory-pool）。
   '快速开始',
+  // 人格库部门标签（agency-agents 上游 divisions.json 的 label，内置库 + 用户自挂库）：
+  // 同样经 t(d.label) 渲染，值是数据不是源码字面量；§3 盯着内置库的每个标签都有译文。
+  'Academic',
+  'Design',
+  'Engineering',
+  'Finance',
+  'Game Development',
+  'GIS',
+  'Healthcare',
+  'Marketing',
+  'Paid Media',
+  'Product',
+  'Project Management',
+  'Research',
+  'Sales',
+  'Security',
+  'Spatial Computing',
+  'Specialized',
+  'Support',
+  'Testing',
 ]
 
 /** 去掉纯注释行 —— 注释里引号包着的旧文案（如 format.ts 注释里的「"30 天前"」）
@@ -130,5 +150,33 @@ describe('i18n 词典卫生', () => {
       (key) => !allKeys.has(key) || new RegExp(`['"\`]${escapeRe(key)}['"\`]`).test(haystack),
     )
     expect(stale).toEqual([])
+  })
+
+  it('§3 人格库的每个部门标签在中英文界面都有译名（新增分部漏翻就红）', () => {
+    const enDict: Record<string, string> = Object.assign(
+      {},
+      ...Object.entries(DICTIONARIES)
+        .filter(([file]) => file.startsWith('en/'))
+        .map(([, dict]) => dict),
+    )
+    const gateway = path.resolve(srcRoot, '..', '..', 'gateway')
+    const missing: string[] = []
+    for (const lib of ['builtin-library', 'quickstart-library']) {
+      const file = path.join(gateway, lib, 'divisions.json')
+      const data = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+        divisions: Record<string, { label?: string }>
+      }
+      for (const [key, div] of Object.entries(data.divisions)) {
+        const label = div.label ?? key
+        // 中文标签在 zh 模式回退 key 本身、英文标签在 en 模式回退 key 本身，只需补另一个方向
+        const cjk = /[\u4e00-\u9fff]/.test(label)
+        if (!cjk && !zh[label]) missing.push(`zh: ${lib}/${key} → ${JSON.stringify(label)}`)
+        if (cjk && !enDict[label]) missing.push(`en: ${lib}/${key} → ${JSON.stringify(label)}`)
+      }
+    }
+    expect(
+      missing,
+      '部门标签是库目录数据、经 t(label) 渲染：中文写进 i18n/zh.ts、英文写进 en 词典；英文标签在 en 模式回退 key 本身，也要显式登记一条。\n',
+    ).toEqual([])
   })
 })

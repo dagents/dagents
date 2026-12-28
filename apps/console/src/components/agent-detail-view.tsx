@@ -51,7 +51,10 @@ import { useRouter } from 'next/navigation'
 import {
   UNSUPPORTED_KIND,
   fetchAgentDetail,
+  fetchAgentReferences,
   kindLabel,
+  referencesFromDeleteResponse,
+  type AgentFlowReference,
   type CatalogAgent,
 } from '@/lib/agents-catalog'
 import {
@@ -93,6 +96,23 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
   // and failures surface instead of silently keeping the user on the page).
   const [archiving, setArchiving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  /** 删除预检：还在引用这个 Agent 的工作流（null = 未知 / 还没读到；读不到不拦，DELETE 自己会 409）。 */
+  const [deleteRefs, setDeleteRefs] = useState<AgentFlowReference[] | null>(null)
+  useEffect(() => {
+    if (!showDeleteConfirm) return
+    let cancelled = false
+    setDeleteRefs(null)
+    fetchAgentReferences(id)
+      .then((refs) => {
+        if (!cancelled) setDeleteRefs(refs)
+      })
+      .catch(() => {
+        if (!cancelled) setDeleteRefs(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [showDeleteConfirm, id])
   // Retry tick for the page-level error card — bumps re-run the load effect.
   const [reloadTick, setReloadTick] = useState(0)
   const router = useRouter()
@@ -211,6 +231,32 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
                   <div className="agent-delete-desc">
                     {t('确定要删除「{name}」吗？此操作不可撤销。', { name: model.name })}
                   </div>
+                  {deleteRefs && deleteRefs.length > 0 && (
+                    <div className="agent-delete-refs" data-testid="agent-delete-refs">
+                      <div>
+                        {t('删不了：这个 Agent 正被 {n} 个工作流引用。先在这些工作流里换人或解绑，再回来删除。',
+                          { n: deleteRefs.length })}
+                      </div>
+                      <ul>
+                        {deleteRefs.map((r) => (
+                          <li key={r.flowId}>
+                            <Link
+                              href={`/workflows/${encodeURIComponent(r.flowId)}/canvas`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {r.flowName}
+                            </Link>
+                            <span className="agent-delete-ref-nodes muted">
+                              {' · '}
+                              {t('节点：{nodes}', {
+                                nodes: (r.nodeLabels?.length ? r.nodeLabels : r.nodeIds).join('、'),
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="agent-delete-actions">
                     <button
                       type="button"
@@ -231,14 +277,29 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
-                      disabled={deleting}
+                      disabled={deleting || (deleteRefs?.length ?? 0) > 0}
+                      title={
+                        (deleteRefs?.length ?? 0) > 0
+                          ? t('先到引用它的工作流里换人或解绑')
+                          : undefined
+                      }
                       onClick={async () => {
                         if (deleting) return
                         setDeleting(true)
+                        // 409 带明细时对话框留在原地（新读到的引用下帧才渲染出来，不能靠 state 判断）
+                        let keepOpen = false
                         try {
                           const resp = await fetch(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' })
                           if (resp.ok) {
                             router.push('/agents')
+                            return
+                          }
+                          // 409：预检之后又有工作流引用了它 —— 把明细摆进对话框，不关、不只吐一句状态码
+                          const body = await resp.json().catch(() => null)
+                          const refs = resp.status === 409 ? referencesFromDeleteResponse(body) : null
+                          if (refs && refs.length > 0) {
+                            setDeleteRefs(refs)
+                            keepOpen = true
                             return
                           }
                           toast.error(t('删除失败（HTTP {status}）', { status: resp.status }))
@@ -246,7 +307,7 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
                           toast.error(err instanceof Error ? err.message : String(err))
                         } finally {
                           setDeleting(false)
-                          setShowDeleteConfirm(false)
+                          if (!keepOpen) setShowDeleteConfirm(false)
                         }
                       }}
                     >

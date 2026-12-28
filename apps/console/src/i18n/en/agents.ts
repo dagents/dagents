@@ -116,6 +116,11 @@ export const agents: Record<string, string> = {
   '搜索人格名称 / 简介 / 标语…': 'Search persona name / description / vibe…',
   搜索人格库: 'Search persona library',
   '{n} / {total} 个人格': '{n} / {total} personas',
+  '正在扫描人格库…': 'Scanning the persona library…',
+  '删不了：这个 Agent 正被 {n} 个工作流引用。先在这些工作流里换人或解绑，再回来删除。':
+    "Can't delete: {n} workflows still reference this agent. Rebind or replace it in those workflows first, then come back.",
+  '节点：{nodes}': 'Nodes: {nodes}',
+  先到引用它的工作流里换人或解绑: 'Rebind or replace it in the referencing workflows first',
   部门筛选: 'Division filter',
   '没有匹配的人格。': 'No matching personas.',
   部门: 'Division',
