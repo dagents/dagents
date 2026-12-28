@@ -36,6 +36,8 @@ import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { ApiError } from '@/lib/api'
 import { formatDateTime, formatDuration } from '@/lib/format'
+import { explainRunError } from '@/lib/run-error-explain'
+import { RunAwaitingAnswer } from '@/components/run-awaiting-answer'
 import { fetchRunNodeSpans, type RunNodeSpansResult } from '@/lib/node-spans'
 import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
 import {
@@ -57,7 +59,11 @@ import {
   type ReviseNote,
   type RunItem,
 } from '@/lib/runs'
-import { spanToTerminalSection, type TerminalSection } from '@/lib/run-terminal-format'
+import {
+  mergeSectionsWithSpans,
+  spanToTerminalSection,
+  type TerminalSection,
+} from '@/lib/run-terminal-format'
 import { usePolling } from '@/lib/use-polling'
 import { useRunLive } from '@/lib/use-run-live'
 // 产出区复用运行页展开行的样式（.runs-detail*），本页自己的样式在 run-detail.css
@@ -122,6 +128,8 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const [pollFailed, setPollFailed] = useState(false)
   const [result, setResult] = useState<LoadedRunResult | null>(null)
   const [resumable, setResumable] = useState(false)
+  // 挂起载荷读不到（旧网关 / checkpoint 端点出错）：退回「去画布应答」的车票
+  const [awaitingUnavailable, setAwaitingUnavailable] = useState(false)
   // 「按意见修改并重跑」跳过来时，上一页留给这条运行的交代（读一次即清）
   const [reviseNote, setReviseNote] = useState<ReviseNote | null>(null)
   const [busy, setBusy] = useState(false)
@@ -224,25 +232,53 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
       .catch((err: unknown) => {
         if (!cancelled) setResult({ state: 'error', error: errMsg(err, t('未知错误')) })
       })
-    if (isResumeCandidate({ status: terminalStatus })) {
-      void fetchRunCheckpoint(runId)
-        .then((cp) => {
-          if (!cancelled) setResumable(cp?.status === 'resumable')
-        })
-        .catch(() => {
-          /* checkpoint 不可达 = 不可续跑（诚实不假承诺） */
-        })
-    }
     return () => {
       cancelled = true
     }
   }, [terminalStatus, runId, t])
 
+  // 断点（「从这里继续」）：元信息行上带 hasResumableCheckpoint（网关 2026-12-28 起）
+  // 就直接用，不探 GET /checkpoint——失败的运行多半没有 checkpoint，每打开一次现场页
+  // 网络面板里就是一个 404。字段缺席（旧网关 / 元信息读不到）才探。元信息还没到时
+  // 先等它：到了多半就不用探了。
+  const knownResumable = run?.hasResumableCheckpoint ?? null
+  useEffect(() => {
+    if (!terminalStatus || !runId) return
+    if (!isResumeCandidate({ status: terminalStatus })) {
+      setResumable(false)
+      return
+    }
+    if (knownResumable != null) {
+      setResumable(knownResumable)
+      return
+    }
+    if (metaState === 'loading') return
+    let cancelled = false
+    void fetchRunCheckpoint(runId)
+      .then((cp) => {
+        if (!cancelled) setResumable(cp?.status === 'resumable')
+      })
+      .catch(() => {
+        /* checkpoint 不可达 = 不可续跑（诚实不假承诺） */
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [terminalStatus, runId, knownResumable, metaState])
+
   // 直播可用就用直播段（帧流驱动、保真）；否则用 node-spans 摘要级回放。
-  const liveActive = (live.mode === 'live' || live.mode === 'closed') && live.sections.length > 0
+  // 收尾后再和 spans 合一次：回放帧只有过程没有产出（journal 的结构帧不带 output、
+  // 非流式节点也没有 delta），不合并的话历史运行的终端每段都是「（无产出）」，与
+  // 同一运行在画布里的终端两个说法。
+  const liveSections = live.sections
   const sections: TerminalSection[] = useMemo(
-    () => (liveActive ? live.sections : (spans?.spans ?? []).map(spanToTerminalSection)),
-    [liveActive, live.sections, spans],
+    () =>
+      liveSections.length > 0
+        ? terminalStatus
+          ? mergeSectionsWithSpans(liveSections, spans?.spans)
+          : liveSections
+        : (spans?.spans ?? []).map(spanToTerminalSection),
+    [liveSections, spans, terminalStatus],
   )
 
   const stopReason = run?.stopReason ?? spans?.runStopReason ?? null
@@ -258,6 +294,9 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const errorText = pickRunError(spans, run)
   const showFailure =
     terminalStatus != null && FAILURE_STATUSES.has(terminalStatus) && errorText != null
+  // 人话层（2026-12-28）：机器错 → 是什么问题 / 怎么办 / 去哪儿修；原文折叠在
+  // 「技术细节」里。认不出来的错误照旧原文直出。
+  const explanation = showFailure ? explainRunError(errorText) : null
   // 没跑成且什么都没留下：失败原因已经把话说完，不再叠一块「没有留下产出」
   const emptyResult =
     result?.state === 'ready' &&
@@ -464,15 +503,40 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
         ) : null}
 
         {isAwaiting ? (
-          <div className="rd-banner" role="status" data-testid="run-detail-awaiting">
-            <Icon name="info" className="ic-14" aria-hidden="true" />
-            <span>{t('流程在等你的输入——到画布里应答，它会接着跑。')}</span>
-            {canvasHref ? (
-              <Link className="btn btn-primary btn-sm" href={canvasHref}>
-                {t('去应答')}
-              </Link>
-            ) : null}
-          </div>
+          // 挂起应答（2026-12-28 挑刺客户评审第 1 轮 #4）：现场页直接答，不再只给一张
+          // 「去画布」的车票——定时 / Webhook 触发的运行，人是从通知点进来的。
+          // 读不到挂起载荷（旧网关 / checkpoint 端点出错）才退回车票。
+          flowGone ? (
+            // 流程已删：应答 / 续跑都会被网关拒（flow not found）——不给按不动的按钮
+            <div className="rd-banner" role="status" data-testid="run-detail-awaiting">
+              <Icon name="info" className="ic-14" aria-hidden="true" />
+              <span>{t('流程在等你的输入，但它所属的流程已被删除——没法在这里应答。')}</span>
+            </div>
+          ) : awaitingUnavailable ? (
+            <div className="rd-banner" role="status" data-testid="run-detail-awaiting">
+              <Icon name="info" className="ic-14" aria-hidden="true" />
+              <span>{t('流程在等你的输入——到画布里应答，它会接着跑。')}</span>
+              {canvasHref ? (
+                <Link className="btn btn-primary btn-sm" href={canvasHref}>
+                  {t('去应答')}
+                </Link>
+              ) : null}
+            </div>
+          ) : (
+            <div className="rd-awaiting-wrap" data-testid="run-detail-awaiting">
+              <RunAwaitingAnswer
+                key={runId}
+                runId={runId}
+                onAnswered={() => setMetaTick((n) => n + 1)}
+                onUnavailable={() => setAwaitingUnavailable(true)}
+              />
+              {canvasHref ? (
+                <div className="rd-awaiting-alt muted">
+                  <Link href={canvasHref}>{t('也可以去画布里应答（还能插话）')}</Link>
+                </div>
+              ) : null}
+            </div>
+          )
         ) : null}
 
         {metaState === 'error' && !spans?.ok ? (
@@ -547,7 +611,27 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
                       ? t('花费超出这次运行的预算，已停机')
                       : t('运行没跑成')}
                 </div>
-                <pre className="rd-error-text">{errorText}</pre>
+                {explanation ? (
+                  <div className="rd-error-why">
+                    <div className="rd-error-title" data-testid="run-detail-error-title">
+                      {t(explanation.title, explanation.params)}
+                    </div>
+                    {explanation.hint ? (
+                      <div className="rd-error-hint">{t(explanation.hint, explanation.params)}</div>
+                    ) : null}
+                    {explanation.action ? (
+                      <Link href={explanation.action.href} className="btn btn-secondary btn-sm">
+                        {t(explanation.action.label)}
+                      </Link>
+                    ) : null}
+                    <details className="rd-error-raw">
+                      <summary>{t('技术细节')}</summary>
+                      <pre className="rd-error-text">{errorText}</pre>
+                    </details>
+                  </div>
+                ) : (
+                  <pre className="rd-error-text">{errorText}</pre>
+                )}
                 {canvasHref ? (
                   <div className="rd-error-hint muted">
                     {t('是哪个节点出的问题，在「查看是怎么做的」里能看到。')}

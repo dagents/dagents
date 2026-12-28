@@ -84,6 +84,11 @@ export interface RunItem {
   priced: boolean | null
   /** 输入 + 输出 token 合计（不含缓存）；null = 无记账行。 */
   tokens: number | null
+  /**
+   * 留有 resumable checkpoint（网关 2026-12-28 起随行给出）：true = 有续跑入口、
+   * false = 没有；缺席 / null = 旧网关，控制台退回逐个探 GET /checkpoint。
+   */
+  hasResumableCheckpoint?: boolean | null
 }
 
 /** `GET /api/v1/runs/stats` 的水位（排除试运行）。 */
@@ -309,8 +314,9 @@ export function canCancelRun(run: Pick<RunItem, 'status'>): boolean {
   return isLiveRun(run) || isAwaitingRun(run)
 }
 
-/** 已收尾且可能留有 resumable checkpoint 的终态 —— 「续跑」入口的探测候选
- *  （RunItem 不带 checkpoint 位，只能对这批行逐个 GET /checkpoint）。 */
+/** 已收尾且可能留有 resumable checkpoint 的终态 —— 「续跑」入口的候选
+ *  （行上带 hasResumableCheckpoint 时直接判；旧网关不带，才对这批行逐个
+ *  GET /checkpoint 探测）。 */
 export function isResumeCandidate(run: Pick<RunItem, 'status'>): boolean {
   return (
     run.status === 'failed' ||
@@ -381,6 +387,10 @@ export function normalizeRunItem(raw: unknown): RunItem | null {
     cost: num(r.cost),
     priced: typeof r.priced === 'boolean' ? r.priced : null,
     tokens: num(r.tokens),
+    // 旧网关的行没有这个字段：保持原形状（不加键）
+    ...(typeof r.hasResumableCheckpoint === 'boolean'
+      ? { hasResumableCheckpoint: r.hasResumableCheckpoint }
+      : {}),
   }
 }
 
@@ -534,8 +544,8 @@ export interface RunCheckpointInfo {
   runId: string
   status: string
   completedNodeCount: number
-  /** 挂起载荷（仅 awaiting_input 时非空）。 */
-  awaiting: { nodeId: string; prompt: string; inputType: string } | null
+  /** 挂起载荷（仅 awaiting_input 时非空）。options = 选择型问题的候选项（非选择型为空）。 */
+  awaiting: { nodeId: string; prompt: string; inputType: string; options: string[] } | null
 }
 
 /** 边界归一：checkpoint 信封的 `data` → RunCheckpointInfo。 */
@@ -554,6 +564,9 @@ export function normalizeRunCheckpoint(runId: string, raw: unknown): RunCheckpoi
           nodeId: str(awaiting.nodeId) ?? '',
           prompt: str(awaiting.prompt) ?? '',
           inputType: str(awaiting.inputType) ?? 'text',
+          options: Array.isArray(awaiting.options)
+            ? awaiting.options.filter((o): o is string => typeof o === 'string')
+            : [],
         }
       : null,
   }

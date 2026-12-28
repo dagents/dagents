@@ -131,9 +131,16 @@ const EMPTY_FORM: LlmProviderFormInput = {
   remark: '',
 }
 
-export function SettingsView(): React.ReactElement {
+export function SettingsView({
+  initialTab,
+}: {
+  /** URL 上的 ?tab=（settings/page.tsx 读）；不在清单里 / 缺省 → 'keys'。 */
+  initialTab?: string
+} = {}): React.ReactElement {
   const { t } = useI18n()
-  const [tab, setTab] = useState<TabId>('keys')
+  const [tab, setTab] = useState<TabId>(() =>
+    TABS.some((it) => it.id === initialTab) ? (initialTab as TabId) : 'keys',
+  )
 
   return (
     <PageShell>

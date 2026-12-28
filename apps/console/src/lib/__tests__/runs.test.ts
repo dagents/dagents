@@ -391,6 +391,20 @@ describe('normalizeRunItem / normalizeRunCheckpoint（边界归一）', () => {
     )
   })
 
+  it('hasResumableCheckpoint：布尔原样保留；旧网关的行没有这个字段就不加键（形状不变）', () => {
+    const base = { runId: 'r1', status: 'failed', createdAt: '2026-11-01T00:00:00.000Z' }
+    expect(normalizeRunItem({ ...base, hasResumableCheckpoint: true })).toMatchObject({
+      hasResumableCheckpoint: true,
+    })
+    expect(normalizeRunItem({ ...base, hasResumableCheckpoint: false })).toMatchObject({
+      hasResumableCheckpoint: false,
+    })
+    expect(normalizeRunItem({ ...base, hasResumableCheckpoint: null })).not.toHaveProperty(
+      'hasResumableCheckpoint',
+    )
+    expect(normalizeRunItem(base)).not.toHaveProperty('hasResumableCheckpoint')
+  })
+
   it('缺 runId / status / createdAt 的坏行丢弃；非对象丢弃', () => {
     expect(normalizeRunItem({ status: 'running' })).toBeNull()
     expect(normalizeRunItem({ runId: 'r1' })).toBeNull()
@@ -409,13 +423,14 @@ describe('normalizeRunItem / normalizeRunCheckpoint（边界归一）', () => {
       normalizeRunCheckpoint('r1', {
         status: 'awaiting_input',
         completedNodeCount: 2,
-        awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm' },
+        awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm', options: ['yes', 'no', 3] },
       }),
     ).toEqual({
       runId: 'r1',
       status: 'awaiting_input',
       completedNodeCount: 2,
-      awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm' },
+      // 选择型问题的候选项只留字符串（现场页应答框的下拉用）
+      awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm', options: ['yes', 'no'] },
     })
     expect(normalizeRunCheckpoint('r1', { status: 'resumable' })).toEqual({
       runId: 'r1',

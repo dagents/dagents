@@ -135,6 +135,15 @@
   border-color: color-mix(in srgb, var(--danger) 28%, transparent);
   color: var(--danger-text);
 }
+/* 挂起应答（2026-12-28）：应答框在上，去画布的备用入口退为一行小字 */
+.rd-awaiting-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.rd-awaiting-alt {
+  font-size: var(--text-xs);
+}
 
 /* ── 运行中：直播终端 ── */
 .rd-live {
@@ -209,6 +218,32 @@
 .rd-error-hint {
   margin-top: var(--space-2);
   font-size: var(--text-xs);
+}
+/* 人话层（2026-12-28）：标题 → 怎么办 → 直达入口 → 折叠的原文 */
+.rd-error-why {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.rd-error-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.rd-error-why .rd-error-hint {
+  margin-top: 0;
+  line-height: 1.6;
+}
+.rd-error-raw summary {
+  cursor: pointer;
+  font-size: var(--text-xs);
+  color: var(--fg-muted);
+  user-select: none;
+}
+.rd-error-raw[open] summary {
+  margin-bottom: var(--space-1);
 }
 /* 结果是这一页的主角：终稿给足版面（运行页展开行里只给 320px 的「看一眼」预算） */
 .rd-result .runs-detail {

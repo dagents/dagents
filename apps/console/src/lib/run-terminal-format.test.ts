@@ -4,10 +4,12 @@ import {
   createLiveSectionBuilder,
   extractOutputText,
   formatTokensBadge,
+  mergeSectionsWithSpans,
   sectionTranscript,
   spanToTerminalSection,
   buildDeliverablesTranscript,
 } from './run-terminal-format'
+import type { RunLiveFrame } from '@dagents/contracts'
 import { extractDeliverableText, type DeliverableItem } from '@dagents/contracts'
 
 /** 消费方契约：原始行先过边界归一（nodeId/node_id 双写在那一层处理），
@@ -30,24 +32,36 @@ describe('extractOutputText（正文直出 + DirectReply 二次解包）', () =>
 
 describe('spanToTerminalSection（events 全量 > activity 环降级）', () => {
   it('events 通道：全文保真映射成终端行', () => {
-    const section = spanToTerminalSection(row({
-      nodeId: 'n1',
-      nodeLabel: '竞品分析',
-      nodeType: 'platformAgent',
-      status: 'done',
-      durationMs: 2300,
-      tokens: { inputTokens: 1200, outputTokens: 3400 },
-      input: { model: 'sonnet' },
-      output: {
-        text: '最终正文',
-        events: [
-          { kind: 'thinking', label: '思考'.repeat(120), at: '2026-09-06T10:00:01Z' },
-          { kind: 'tool', label: 'Bash', detail: '{"command":"ls -la"}', at: '2026-09-06T10:00:02Z' },
-          { kind: 'tool_result', label: 'Bash', detail: 'file-a\nfile-b', at: '2026-09-06T10:00:03Z' },
-          { kind: 'status', label: 'started', at: '2026-09-06T10:00:00Z' },
-        ],
-      },
-    }))
+    const section = spanToTerminalSection(
+      row({
+        nodeId: 'n1',
+        nodeLabel: '竞品分析',
+        nodeType: 'platformAgent',
+        status: 'done',
+        durationMs: 2300,
+        tokens: { inputTokens: 1200, outputTokens: 3400 },
+        input: { model: 'sonnet' },
+        output: {
+          text: '最终正文',
+          events: [
+            { kind: 'thinking', label: '思考'.repeat(120), at: '2026-09-06T10:00:01Z' },
+            {
+              kind: 'tool',
+              label: 'Bash',
+              detail: '{"command":"ls -la"}',
+              at: '2026-09-06T10:00:02Z',
+            },
+            {
+              kind: 'tool_result',
+              label: 'Bash',
+              detail: 'file-a\nfile-b',
+              at: '2026-09-06T10:00:03Z',
+            },
+            { kind: 'status', label: 'started', at: '2026-09-06T10:00:00Z' },
+          ],
+        },
+      }),
+    )
     expect(section.title).toBe('竞品分析')
     expect(section.command).toBe('$ agent · sonnet')
     expect(section.tokensBadge).toBe('↑1.2k ↓3.4k')
@@ -58,32 +72,56 @@ describe('spanToTerminalSection（events 全量 > activity 环降级）', () => 
     expect(section.lineSource).toBe('events')
     // thinking 全文（>100 字不截断 —— 终端是保真视图）
     expect(section.lines[0]!.label).toHaveLength(240)
-    expect(section.lines[1]).toMatchObject({ kind: 'tool', label: 'Bash', detail: '{"command":"ls -la"}' })
+    expect(section.lines[1]).toMatchObject({
+      kind: 'tool',
+      label: 'Bash',
+      detail: '{"command":"ls -la"}',
+    })
     expect(section.lines[2]).toMatchObject({ kind: 'tool_result', detail: 'file-a\nfile-b' })
     expect(section.lines[3]).toMatchObject({ kind: 'status', label: 'started' })
   })
 
   it('无 events 时降级 activity 环（summary 作为行内容 —— 旧运行/早期 running）', () => {
-    const section = spanToTerminalSection(row({
-      nodeId: 'n1',
-      output: {
-        activity: [
-          { kind: 'tool', label: 'Bash', summary: '{"command":"ls"}', at: '2026-09-06T10:00:02Z' },
-          { kind: 'thinking', label: '旧形状全文在 label', at: '2026-09-06T10:00:01Z' },
-        ],
-      },
-    }))
+    const section = spanToTerminalSection(
+      row({
+        nodeId: 'n1',
+        output: {
+          activity: [
+            {
+              kind: 'tool',
+              label: 'Bash',
+              summary: '{"command":"ls"}',
+              at: '2026-09-06T10:00:02Z',
+            },
+            { kind: 'thinking', label: '旧形状全文在 label', at: '2026-09-06T10:00:01Z' },
+          ],
+        },
+      }),
+    )
     expect(section.lines).toHaveLength(2)
     expect(section.lineSource).toBe('activity') // 降级来源如实标注
-    expect(section.lines[0]).toMatchObject({ kind: 'tool', label: 'Bash', detail: '{"command":"ls"}' })
+    expect(section.lines[0]).toMatchObject({
+      kind: 'tool',
+      label: 'Bash',
+      detail: '{"command":"ls"}',
+    })
     expect(section.lines[1]).toMatchObject({ kind: 'thinking', label: '旧形状全文在 label' })
   })
 
   it('形状坏损的条目被丢弃，不炸整段', () => {
-    const section = spanToTerminalSection(row({
-      nodeId: 'n1',
-      output: { events: [{ kind: 'nonsense', label: 'x' }, { kind: 'tool' }, 'garbage', { kind: 'error', label: 'boom' }] },
-    }))
+    const section = spanToTerminalSection(
+      row({
+        nodeId: 'n1',
+        output: {
+          events: [
+            { kind: 'nonsense', label: 'x' },
+            { kind: 'tool' },
+            'garbage',
+            { kind: 'error', label: 'boom' },
+          ],
+        },
+      }),
+    )
     expect(section.lines).toEqual([{ kind: 'error', label: 'boom' }])
   })
 
@@ -106,15 +144,19 @@ describe('spanToTerminalSection（events 全量 > activity 环降级）', () => 
 describe('user_input 插话行（2026-09-08 可操作终端）', () => {
   it('events 与 activity 环里的 user_input 都映射为终端行（label = 消息全文）', () => {
     for (const channel of ['events', 'activity'] as const) {
-      const section = spanToTerminalSection(row({
-        nodeId: 'n2',
-        nodeLabel: '开发',
-        nodeType: 'platformAgent',
-        status: 'running',
-        output: {
-          [channel]: [{ kind: 'user_input', label: '重点看登录模块', at: '2026-09-08T10:00:00Z' }],
-        },
-      }))
+      const section = spanToTerminalSection(
+        row({
+          nodeId: 'n2',
+          nodeLabel: '开发',
+          nodeType: 'platformAgent',
+          status: 'running',
+          output: {
+            [channel]: [
+              { kind: 'user_input', label: '重点看登录模块', at: '2026-09-08T10:00:00Z' },
+            ],
+          },
+        }),
+      )
       expect(section.lines).toHaveLength(1)
       expect(section.lines[0]).toMatchObject({ kind: 'user_input', label: '重点看登录模块' })
       expect(section.lineSource).toBe(channel)
@@ -374,5 +416,141 @@ describe('verdict 裁决行（R5 三值裁决，2026-10-08）', () => {
     })
     expect(transcript).toContain('第 1 轮裁决：violations（2 项违规）')
     expect(transcript).toContain('- $.decision：期望 …')
+  })
+})
+
+describe('mergeSectionsWithSpans（收尾后直播 / 回放段与 spans 合并，2026-12-28）', () => {
+  // Omit 直接套在联合类型上会塌成「公共键」的对象（nodeId 就没了）——要逐成员分发
+  type FrameInput<T> = T extends unknown ? Omit<T, 'at'> : never
+  const frame = (f: FrameInput<RunLiveFrame>) => f as RunLiveFrame
+
+  it('纯骨架的回放段换成 span 的定稿投影：产出回来、段头用 label——不再「（无产出）」', () => {
+    // journal 回放只有结构帧：nodeName 还是类型注册名（老运行）
+    const builder = createLiveSectionBuilder()
+    builder.push(
+      frame({
+        type: 'nodeStart',
+        nodeId: 'reply',
+        nodeName: 'directReplyAgentflow',
+        nodeType: 'directReplyAgentflow',
+      }),
+    )
+    builder.push(
+      frame({
+        type: 'nodeEnd',
+        nodeId: 'reply',
+        nodeName: 'directReplyAgentflow',
+        status: 'done',
+        durationMs: 3,
+      }),
+    )
+    expect(builder.sections()[0]).toMatchObject({ title: 'directReplyAgentflow', output: '' })
+
+    const spans = [
+      row({
+        nodeId: 'reply',
+        nodeLabel: '直接回复',
+        nodeType: 'directReplyAgentflow',
+        status: 'done',
+        durationMs: 3,
+        output: { text: '对比报告：竞品 A 最便宜' },
+      }),
+    ]
+    const merged = mergeSectionsWithSpans(builder.sections(), spans)
+    expect(merged).toHaveLength(1)
+    expect(merged[0]).toMatchObject({
+      title: '直接回复',
+      output: '对比报告：竞品 A 最便宜',
+      hasText: true,
+      status: 'done',
+      durationMs: 3,
+    })
+  })
+
+  it('看过直播的段保留事件行与流式正文，只补缺（tokens、耗时、段头）', () => {
+    const builder = createLiveSectionBuilder()
+    builder.push(
+      frame({
+        type: 'nodeStart',
+        nodeId: 'writer',
+        nodeName: 'writerAgentflow',
+        nodeType: 'platformAgentAgentflow',
+      }),
+    )
+    builder.push(
+      frame({
+        type: 'delta',
+        nodeId: 'writer',
+        nodeName: 'writerAgentflow',
+        delta: { type: 'activity', kind: 'tool', label: '打开定价页' },
+      }),
+    )
+    builder.push(
+      frame({
+        type: 'delta',
+        nodeId: 'writer',
+        nodeName: 'writerAgentflow',
+        delta: { type: 'text', text: '报告全文' },
+      }),
+    )
+    const spans = [
+      row({
+        nodeId: 'writer',
+        nodeLabel: '撰写报告',
+        nodeType: 'platformAgentAgentflow',
+        status: 'done',
+        durationMs: 61000,
+        tokens: { inputTokens: 1200, outputTokens: 800 },
+        output: { text: '报告全文' },
+      }),
+    ]
+    const [merged] = mergeSectionsWithSpans(builder.sections(), spans)
+    expect(merged.lines.map((l) => l.label)).toEqual(['打开定价页']) // 直播的事件行还在
+    expect(merged.output).toBe('报告全文')
+    expect(merged.title).toBe('撰写报告')
+    expect(merged.durationMs).toBe(61000)
+    expect(merged.tokensBadge).not.toBeNull()
+  })
+
+  it('回放里没有的节点整段追加；没有 spans 时原样返回；按 nodeId + ordinal 对位', () => {
+    const builder = createLiveSectionBuilder()
+    builder.push(
+      frame({ type: 'nodeStart', nodeId: 'a', nodeName: 'a', nodeType: 'startAgentflow' }),
+    )
+    const live = builder.sections()
+    expect(mergeSectionsWithSpans(live, null)).toBe(live)
+    expect(mergeSectionsWithSpans(live, [])).toBe(live)
+
+    const spans = [
+      row({
+        nodeId: 'a',
+        nodeLabel: '开始',
+        nodeType: 'startAgentflow',
+        status: 'done',
+        output: { text: '输入' },
+      }),
+      row({
+        nodeId: 'b',
+        nodeLabel: '撰写',
+        nodeType: 'platformAgentAgentflow',
+        status: 'done',
+        output: { text: 'B 的产出' },
+      }),
+      // 迭代体第 2 项：同 nodeId 不同 ordinal，不与 ordinal 0 的段混
+      row({
+        nodeId: 'a',
+        ordinal: 2,
+        nodeLabel: '开始',
+        nodeType: 'startAgentflow',
+        status: 'done',
+        output: { text: '第二项' },
+      }),
+    ]
+    const merged = mergeSectionsWithSpans(live, spans)
+    expect(merged.map((s) => [s.id, s.ordinal, s.output])).toEqual([
+      ['a', 0, '输入'],
+      ['b', 0, 'B 的产出'],
+      ['a', 2, '第二项'],
+    ])
   })
 })

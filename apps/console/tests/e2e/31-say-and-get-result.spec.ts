@@ -13,7 +13,7 @@ import {
   setMockLlmScript,
   type SeedContext,
 } from './helpers/seed'
-import { directReplyNode, linearFlow } from './helpers/flow-builder'
+import { directReplyNode, humanInputNode, linearFlow } from './helpers/flow-builder'
 
 /**
  * 说需求 → 直接出结果（2026-12-26，编号 31）。
@@ -38,6 +38,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *          动作都走路由桩——CI 的 ubuntu 上没有桌面，不能真去开窗口
  *   SR-10  运行期间改动的文件（2026-12-26）：真临时目录里、运行时段内写入的 md
  *          被真网关列出，点开按渲染读；时段外的文件不列、也读不到
+ *   SR-11  挂起等输入 → 现场页直接应答（2026-12-28）：问题 + 选项就在本页，选一个
+ *          「继续运行」→ 同 runId 原地续跑到已完成、终稿出现（零模型流程，真网关）
  *
  * 种子：生成这一步用 Playwright 路由桩顶替（Mock LLM 回不出合法的流程 JSON），
  * 返回一条 start → directReply 的零依赖流程；**落库、起跑、运行现场页全是真的**。
@@ -195,8 +197,9 @@ test.describe('说需求 → 直接出结果（SR）', () => {
 
     await expect(page.getByTestId('run-detail')).toBeVisible({ timeout: 30_000 })
     const runId = await runIdOf(page)
-    // 标题就是那句话（流程名 = 句子前 60 字）；这句话同时是运行输入
-    await expect(page.getByTestId('run-detail-title')).toHaveText(SENTENCE)
+    // 标题就是那句话（流程名 = 句子前 60 字）；这句话同时是运行输入。
+    // 元信息是另一个请求：首次编译 / 冷启动时它比页面晚到，标题先显示「运行」
+    await expect(page.getByTestId('run-detail-title')).toHaveText(SENTENCE, { timeout: 30_000 })
     // directReply 流程即时收尾：状态翻到已完成，终稿出现
     await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
     await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
@@ -607,5 +610,72 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     } finally {
       await rm(tmp, { recursive: true, force: true })
     }
+  })
+
+  test('SR-11: 挂起等输入 → 现场页直接应答：问题与选项就在本页，「继续运行」后原地续跑到已完成', async ({
+    page,
+    request,
+  }) => {
+    // 零模型流程：start → humanInput（选择型）→ directReply，真网关真挂起
+    const flowId = await seedFlow(ctx, request, {
+      name: `e2e-say-await-${Date.now().toString(36)}`,
+      flowData: linearFlow([
+        humanInputNode('gate', {
+          prompt: '终稿用哪种语气？',
+          inputType: 'select',
+          options: ['正式', '轻松'],
+        }),
+        directReplyNode('reply', { text: FINAL_TEXT }),
+      ]),
+    })
+    const start = await request.post(`/api/workflows/${flowId}/run?async=1`, {
+      data: { input: '开始' },
+    })
+    expect(start.status()).toBe(200)
+    const runId = ((await start.json()) as { data: { runId: string } }).data.runId
+    ctx.runIds.push(runId)
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await request.get(`/api/workflows/runs/${runId}/checkpoint`)).json()) as {
+              data?: { status?: string }
+            }
+          ).data?.status ?? '',
+        { timeout: 30_000 },
+      )
+      .toBe('awaiting_input')
+
+    await page.goto(`/runs/${runId}`)
+    const box = page.getByTestId('run-awaiting-answer')
+    await expect(box).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('run-detail-status')).toHaveText('等待输入')
+    // 问题是挂起节点的那句话；选择型的候选项来自 checkpoint
+    await expect(box).toContainText('终稿用哪种语气？')
+    const select = box.getByRole('combobox')
+    await expect(select).toBeVisible()
+    expect(await select.locator('option').allTextContents()).toEqual(['（待选择）', '正式', '轻松'])
+    // 没选之前「继续运行」按不动；「去画布」退为一行备用入口，不再是唯一出路
+    const continueBtn = box.getByRole('button', { name: '继续运行' })
+    await expect(continueBtn).toBeDisabled()
+    await expect(page.getByRole('button', { name: '去应答' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: /也可以去画布里应答/ })).toHaveAttribute(
+      'href',
+      new RegExp(`/workflows/${UUID}/canvas\\?run=${runId}$`),
+    )
+
+    await select.selectOption('轻松')
+    const answered = page.waitForRequest(
+      (r) => r.method() === 'POST' && r.url().endsWith(`/workflows/runs/${runId}/answer`),
+    )
+    await continueBtn.click()
+    expect((await answered).postDataJSON()).toEqual({ answer: '轻松' })
+    // 同 runId 原地续跑：等待输入 → 已完成，终稿出现
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText(FINAL_TEXT)
+    const meta = (await (await request.get(`/api/runs/${runId}`)).json()) as {
+      data: { status: string }
+    }
+    expect(meta.data.status).toBe('completed')
   })
 })

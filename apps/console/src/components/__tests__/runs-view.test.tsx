@@ -406,6 +406,24 @@ describe('RunsView — §3 行内动作', () => {
     expect(resume?.method).toBe('POST')
   })
 
+  it('行上带 hasResumableCheckpoint（网关 2026-12-28 起）：一个 checkpoint 请求都不发，入口按它出现', async () => {
+    // 此前每个失败 / 中止行都探一次 GET /checkpoint，没有断点的行全是 404
+    const statuses = ['failed', 'partial_success', 'budget_exceeded', 'stopped', 'cancelled']
+    const rows = FIXTURE.map((r) =>
+      statuses.includes(r.status) ? { ...r, hasResumableCheckpoint: r.runId === 'r-fail' } : r,
+    )
+    const calls = installFetch({ rows })
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    expect(await within(row('r-fail')).findByRole('button', { name: '续跑' })).toBeInTheDocument()
+    for (const id of ['r-part', 'r-budget', 'r-stop', 'r-int', 'r-canc']) {
+      expect(within(row(id)).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
+    }
+    // 给异步探测留出发生的时间，再断言确实没探
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(calls.filter((c) => c.url.pathname.endsWith('/checkpoint'))).toHaveLength(0)
+  })
+
   it('重跑：暖缓存（warmFromRunId = 当前行 + 原输入与目录）→ 跳新 run 的画布', async () => {
     const calls = installFetch()
     const user = userEvent.setup()

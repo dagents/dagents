@@ -131,6 +131,8 @@ describe('RunDetail（运行现场页）', () => {
   let dirsReply: Reply
   let openersReply: Reply
   let openReply: Reply
+  // 挂起应答（2026-12-28）：缺省没桩到；用例里显式给
+  let answerReply: Reply
 
   beforeEach(() => {
     resetDirectoryOpenersCacheForTests()
@@ -155,6 +157,7 @@ describe('RunDetail（运行现场页）', () => {
     dirsReply = { status: 404, body: { success: false, error: 'not stubbed' } }
     openersReply = { status: 404, body: { success: false, error: 'not stubbed' } }
     openReply = { status: 200, body: { success: true, data: { opened: true } } }
+    answerReply = { status: 200, body: { success: true } }
     window.confirm = vi.fn(() => true)
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -172,6 +175,11 @@ describe('RunDetail（运行现场页）', () => {
       if (url.endsWith('/live')) return json(404, { success: false, error: 'not live' })
       if (url.endsWith('/cancel')) {
         return json(200, { success: true, data: { runId: RUN_ID, cancelled: true } })
+      }
+      if (url.endsWith('/answer')) {
+        return answerReply.status === 200
+          ? json(200, { success: true, data: { runId: RUN_ID } })
+          : json(answerReply.status, answerReply.body)
       }
       if (url.endsWith('/resume')) {
         return json(200, { success: true, data: { runId: 'run-3' } })
@@ -387,7 +395,190 @@ describe('RunDetail（运行现场页）', () => {
     expect(callsTo('/resume', 'POST')).toHaveLength(1)
   })
 
-  it('「按意见修改并重跑」跳过来：页头有交代（改了什么、几个节点），点「知道了」收起；结果下有意见框', async () => {
+  it('元信息行带 hasResumableCheckpoint=true：不探 checkpoint，入口直接出现', async () => {
+    const user = userEvent.setup()
+    metaReply = {
+      status: 200,
+      body: { success: true, data: meta({ status: 'failed', hasResumableCheckpoint: true }) },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('failed', [span('writer', 'failed', { error: 'writer: boom' })]),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    await user.click(await screen.findByTestId('run-detail-resume'))
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/runs/run-3'))
+    expect(callsTo('/checkpoint')).toHaveLength(0)
+  })
+
+  it('元信息行说没有断点（hasResumableCheckpoint=false）：不探——此前每打开一次失败的运行，网络面板里就是一条 404', async () => {
+    metaReply = {
+      status: 200,
+      body: { success: true, data: meta({ status: 'failed', hasResumableCheckpoint: false }) },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('failed', [span('writer', 'failed', { error: 'writer: boom' })]),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    await screen.findByTestId('run-detail-error')
+    await waitFor(() => expect(callsTo('/result')).toHaveLength(1))
+    expect(callsTo('/checkpoint')).toHaveLength(0)
+    expect(screen.queryByTestId('run-detail-resume')).toBeNull()
+  })
+
+  it('失败原因有人话层（2026-12-28）：机器错翻成结论 + 怎么办 + 直达入口，原文折叠在「技术细节」里', async () => {
+    metaReply = {
+      status: 200,
+      body: { success: true, data: meta({ status: 'failed', error: 'spawn claude ENOENT' }) },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('failed', [span('writer', 'failed', { error: 'spawn claude ENOENT' })]),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const errorBox = await screen.findByTestId('run-detail-error')
+    expect(errorBox).toHaveTextContent('运行没跑成')
+    expect(screen.getByTestId('run-detail-error-title')).toHaveTextContent(
+      '本机没有找到 claude 命令行',
+    )
+    expect(errorBox).toHaveTextContent('装好并登录后再运行')
+    expect(screen.getByRole('link', { name: '查看 CLI 运行时' })).toHaveAttribute(
+      'href',
+      '/settings?tab=runtimes',
+    )
+    // 原文还在（折叠），没有被替换掉
+    const details = errorBox.querySelector('details')
+    expect(details).not.toBeNull()
+    expect(details).toHaveTextContent('spawn claude ENOENT')
+  })
+
+  it('认不出来的错误照旧原文直出（不硬套人话）', async () => {
+    metaReply = {
+      status: 200,
+      body: { success: true, data: meta({ status: 'failed', error: 'boom: node x' }) },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('failed', [span('writer', 'failed', { error: 'boom: node x' })]),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const errorBox = await screen.findByTestId('run-detail-error')
+    expect(errorBox).toHaveTextContent('boom: node x')
+    expect(screen.queryByTestId('run-detail-error-title')).toBeNull()
+    expect(errorBox.querySelector('details')).toBeNull()
+  })
+
+  it('挂起等输入：现场页直接应答（2026-12-28）——问题 + 输入框 → POST answer → 等待继续', async () => {
+    const user = userEvent.setup()
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('awaiting_input', [span('planner', 'done'), span('gate', 'running')]),
+    }
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          runId: RUN_ID,
+          status: 'awaiting_input',
+          completedNodeCount: 1,
+          awaiting: { nodeId: 'gate', prompt: '按计划 A 还是 B？', inputType: 'text' },
+        },
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const box = await screen.findByTestId('run-awaiting-answer')
+    expect(box).toHaveTextContent('按计划 A 还是 B？')
+    // 车票退为备用入口，不再是唯一出路
+    expect(screen.queryByRole('button', { name: '去应答' })).toBeNull()
+    expect(screen.getByRole('link', { name: /也可以去画布里应答/ })).toHaveAttribute(
+      'href',
+      `/workflows/flow-1/canvas?run=${RUN_ID}`,
+    )
+    await user.type(screen.getByRole('textbox', { name: '按计划 A 还是 B？' }), '选 A')
+    await user.click(screen.getByRole('button', { name: '继续运行' }))
+    await waitFor(() => expect(callsTo('/answer', 'POST')).toHaveLength(1))
+    expect(callsTo('/answer', 'POST')[0]!.body).toEqual({ answer: '选 A' })
+    expect(await screen.findByTestId('run-awaiting-sent')).toHaveTextContent(
+      '已提交，等待流程继续…',
+    )
+  })
+
+  it('挂起等输入（选择型）：候选项来自 checkpoint 的 options；读不到挂起载荷就退回车票', async () => {
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          runId: RUN_ID,
+          status: 'awaiting_input',
+          completedNodeCount: 1,
+          awaiting: {
+            nodeId: 'gate',
+            prompt: '放行吗？',
+            inputType: 'confirm',
+            options: ['放行', '驳回'],
+          },
+        },
+      },
+    }
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('awaiting_input', [span('gate', 'running')]),
+    }
+    const first = render(<RunDetail runId={RUN_ID} />)
+    const select = await screen.findByRole('combobox', { name: '放行吗？' })
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
+      '（待选择）',
+      '放行',
+      '驳回',
+    ])
+    first.unmount()
+
+    // 旧网关 / 端点出错：checkpoint 不是 awaiting_input → 车票
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: { runId: RUN_ID, status: 'resumable', completedNodeCount: 1, awaiting: null },
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    const ticket = await screen.findByTestId('run-detail-awaiting')
+    await waitFor(() => expect(ticket).toHaveTextContent('流程在等你的输入'))
+    expect(screen.queryByTestId('run-awaiting-answer')).toBeNull()
+  })
+
+  it('「按意见修改并重跑」跳过来：页头有交代（改了什么，几个节点），点「知道了」收起；结果下有意见框', async () => {
     const user = userEvent.setup()
     saveReviseNote(RUN_ID, {
       fromRunId: 'run-0',

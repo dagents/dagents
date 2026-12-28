@@ -201,6 +201,59 @@ export function spanToTerminalSection(sp: RunNodeSpan): TerminalSection {
   }
 }
 
+/**
+ * 直播 / 回放段与 node-spans 合并——收尾后的定稿视图（2026-12-28 挑刺客户评审第 1 轮）。
+ *
+ * 回放帧只有过程：journal 里的结构帧不带 input / output，delta 只带流式文本——
+ * directReply / customFunction 这类不流式的节点在回放里永远是一副空壳，终端上
+ * 每段都写「（无产出）」，而同一运行在画布里（走 spans）是全的。收尾后 spans 才是
+ * 定稿：产出全文、耗时、状态、tokens 都在。以直播段为底（保留事件行与流式正文），
+ * 缺的从同节点的 span 补；回放里没有的节点（截断 / 回放不可用）整段追加。
+ * 老运行的回放段头还是类型注册名（当时 nodeName 没解析），一并换成 span 的 label。
+ */
+export function mergeSectionsWithSpans(
+  sections: TerminalSection[],
+  spans: readonly RunNodeSpan[] | null | undefined,
+): TerminalSection[] {
+  if (!spans || spans.length === 0) return sections
+  const keyOf = (nodeId: string, ordinal: number | null | undefined): string =>
+    `${nodeId}#${ordinal ?? 0}`
+  const byKey = new Map<string, RunNodeSpan>()
+  for (const sp of spans) {
+    const k = keyOf(sp.nodeId || '?', sp.ordinal)
+    if (!byKey.has(k)) byKey.set(k, sp)
+  }
+  const seen = new Set<string>()
+  const out = sections.map((s) => {
+    const k = keyOf(s.id, s.ordinal)
+    const sp = byKey.get(k)
+    if (!sp) return s
+    seen.add(k)
+    const fromSpan = spanToTerminalSection(sp)
+    // 纯骨架（只有结构帧、没事件也没正文）：直接换成 span 的定稿投影
+    if (s.lines.length === 0 && !s.output && !s.rawJson) return fromSpan
+    return {
+      ...s,
+      title: sp.nodeLabel || s.title,
+      status: sp.status || s.status,
+      ordinal: s.ordinal ?? sp.ordinal,
+      durationMs: s.durationMs ?? sp.durationMs ?? null,
+      tokensBadge: s.tokensBadge ?? fromSpan.tokensBadge,
+      nodeType: s.nodeType ?? sp.nodeType ?? null,
+      command: fromSpan.command,
+      output: s.output || fromSpan.output,
+      hasText: s.hasText || fromSpan.hasText,
+      rawJson: s.rawJson || fromSpan.rawJson,
+      error: s.error ?? sp.error ?? null,
+    }
+  })
+  for (const sp of spans) {
+    const k = keyOf(sp.nodeId || '?', sp.ordinal)
+    if (!seen.has(k)) out.push(spanToTerminalSection(sp))
+  }
+  return out
+}
+
 /** section → 可复制的过程实录文本（段头 + 提示行 + 事件行 + 正文）。 */
 export function sectionTranscript(s: TerminalSection): string {
   const parts: string[] = [`── ${s.title} · ${s.status} ──`, s.command]

@@ -234,6 +234,15 @@ export const runs: Record<string, string> = {
   '同样的输入再跑一遍；没变的节点直接复用上次的结果':
     'Run the same input again; unchanged nodes reuse their previous results',
   '这次给的输入': 'Input for this run',
+  // 现场页直接应答（2026-12-28）
+  '也可以去画布里应答（还能插话）': 'Or answer on the canvas (where you can also interject)',
+  '等待你的输入': 'Waiting for your input',
+  '流程在等你的输入，但它所属的流程已被删除——没法在这里应答。':
+    'The run is waiting for your input, but its workflow has been deleted — it cannot be answered here.',
+  '已提交，等待流程继续…': 'Submitted — waiting for the run to continue…',
+  '已提交，流程接着跑…': 'Submitted — the run continues.',
+  '选一个，流程会从这里接着跑。': 'Pick one and the run continues from here.',
+  '回答后流程会从这里接着跑。': 'Answer and the run continues from here.',
   '流程在等你的输入——到画布里应答，它会接着跑。':
     'The workflow is waiting for your input — answer in the canvas and it continues.',
   '这次运行读不出来——网关可能暂时不可用。':

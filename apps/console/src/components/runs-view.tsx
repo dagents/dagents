@@ -43,6 +43,7 @@ import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { formatDuration, timeAgo, timeTitle } from '@/lib/format'
+import { RunErrorTitle } from '@/components/run-error-title'
 import {
   RUNS_PAGE_SIZE,
   RUN_SOURCE_FILTERS,
@@ -230,17 +231,34 @@ export function RunsView(): React.ReactElement {
     visibilityPause: true,
   })
 
-  // ── 「续跑」入口探测：候选终态行逐个 GET /checkpoint（RunItem 不带该位）──
+  // ── 「续跑」入口：候选终态行有没有 resumable checkpoint ──
+  // 行上带 hasResumableCheckpoint（网关 2026-12-28 起）就直接判，不发请求——此前每个
+  // 失败 / 中止行都探一次 GET /checkpoint，而失败的运行多半没有 checkpoint，网络面板
+  // 里一排 404。字段缺席（旧网关）才逐个探。
   const [resumable, setResumable] = useState<Record<string, boolean>>({})
   const probedRef = useRef(new Set<string>())
   useEffect(() => {
     // Set 的引用在本 effect 内取一次（cleanup 里读 ref.current 是 React 的反模式告警）
     const probed = probedRef.current
-    const queue = rows
-      .filter((r) => isResumeCandidate(r) && r.source !== 'trial' && !probed.has(r.runId))
-      .map((r) => r.runId)
-    if (queue.length === 0) return
+    const candidates = rows.filter(
+      (r) => isResumeCandidate(r) && r.source !== 'trial' && !probed.has(r.runId),
+    )
+    if (candidates.length === 0) return
+    const queue = candidates.filter((r) => r.hasResumableCheckpoint == null).map((r) => r.runId)
+    const known = candidates.filter((r) => r.hasResumableCheckpoint != null)
     for (const id of queue) probed.add(id)
+    for (const r of known) probed.add(r.runId)
+    if (known.length > 0) {
+      const yes = known.filter((r) => r.hasResumableCheckpoint === true).map((r) => r.runId)
+      if (yes.length > 0) {
+        setResumable((prev) => {
+          const next = { ...prev }
+          for (const id of yes) next[id] = true
+          return next
+        })
+      }
+    }
+    if (queue.length === 0) return
     let cancelled = false
     const inFlight = new Set<string>()
     const worker = async (): Promise<void> => {
@@ -832,7 +850,8 @@ export function RunsView(): React.ReactElement {
                           >
                             {run.error ? (
                               <span className="runs-error" title={run.error}>
-                                {run.error}
+                                {/* 人话结论领头（2026-12-28），原文放悬停；认不出来照旧原文 */}
+                                <RunErrorTitle error={run.error} fallback={run.error} />
                               </span>
                             ) : (
                               <span className="muted">—</span>
