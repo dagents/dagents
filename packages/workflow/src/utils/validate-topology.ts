@@ -35,6 +35,12 @@ export type TopologyErrorCode =
   | 'multiple-start'
   | 'dangling-edge'
   | 'cycle'
+  /** repairable 档也带 code（2026-12-28）：控制台按 code 出人话译文，不再拼英文机器串。 */
+  | 'agent-unbound'
+  | 'unknown-template-root'
+
+/** warning 档的机器可读类别（缺省 = 来自其它校验器的诊断，原样显示）。 */
+export type TopologyWarningCode = 'unconnected-node'
 
 export interface TopologyError {
   /**
@@ -55,12 +61,20 @@ export interface TopologyError {
   severity?: 'error' | 'repairable'
   /** 修复指引一句话（severity='repairable' 时必带）。 */
   repair?: string
+  /** 结构化定位（供编辑器按 code 出译文，不必反解 message）：
+   *  unknown-node-type 的类型名、multiple-start 的节点 id 清单、cycle 的环路、
+   *  unknown-template-root 的变量名清单。 */
+  type?: string
+  nodes?: string[]
+  path?: string[]
+  vars?: string[]
 }
 
 export interface TopologyWarning {
   /** Offending node id, when the warning is node-scoped. */
   node?: string
   message: string
+  code?: TopologyWarningCode
 }
 
 /**
@@ -253,6 +267,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
       errors.push({
         code: 'unknown-node-type',
         node: node.id,
+        type,
         message: `unknown node type "${type}"`,
       })
     }
@@ -265,6 +280,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
   } else if (startIds.length > 1) {
     errors.push({
       code: 'multiple-start',
+      nodes: [...startIds],
       message: `multiple ${START_TYPE} nodes: ${startIds.join(', ')}`,
     })
   }
@@ -294,6 +310,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
       if (connected.has(node.id)) continue
       if (resolveNodeType(node) === START_TYPE) continue
       warnings.push({
+        code: 'unconnected-node',
         node: node.id,
         message: `node "${node.id}" is not connected to any edge and will not execute`,
       })
@@ -309,6 +326,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     const agentId = resolveAgentId(node)
     if (typeof agentId !== 'string' || agentId.trim().length === 0) {
       errors.push({
+        code: 'agent-unbound',
         node: node.id,
         message: `platform agent node "${node.id}" has no agentId — it will fail when executed`,
         severity: 'repairable',
@@ -327,7 +345,9 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     const unknown = collectUnknownTemplateRoots(node, nodeIds)
     if (unknown.size > 0) {
       errors.push({
+        code: 'unknown-template-root',
         node: node.id,
+        vars: [...unknown],
         message:
           `node "${node.id}" references unknown template variable(s): ` +
           `${[...unknown].join(', ')} — they will stay as literal {{…}} text at run time`,
@@ -355,6 +375,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     errors.push({
       code: 'cycle',
       node: cycle[0],
+      path: [...cycle],
       message:
         `cycle detected (${cycle.join(' → ')}): the engine executes DAGs only — edges ` +
         `must never point back to an earlier node; express repetition with an ` +

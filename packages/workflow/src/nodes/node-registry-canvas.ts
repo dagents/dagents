@@ -107,6 +107,9 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'maxIterations',
         type: 'number',
         default: 10,
+        min: 1,
+        step: 1,
+        description: 'Agent 自主工具循环的最大轮数；到上限即停，产出可能不完整。留空用 10',
       },
       {
         label: '思考档位',
@@ -194,6 +197,10 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'temperature',
         type: 'number',
         default: 0.7,
+        min: 0,
+        max: 2,
+        step: 0.1,
+        description: '采样随机性：0 最确定，越大越发散（常用 0–1）。留空用 0.7',
       },
       {
         label: '思考档位',
@@ -225,6 +232,8 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'contextCap',
         type: 'number',
         default: 0,
+        min: 0,
+        step: 1024,
         description:
           '本节点上下文总预算（字符，0=默认 131072）——常驻不裁，超限截上游输入（对账进 span）',
       },
@@ -368,6 +377,9 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'concurrency',
         type: 'number',
         default: 1,
+        min: 1,
+        max: 8,
+        step: 1,
         description: '逐项并行度（默认 1 = 串行；2-8 各项独立并行，体内嵌套迭代自动回退串行）',
       },
       {

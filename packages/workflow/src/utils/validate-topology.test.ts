@@ -240,7 +240,7 @@ describe('validateFlowTopology', () => {
     expect(result.ok).toBe(true)
     if (result.ok) {
       expect(result.warnings).toEqual([
-        { node: 'orphan', message: expect.stringMatching(/orphan/) },
+        { code: 'unconnected-node', node: 'orphan', message: expect.stringMatching(/orphan/) },
       ])
     }
   })

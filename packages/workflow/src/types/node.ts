@@ -21,6 +21,10 @@ export interface INodeParams {
   required?: boolean
   placeholder?: string
   hide?: boolean
+  /** number 字段的取值范围与步进：只驱动编辑器控件（min/max/step），执行侧各自钳制。 */
+  min?: number
+  max?: number
+  step?: number
 }
 
 /** Option value for `type: 'options'` inputs. */
