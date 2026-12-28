@@ -745,6 +745,18 @@ a.fc-field-link:hover {
   color: var(--meta);
 }
 
+/* 变量菜单项：主文案是节点名，引用（{{id.output}}）作次要文案跟在后面 */
+.fc-varpicker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.fc-varpicker-ref {
+  font-size: var(--text-xs, 12px);
+  color: var(--meta);
+  word-break: break-all;
+}
+
 /* ── RF 控件染色（走 token） ────────────────────────────── */
 .fc-body .react-flow__controls {
   border-radius: 10px;

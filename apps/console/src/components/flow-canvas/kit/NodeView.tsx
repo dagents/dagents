@@ -9,7 +9,7 @@ import { memo } from 'react'
 import { useI18n } from '@/i18n'
 import { INPUT_HANDLE_ID, type FlowNodeData } from '../model/flow-document'
 import { NodeIcon } from '../registry/icons'
-import { getSpec, nodeDescription } from '../registry/node-spec'
+import { displayNodeLabel, getSpec, nodeDescription } from '../registry/node-spec'
 import { useFlowDocActions } from '../use-flow-doc'
 import { useRunState } from './run-state'
 
@@ -34,7 +34,7 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
           <NodeIcon icon={spec?.icon ?? 'Code'} size={15} />
         </span>
         <span className="fc-node-label" title={nodeData.label}>
-          {nodeData.label}
+          {displayNodeLabel(nodeData.label, nodeData.name, t)}
         </span>
         {run && (
           <span className={`fc-node-badge badge-${run.status}`} title={run.error ?? undefined}>

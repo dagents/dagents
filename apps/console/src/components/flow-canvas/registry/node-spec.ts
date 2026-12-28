@@ -102,6 +102,22 @@ export function nodeTypeLabel(name: string): string {
   return knownNodeTypeLabel(name) ?? name
 }
 
+/**
+ * 节点在界面上的名字。缺省名是建节点那一刻按当时语言固化进数据的（「开始」「LLM」），
+ * 之后切语言不跟着走——EN 界面里旧流程的节点还叫「开始」（挑刺客户第 2 轮）。
+ * label 等于类型缺省名（中文键或注册表英文 label）时按当前语言译；用户改过名的原样。
+ */
+export function displayNodeLabel(
+  label: string,
+  type: string,
+  t: (key: string) => string,
+): string {
+  const key = knownNodeTypeLabel(type)
+  if (!key) return label
+  const en = SPEC_BY_NAME.get(type)?.label
+  return label === key || label === en ? t(key) : label
+}
+
 /** 模板预览的 kind（网关给的是注册名去掉 Agentflow 后缀，如 directReply）→ 同一个界面名。 */
 export function nodeTypeLabelOfKind(kind: string): string {
   return nodeTypeLabel(/Agentflow$/.test(kind) ? kind : `${kind}Agentflow`)

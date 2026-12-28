@@ -20,6 +20,13 @@ import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
 import { extractHumanInputPrompts, buildHumanInputsState } from '@/lib/flow-human-inputs'
 import type { FlowData } from '@dagents/workflow'
 import { validateFlowTopology, extractFlowPermissions } from '@dagents/workflow'
+import {
+  explainTopologyIssue,
+  explainTopologyIssues,
+  nodeLabelResolver,
+  type ExplainContext,
+  type TopologyIssue,
+} from '@/lib/topology-explain'
 import { RunPermissionSummary } from '@/components/canvas/run-permission-summary'
 import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
@@ -86,19 +93,17 @@ export interface CanvasKitPageProps {
  *  （2026-09-22 解耦）。 */
 
 /**
- * 拓扑问题清单 → toast 文案片段：展示前 limit 条原文（校验器消息含节点 id），
+ * 拓扑问题清单 → toast 文案片段：展示前 limit 条**人话**（lib/topology-explain 按
+ * code 出译文、节点 id 换成画布上的名字——此前直接拼校验器的英文机器串），
  * 超出部分折叠为「等 {n} 条」计数。
  */
 function formatTopologyIssues(
-  issues: ReadonlyArray<{ message: string }>,
+  issues: ReadonlyArray<TopologyIssue>,
   limit: number,
-  t: (key: string, params?: Record<string, string | number>) => string,
+  ctx: ExplainContext,
 ): string {
-  const shown = issues
-    .slice(0, limit)
-    .map((issue) => issue.message)
-    .join('；')
-  return issues.length > limit ? `${shown} …${t('等 {n} 条', { n: issues.length })}` : shown
+  const shown = explainTopologyIssues(issues.slice(0, limit), ctx).join('；')
+  return issues.length > limit ? `${shown} …${ctx.t('等 {n} 条', { n: issues.length })}` : shown
 }
 
 /** gateway run_node_spans.status → 画布运行态徽章。
@@ -664,6 +669,8 @@ export function CanvasKitPage({
           success?: boolean
           error?: string
           data?: { runId?: string }
+          /** 运行门拓扑预检拒绝（422）带的诊断清单（code / message / node / edge）。 */
+          errors?: TopologyIssue[]
         } | null
         // 断点已过期（流程拓扑变了，resume 被网关 422 拒）：旧 checkpoint 的
         // 种子输出指向已不存在的图，续跑唯一正确语义是作废 —— 自动回退
@@ -678,9 +685,24 @@ export function CanvasKitPage({
         }
         if (!res.ok || !json?.success) {
           setRunState('failed')
-          const reason = json?.error ?? `HTTP ${res.status}`
+          // 运行门的拓扑 422：网关的中文总括 + 逐条人话（节点 id 换成画布上的名字，
+          // 不再把校验器的英文机器串直接甩给用户——挑刺客户第 2 轮）。
+          const docNow = editorRef.current?.getDocument()
+          const gateDetail =
+            res.status === 422 && json?.errors && json.errors.length > 0
+              ? formatTopologyIssues(
+                  json.errors,
+                  3,
+                  docNow
+                    ? { nodeLabel: nodeLabelResolver(docNow.nodes), t }
+                    : { nodeLabel: (id) => id, t },
+                )
+              : ''
+          const reason = gateDetail
+            ? `${json?.error ?? `HTTP ${res.status}`}：${gateDetail}`
+            : (json?.error ?? `HTTP ${res.status}`)
           setRunSummary(t('启动失败 · {reason}', { reason: reason.slice(0, 80) }))
-          toast.error(t('启动失败：{reason}', { reason: reason.slice(0, 120) }), 8000)
+          toast.error(t('启动失败：{reason}', { reason: reason.slice(0, 240) }), 8000)
           return
         }
         // resume 端点分配新 runId；直跑沿用客户端预生成 id
@@ -912,6 +934,7 @@ export function CanvasKitPage({
     // warnings=可疑，全部不阻断保存 —— 尊重草稿自由，把「执行时才爆炸」
     // 提前到「保存时就看见」。校验器是 @dagents/workflow 的 AD-2 单源实现。
     const topology = validateFlowTopology(flowData)
+    const explain: ExplainContext = { nodeLabel: nodeLabelResolver(flowData.nodes), t }
     // 保存成功后才提示 —— PUT 失败时说「已保存」会误导。
     // 全干净不提示：保存按钮已有「已保存 ✓」状态反馈，不重复。
     // 2026-10-07 R9c 诊断分级（design-sharp §2.3 消费方）：repairable 档
@@ -924,7 +947,7 @@ export function CanvasKitPage({
       const repairable = topology.errors.filter((e) => e.severity === 'repairable')
       if (fatal.length > 0) {
         toast.error(
-          `${t('已保存，但该流程当前无法运行')}：${formatTopologyIssues(fatal, 3, t)}`,
+          `${t('已保存，但该流程当前无法运行')}：${formatTopologyIssues(fatal, 3, explain)}`,
           8000,
         )
         // 问题节点画布高亮（2026-10-04）：校验错误带 node/edge 定位——
@@ -932,7 +955,9 @@ export function CanvasKitPage({
         // 从 toast 文本升级为画布上的具名定位。下次运行会覆盖这些标记。
         const problemNodes: Record<string, { status: 'failed'; error?: string }> = {}
         for (const err of fatal) {
-          if (err.node) problemNodes[err.node] = { status: 'failed', error: err.message }
+          if (err.node) {
+            problemNodes[err.node] = { status: 'failed', error: explainTopologyIssue(err, explain) }
+          }
         }
         if (Object.keys(problemNodes).length > 0) {
           editorRef.current?.applyRunStates(problemNodes)
@@ -942,7 +967,7 @@ export function CanvasKitPage({
         toast.warning(
           `${t('已保存，有 {n} 处可修复', { n: repairable.length })}：${repairable
             .slice(0, 2)
-            .map((e) => t('可修复：{repair}', { repair: e.repair ?? e.message }))
+            .map((e) => t('可修复：{repair}', { repair: explainTopologyIssue(e, explain) }))
             .join('；')}${repairable.length > 2 ? ` …${t('等 {n} 条', { n: repairable.length })}` : ''}`,
           8000,
         )
@@ -953,7 +978,7 @@ export function CanvasKitPage({
         const repairNodes: Record<string, { status: 'waiting'; error?: string }> = {}
         for (const e of repairable) {
           if (e.node && !fatal.some((f) => f.node === e.node)) {
-            repairNodes[e.node] = { status: 'waiting', error: e.repair ?? e.message }
+            repairNodes[e.node] = { status: 'waiting', error: explainTopologyIssue(e, explain) }
           }
         }
         if (Object.keys(repairNodes).length > 0) {
@@ -962,7 +987,7 @@ export function CanvasKitPage({
       }
       if (topology.ok && topology.warnings.length > 0 && repairable.length === 0) {
         toast.warning(
-          `${t('已保存，流程有可疑之处')}：${formatTopologyIssues(topology.warnings, 2, t)}`,
+          `${t('已保存，流程有可疑之处')}：${formatTopologyIssues(topology.warnings, 2, explain)}`,
           6000,
         )
       }
@@ -1147,6 +1172,27 @@ export function CanvasKitPage({
                 <span className="canvas-run-spin" aria-hidden="true" />
               ) : null}
               {runLabel}
+            </button>
+            {/* 撤销 / 重做（2026-12-28）：编辑历史在 FlowEditor 里，快捷键 ⌘/Ctrl+Z、⇧Z */}
+            <button
+              type="button"
+              className="canvas-save-tpl-btn canvas-history-btn"
+              onClick={() => props.undo()}
+              disabled={readOnly || !props.canUndo}
+              title={t('撤销上一步（⌘/Ctrl + Z）')}
+              aria-label={t('撤销')}
+            >
+              ↶ {t('撤销')}
+            </button>
+            <button
+              type="button"
+              className="canvas-save-tpl-btn canvas-history-btn"
+              onClick={() => props.redo()}
+              disabled={readOnly || !props.canRedo}
+              title={t('重做（⌘/Ctrl + Shift + Z）')}
+              aria-label={t('重做')}
+            >
+              ↷ {t('重做')}
             </button>
             <button
               className={saveClass}

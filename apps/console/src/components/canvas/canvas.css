@@ -322,6 +322,18 @@
   color: var(--fg) !important;
   border-color: var(--border-strong, var(--border)) !important;
 }
+/* 撤销 / 重做：没得撤时按不动（2026-12-28） */
+.canvas-header-actions .canvas-history-btn {
+  padding: 0 10px !important;
+  font-size: var(--text-sm) !important;
+}
+.canvas-header-actions .canvas-history-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent !important;
+  color: var(--muted) !important;
+  border-color: var(--border-soft, var(--border)) !important;
+}
 
 /* 运行输入面板：目录行（select + 添加钮 同行，2026-08-30） */
 .canvas-run-dir-row {

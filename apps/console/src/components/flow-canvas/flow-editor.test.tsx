@@ -176,4 +176,141 @@ describe('FlowEditor', () => {
     fireEvent.keyDown(window, { key: 's', metaKey: true })
     expect(onSaveRequest).toHaveBeenCalledTimes(1)
   })
+
+  /* ── 编辑历史（2026-12-28 挑刺客户评审第 2 轮 #1）──
+   *   §1 加节点 → ⌘Z 撤掉 → ⇧⌘Z 回来；撤销回原点时脏标记归零
+   *   §2 删节点（连带连线）→ ⌘Z 复活，连线一起回来
+   *   §3 复制 / 粘贴：新节点偏移 40、字段照抄、id 不撞
+   *   §4 检查器改字段 → ⌘Z 退回上一个值
+   *   §5 焦点在输入框里时 Z 不抢（文本编辑的撤销归输入框）
+   *   §6 header 插槽拿到 canUndo / canRedo 与撤销 / 重做 */
+  function setupHistory() {
+    let handle: FlowEditorHandle | null = null
+    let header: HeaderSlotProps | null = null
+    render(
+      <FlowEditor
+        ref={(h) => {
+          handle = h
+        }}
+        initialFlow={generatedFlow}
+        header={(props) => {
+          header = props
+          return <div data-testid="hdr">header</div>
+        }}
+      />,
+    )
+    return {
+      doc: () => handle!.getDocument(),
+      dirty: () => handle!.isDirty(),
+      slot: () => header!,
+    }
+  }
+
+  it('§1 加节点 → 撤销 → 重做；撤销回原点时脏标记归零', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    expect(h.dirty()).toBe(false)
+    fireEvent.click(document.querySelector('.fc-palette-fab') as HTMLButtonElement)
+    fireEvent.click(screen.getByText('HTTP 请求'))
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+    expect(h.dirty()).toBe(true)
+    expect(h.slot().canUndo).toBe(true)
+    expect(h.slot().canRedo).toBe(false)
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true })
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(3))
+    expect(h.dirty()).toBe(false)
+    expect(h.slot().canUndo).toBe(false)
+    expect(h.slot().canRedo).toBe(true)
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true, shiftKey: true })
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+    expect(h.dirty()).toBe(true)
+    // 又改了：重做栈清空
+    expect(h.slot().canRedo).toBe(false)
+  })
+
+  it('§2 删节点（连带连线）→ ⌘Z 复活，连线一起回来', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    expect(h.doc().edges).toHaveLength(2)
+    fireEvent.click(screen.getByText('总结一下'))
+    await waitFor(() => expect(document.querySelector('.fc-node-toolbar')).toBeInTheDocument())
+    fireEvent.click(document.querySelector('.fc-node-toolbar button.is-danger') as HTMLButtonElement)
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(2))
+    // n2 一走，两条边都没了
+    expect(h.doc().edges).toHaveLength(0)
+
+    fireEvent.keyDown(window, { key: 'z', metaKey: true })
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(3))
+    expect(h.doc().edges.map((e) => e.id).sort()).toEqual(['e1', 'e2'])
+    expect(screen.getByText('总结一下')).toBeInTheDocument()
+  })
+
+  it('§3 复制 / 粘贴：新节点偏移 40、字段照抄、id 不撞；没选中时 ⌘C 不抢浏览器的', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    fireEvent.click(screen.getByText('总结一下'))
+    await waitFor(() => expect(document.querySelector('.fc-node.is-selected')).toBeInTheDocument())
+    fireEvent.keyDown(window, { key: 'c', metaKey: true })
+    fireEvent.keyDown(window, { key: 'v', metaKey: true })
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+    const copies = h.doc().nodes.filter((n) => (n.data as { label?: string }).label === '总结一下')
+    expect(copies).toHaveLength(2)
+    const orig = copies[0]!
+    const copy = copies[1]!
+    expect(copy.id).not.toBe(orig.id)
+    expect(copy.data).toMatchObject({ name: 'llmAgentflow', model: 'p::m', prompt: 'hi' })
+    expect(copy.position).toEqual({ x: orig.position!.x + 40, y: orig.position!.y + 40 })
+    // 粘贴出来的副本是孤立的（不带走通向外面的连线）
+    expect(h.doc().edges).toHaveLength(2)
+    // ⌘Z：副本消失
+    fireEvent.keyDown(window, { key: 'z', metaKey: true })
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(3))
+  })
+
+  it('§4 检查器改字段 → ⌘Z 退回上一个值', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    fireEvent.doubleClick(screen.getByText('总结一下'))
+    await waitFor(() => expect(document.querySelector('.fc-inspector')).toBeInTheDocument())
+    // 检查器里有好几个文本域（系统提示词 / 提示词…）：按当前值认出 Prompt 那个
+    const prompt = Array.from(document.querySelectorAll('.fc-inspector textarea')).find(
+      (el): el is HTMLTextAreaElement => (el as HTMLTextAreaElement).value === 'hi',
+    )!
+    fireEvent.change(prompt, { target: { value: '新的提示词' } })
+    await waitFor(() =>
+      expect((h.doc().nodes[1]!.data as { prompt?: string }).prompt).toBe('新的提示词'),
+    )
+    fireEvent.keyDown(window, { key: 'z', metaKey: true })
+    await waitFor(() =>
+      expect((h.doc().nodes[1]!.data as { prompt?: string }).prompt).toBe('hi'),
+    )
+  })
+
+  it('§5 焦点在输入框里时 ⌘Z 不抢（文本编辑的撤销归输入框）', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    fireEvent.click(document.querySelector('.fc-palette-fab') as HTMLButtonElement)
+    fireEvent.click(screen.getByText('HTTP 请求'))
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+    const input = document.createElement('input')
+    document.body.appendChild(input)
+    fireEvent.keyDown(input, { key: 'z', metaKey: true })
+    // 给 React 一拍
+    await new Promise((r) => setTimeout(r, 20))
+    expect(h.doc().nodes).toHaveLength(4)
+  })
+
+  it('§6 header 插槽的 undo / redo 与快捷键是同一套历史', async () => {
+    const h = setupHistory()
+    await screen.findByText('总结一下')
+    fireEvent.click(document.querySelector('.fc-palette-fab') as HTMLButtonElement)
+    fireEvent.click(screen.getByText('HTTP 请求'))
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+    h.slot().undo()
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(3))
+    h.slot().redo()
+    await waitFor(() => expect(h.doc().nodes).toHaveLength(4))
+  })
 })

@@ -95,6 +95,16 @@ export const flows: Record<string, string> = {
   '降级 LLM': 'degrades to LLM',
   '节点': 'nodes',
   '删除模板 {name}': 'Delete template {name}',
+  // 画布：编辑历史与控件的无障碍文案（2026-12-28 挑刺客户评审第 2 轮）
+  '撤销': 'Undo',
+  '重做': 'Redo',
+  '撤销上一步（⌘/Ctrl + Z）': 'Undo last action (⌘/Ctrl + Z)',
+  '重做（⌘/Ctrl + Shift + Z）': 'Redo (⌘/Ctrl + Shift + Z)',
+  '画布控件': 'Canvas controls',
+  '放大': 'Zoom in',
+  '缩小': 'Zoom out',
+  '适应画布': 'Fit view',
+  '小地图': 'Minimap',
   // 节点类型的界面名（node-spec.ts 的展示名单源，2026-12-28）：面板 / 新建节点缺省名 /
   // 模板预览 / 检查器同一处。'开始' / '子流程' / '工具' 既有词条复用。
   'Agent (CLI)': 'Agent (CLI)',
@@ -238,6 +248,22 @@ export const flows: Record<string, string> = {
   '未知节点': 'Unknown node',
   '未知节点类型：{name}': 'Unknown node type: {name}',
   '插入变量': 'Insert variable',
+  '无可用变量': 'No variables available',
+  // 拓扑诊断人话层（lib/topology-explain）
+  '流程数据读不出来：{detail}': 'Cannot read the flow data: {detail}',
+  '流程还是空的，没有节点': 'The flow is empty — no nodes yet',
+  '节点「{name}」没有类型，引擎不知道怎么跑': 'Node "{name}" has no type — the engine cannot run it',
+  '节点「{name}」的类型「{type}」引擎不认识': 'Node "{name}" has an unknown type "{type}"',
+  '没有「开始」节点，不知道从哪儿起跑': 'No Start node — nowhere to begin the run',
+  '「开始」节点只能有一个，现在有：{names}': 'Only one Start node is allowed; found: {names}',
+  '有连线指向不存在的节点': 'An edge points to a node that does not exist',
+  '成环了：{path}——引擎只跑有向无环图，连线不能回指上游；要「循环直到」请用迭代节点':
+    'Cycle: {path} — the engine runs DAGs only and edges must not point back upstream; use an Iteration node for "repeat until"',
+  'Agent 节点「{name}」还没选 Agent，执行会失败':
+    'Agent node "{name}" has no agent bound — it will fail when executed',
+  '节点「{name}」引用了不存在的变量 {vars}，运行时会原样留着':
+    'Node "{name}" references unknown variable(s) {vars} — they stay as literal text at run time',
+  '节点「{name}」没连线，运行时会被跳过': 'Node "{name}" is not connected and will be skipped',
   '复制节点': 'Duplicate node',
   '删除节点': 'Delete node',
   '拖动便签': 'Drag note',

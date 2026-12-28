@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   NODE_TYPE_LABELS,
+  displayNodeLabel,
   knownNodeTypeLabel,
   nodeCategoryLabel,
   nodeTypeLabel,
@@ -67,5 +68,21 @@ describe('node-spec 展示名单源', () => {
         edges: [],
       }).nodes[0]!.data.label,
     ).toBe('LLM')
+  })
+})
+
+/** 缺省节点名随界面语言（挑刺客户第 2 轮）：EN 界面里旧流程的「开始」不再中西合璧。 */
+describe('displayNodeLabel', () => {
+  const en = (k: string) => ({ 开始: 'Start', LLM: 'LLM', 'Agent (CLI)': 'Agent (CLI)' })[k] ?? k
+
+  it('label 等于类型缺省名（中文键或注册表英文 label）→ 按当前语言译', () => {
+    expect(displayNodeLabel('开始', 'startAgentflow', en)).toBe('Start')
+    expect(displayNodeLabel('Start', 'startAgentflow', en)).toBe('Start')
+    expect(displayNodeLabel('LLM', 'llmAgentflow', en)).toBe('LLM')
+  })
+
+  it('用户改过名的原样；未知类型原样', () => {
+    expect(displayNodeLabel('调研取证', 'llmAgentflow', en)).toBe('调研取证')
+    expect(displayNodeLabel('开始', 'nopeAgentflow', en)).toBe('开始')
   })
 })
