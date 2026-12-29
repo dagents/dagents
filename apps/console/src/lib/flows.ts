@@ -44,12 +44,6 @@ export interface FlowSummary {
    * flow, matching the pre-M2.1 reality (no ownership concept).
    */
   owner: string | null
-  /**
-   * Archived flag — derived from the flow's latest status: the design marks a
-   * flow `archived` when `status === 'failed' || status === 'paused'`.
-   * Used by the scope-tabs `archived` filter.
-   */
-  archived: boolean
   /** Count of recorded executions for this flow, shown as `N 次运行`. */
   runCount: number
   /** The latest execution's id; `undefined` when the flow has no execution. */

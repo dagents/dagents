@@ -6,8 +6,10 @@
  * Two layout modes, swapped at the top level the way design/agentflows.html's
  * `showDetail`/`hideDetail` swap `.flow-list-page` ↔ `.flow-detail-page`:
  *
- *   - LIST page: scope tabs (mine / all / archived) + a toolbar (search) + a
- *     vertical list of `.flow-card`s, each expanding to reveal its
+ *   - LIST page: a toolbar (search + count) + a vertical list of `.flow-card`s
+ *     （scope tabs 已删：「我的」恒 0 是伪概念（FR-14），「已归档」同样是——控制台没有任何
+ *     归档入口、archived 字段硬编码 false；真要归档得先定调度 / Webhook 随不随之下线，
+ *     挑刺客户第 5 轮 P2-2）, each expanding to reveal its
  *     `.flow-runs` (run history — currently an honest empty state; the
  *     workflows list carries no run history yet). The per-card edit button
  *     routes to `/workflows/:id/canvas` (the workflow canvas editor).
@@ -33,8 +35,8 @@
  * node-level spans (`/api/workflows/runs/:runId/node-spans`) for the
  * inspector's persisted token/cost/error/trace data.
  *
- * DOM + class names are 1:1 with design/agentflows.html (ported to React):
- * `.flow-list-page` > `.scope-tabs` / `.flow-toolbar` / `.flow-card`s, and
+ * DOM + class names follow design/agentflows.html (ported to React):
+ * `.flow-list-page` > `.flow-toolbar` / `.flow-card`s, and
  * `.flow-detail-page` > `.flow-back` / `.flow-layout` / `.inspector`. The
  * page-local CSS lives in `styles/flows.css`; `shell.css` keeps the shared
  * `.status` / `.chip` / `.btn` primitives + the detail-page canvas/inspector.
@@ -78,9 +80,6 @@ import { useRunActivity } from '@/lib/use-run-activity'
 import { useI18n } from '@/i18n'
 import { runStatusBadge } from '@/lib/runs'
 import '@/styles/flows.css'
-
-/** The three scope tabs (agentflows.html:157-161). */
-type Scope = 'all' | 'archived'
 
 /** FR-04：批量 summary 端点的每-flow 摘要（gateway POST /api/v1/runs/summary）。 */
 interface RunSummary {
@@ -129,7 +128,7 @@ function flowGlyph(name: string): string {
 /**
  * Map the gateway's list response onto `FlowSummary[]`. The gateway's workflows
  * table has no type/owner/runCount/latestRunId/versionHash columns, so those are
- * defaulted (type='CHATFLOW', status='idle', owner=null, archived=false,
+ * defaulted (type='CHATFLOW', status='idle', owner=null,
  * runCount=0, latestRunId=undefined) — the initial version surfaces the flow
  * identity + node count + updatedAt; the rest of the list-page fidelity fields
  * will be wired when executions are surfaced. A `FlowSummary[]` payload
@@ -148,7 +147,6 @@ function mapFlowList(data: FlowListResponse['data']): FlowSummary[] {
       updatedAt: f.updatedAt,
       versionHash: '',
       owner: null,
-      archived: false,
       runCount: 0,
     }))
   }
@@ -163,7 +161,6 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   const toast = useToast()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   // ── list-page state (M2.1) ──────────────────────────────────────────────
-  const [scope, setScope] = useState<Scope>('all')
   const [query, setQuery] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
@@ -446,33 +443,16 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
     restartKey: `${reloadListTick}:${flows.map((f) => f.id).join(',')}:${runTick}`,
   })
 
-  // Scope counts — all / archived over the full flow set. FR-14（PRD 决议
-  // D7）：「我的」tab 已删除 —— 单机无账户体系，恒 0 的 tab 是伪概念。
-  const scopeCounts = useMemo(() => {
-    const c = { all: 0, archived: 0 }
-    for (const f of flows) {
-      if (f.archived) c.archived++
-      else c.all++
-    }
-    return c
-  }, [flows])
-
-  // The flows visible under the current scope + search — the design's
-  // `visibleFlows()` (agentflows.html:281-296), minus the status filter
-  // (removed: the workflows list carries no live run status, so status chips
-  // could never match anything).
+  // The flows visible under the current search — the design's `visibleFlows()`
+  // (agentflows.html:281-296), minus the status filter (removed: the workflows
+  // list carries no live run status, so status chips could never match anything)
+  // and minus the scope tabs（「我的」/「已归档」都是恒 0 的伪概念，FR-14 + 挑刺客户第 5 轮）.
   const visibleFlows = useMemo(() => {
     const ql = query.trim().toLowerCase()
-    return flows.filter((f) => {
-      if (scope === 'archived') {
-        if (!f.archived) return false
-      } else {
-        if (f.archived) return false
-      }
-      if (ql && !(f.name.toLowerCase().includes(ql) || f.id.toLowerCase().includes(ql))) return false
-      return true
-    })
-  }, [flows, scope, query])
+    return flows.filter(
+      (f) => !ql || f.name.toLowerCase().includes(ql) || f.id.toLowerCase().includes(ql),
+    )
+  }, [flows, query])
 
   return (
     <PageShell fullBleed>
@@ -483,29 +463,6 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         {/* 首次运行环境自检（2026-09-18）：CLI/Provider 皆无时提前亮黄牌 ——
             「零配置基线」的前提是本机至少有一样；就绪时不渲染。 */}
         <FirstRunReadiness />
-        <div className="scope-tabs mb-6" role="tablist" aria-label={t('工作流范围')}>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === 'all'}
-            data-scope="all"
-            data-zero={scopeCounts.all === 0 ? 'true' : undefined}
-            onClick={() => setScope('all')}
-          >
-            {t('全部')} <span className="cnt">{scopeCounts.all}</span>
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={scope === 'archived'}
-            data-scope="archived"
-            data-zero={scopeCounts.archived === 0 ? 'true' : undefined}
-            onClick={() => setScope('archived')}
-          >
-            {t('已归档')} <span className="cnt">{scopeCounts.archived}</span>
-          </button>
-        </div>
-
         <div className="flow-toolbar">
           <div className="list-search">
             <Icon name="search" />
@@ -619,10 +576,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                 <button
                   type="button"
                   className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    setQuery('')
-                    setScope('all')
-                  }}
+                  onClick={() => setQuery('')}
                 >
                   {t('清除过滤器')}
                 </button>

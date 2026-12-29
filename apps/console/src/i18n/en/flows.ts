@@ -5,7 +5,6 @@
 
 export const flows: Record<string, string> = {
   // ── 列表页：scope tabs / 工具栏 ──
-  '工作流范围': 'Workflow scope',
   '搜索工作流名称或 ID…': 'Search workflows by name or ID…',
   '搜索工作流': 'Search workflows',
   '{n} / {total} 个工作流': '{n} / {total} workflows',

@@ -110,14 +110,10 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     await page.goto('/flows')
     await expect(page).toHaveURL(/\/$/)
 
-    // Scope tabs (全部 / 已归档) — 「我的」已按产品裁决删除（单机无账户
-    // 体系，flows-view 内注释），断言与 UI 对齐。
-    // role=tablist aria-label="工作流范围". The tab accessible name includes
-    // the count span, so use a RegExp for partial matching.
-    const scopeTabs = page.getByRole('tablist', { name: '工作流范围' })
-    await expect(scopeTabs).toBeVisible()
-    await expect(scopeTabs.getByRole('tab', { name: /全部/ })).toBeVisible()
-    await expect(scopeTabs.getByRole('tab', { name: /已归档/ })).toBeVisible()
+    // Scope tabs 已整体删除（挑刺客户第 5 轮 P2-2）：「我的」恒 0 是伪概念（FR-14），
+    // 「已归档」同样是——控制台没有归档入口、archived 硬编码 false。别再冒出来。
+    await expect(page.getByRole('tablist', { name: '工作流范围' })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /已归档/ })).toHaveCount(0)
 
     // Search input — flows-view.tsx:368-375, <input type="search"
     // aria-label="搜索工作流">.

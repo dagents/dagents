@@ -47,7 +47,6 @@ const FLOWS_FIXTURE = [
     updatedAt: '2026-07-13T14:20:00.000Z',
     versionHash: '7a3f9c',
     owner: null,
-    archived: false,
     runCount: 3,
     latestRunId: 'R-8821',
   },
@@ -60,7 +59,6 @@ const FLOWS_FIXTURE = [
     updatedAt: '2026-07-13T14:06:00.000Z',
     versionHash: 'c9014d',
     owner: null,
-    archived: false,
     runCount: 1,
     latestRunId: 'R-8819',
   },
@@ -130,18 +128,13 @@ describe('FlowsView list-page (M2.1 fidelity)', () => {
     return { rerender: result.rerender }
   }
 
-  it('renders the scope tabs (all / archived) with counts — 「我的」已删（PRD D7）', async () => {
+  it('renders no scope tabs at all — 「我的」「已归档」都是恒 0 的伪概念（PRD D7 + 挑刺客户第 5 轮）', async () => {
     await renderView()
-    // 2026-08-29 PRD 决议 D7：「我的」tab 已删除（单机无账户体系，恒 0 的
-    // tab 是伪概念）—— 断言只剩 全部/已归档 两档，且「我的」不会回潮。
-    const all = await screen.findByRole('tab', { name: /全部/ })
-    const archived = await screen.findByRole('tab', { name: /已归档/ })
-    expect(all).toHaveAttribute('data-scope', 'all')
-    expect(archived).toHaveAttribute('data-scope', 'archived')
-    // `all` is selected by default (matches design agentflows.html:159).
-    expect(all).toHaveAttribute('aria-selected', 'true')
-    expect(archived).toHaveAttribute('aria-selected', 'false')
-    expect(screen.queryByRole('tab', { name: /我的/ })).not.toBeInTheDocument()
+    // 2026-08-29 删「我的」（单机无账户体系）；2026-12-29 删「已归档」（控制台没有归档
+    // 入口、archived 硬编码 false）。总数在工具条的「n / total 个工作流」里。
+    expect(await screen.findByText(/2 \/ 2 个工作流/)).toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: '工作流范围' })).toBeNull()
+    expect(screen.queryByRole('tab', { name: /已归档|我的|全部/ })).toBeNull()
   })
 
   it('does not render status filter chips (list carries no live run status)', async () => {
