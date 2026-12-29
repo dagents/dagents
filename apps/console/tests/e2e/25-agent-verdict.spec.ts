@@ -240,7 +240,8 @@ test.describe('R5 结构化提交裁决（platformAgent outputSchema 三值裁�
     await agentNode.dblclick()
     const inspector = page.locator('.fc-inspector')
     await expect(inspector).toBeVisible()
-    const schemaField = inspector.locator('.fc-field', { hasText: 'Output Schema (JSON)' })
+    // 注册表的英文标签经 t()：中文界面显示「输出结构（JSON）」（挑刺客户第 5 轮前的 i18n 修复）
+    const schemaField = inspector.locator('.fc-field', { hasText: '输出结构（JSON）' })
     await expect(schemaField).toBeVisible()
     await expect(schemaField.locator('textarea.fc-textarea')).toBeVisible()
     // 思考档位（案例盈利轮 R9）：注册表驱动的下拉。这条流程由 API 直建，节点里没有
