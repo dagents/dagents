@@ -139,10 +139,13 @@ function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Cal
       if (p === '/api/schedules/preview') {
         if (gw.previewDown) return json({ success: false, error: 'gateway unavailable' }, 502)
         const { cron, timezone = '' } = JSON.parse(body) as { cron: string; timezone?: string }
-        // 时区：空 = 网关本地；否则要像真的 IANA 区名（真实网关用 Intl 认）
+        // 时区：空 = 网关本地；否则要像真的 IANA 区名（真实网关用 Intl 认）。
+        // 「UTC」本身合法——CI 跑在 UTC 上，表单缺省的浏览器时区名就是它
         if (
           timezone &&
-          !/^(Asia|America|Europe|Africa|Australia|Pacific|Etc)\/[A-Za-z_+0-9-]+$/.test(timezone)
+          !/^(UTC|GMT|(Asia|America|Europe|Africa|Australia|Pacific|Etc)\/[A-Za-z_+0-9-]+)$/.test(
+            timezone,
+          )
         )
           return json({
             success: true,
