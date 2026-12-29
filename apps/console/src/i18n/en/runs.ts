@@ -150,6 +150,9 @@ export const runs: Record<string, string> = {
 
   // ── 「Webhook」对话框 ──
   'Webhook 触发': 'Webhook trigger',
+  '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429（每个 Webhook 每分钟至多 30 次起跑，响应带 Retry-After）。':
+    'Duplicate protection: requests with the same Idempotency-Key start the flow once — repeats get the same runId back; too many triggers return 429 (at most 30 starts per minute per webhook; the response carries Retry-After).',
+  '调用示例——把 <token> 换成你保存的地址。': 'Example call — replace <token> with the address you saved.',
   '给外部系统一个地址：POST 到它就在后台起跑「{name}」，请求体作为运行输入。':
     'Give external systems a URL: a POST to it runs “{name}” in the background, with the request body as the run input.',
   未配置: 'Not configured',

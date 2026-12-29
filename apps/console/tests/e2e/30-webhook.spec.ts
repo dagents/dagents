@@ -111,6 +111,12 @@ test.describe('画布「Webhook」对话框（WB）', () => {
     // GET 永远不带 token：重开后没有揭示面板，只有「只显示一次」的说明
     await expect(dialog.getByTestId('webhook-reveal')).toHaveCount(0)
     await expect(dialog.getByTestId('webhook-path-hidden')).toContainText('只显示一次')
+    // 调用约定常驻（挑刺客户第 3 轮）：幂等 / 限流说明 + 不含真 token 的调用示例
+    await expect(dialog.getByTestId('webhook-guard-note')).toContainText('只起跑一次')
+    await expect(dialog.getByTestId('webhook-guard-note')).toContainText('每分钟至多 30 次')
+    await expect(dialog.getByTestId('webhook-curl-template')).toContainText('/api/v1/hooks/<token>')
+    await expect(dialog.getByTestId('webhook-curl-template')).toContainText('Idempotency-Key')
+    await expect(dialog.getByTestId('webhook-curl')).toHaveCount(0)
     // WB-01 的那次触发已被记录
     await expect(dialog.getByTestId('webhook-last-triggered')).not.toContainText('尚未触发')
 

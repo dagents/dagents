@@ -199,6 +199,9 @@ function WebhookDialogBody({
   const dirDirty = configured && dirId !== (webhook?.directoryId ?? '')
   const dirMissing = dirId !== '' && !directories.some((d) => d.id === dirId)
   const curl = minted ? buildWebhookCurl(minted.path) : ''
+  // 已配置但未揭示（重开对话框）：地址里没有 token，示例用占位符——调用约定
+  // （幂等 / 限流 / 请求体映射）不该只在「创建那一刻」的面板里出现（挑刺客户第 3 轮）
+  const curlTemplate = configured && !minted ? buildWebhookCurl('/api/v1/hooks/<token>') : ''
   const stateLabel =
     webhook === undefined
       ? t('加载中…')
@@ -207,6 +210,15 @@ function WebhookDialogBody({
         : enabled
           ? t('已启用')
           : t('已停用')
+
+  /** 调用约定之一：幂等（揭示面板与已配置态都常驻——token 只显示一次，约定不该也是）。 */
+  const guardNote = (
+    <div className="wh-hint" data-testid="webhook-guard-note">
+      {t(
+        '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429（每个 Webhook 每分钟至多 30 次起跑，响应带 Retry-After）。',
+      )}
+    </div>
+  )
 
   return (
     <>
@@ -304,11 +316,7 @@ function WebhookDialogBody({
                 <pre className="wh-curl">
                   <code data-testid="webhook-curl">{curl}</code>
                 </pre>
-                <div className="wh-hint" data-testid="webhook-guard-note">
-                  {t(
-                    '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429。',
-                  )}
-                </div>
+                {guardNote}
                 <div className="wh-reveal-actions">
                   <button
                     type="button"
@@ -340,6 +348,15 @@ function WebhookDialogBody({
                 {t('启用后得到一个地址 /api/v1/hooks/<token>，外部系统 POST 到它即起跑。')}
               </div>
             )}
+            {curlTemplate ? (
+              <>
+                <pre className="wh-curl">
+                  <code data-testid="webhook-curl-template">{curlTemplate}</code>
+                </pre>
+                <div className="wh-hint">{t('调用示例——把 <token> 换成你保存的地址。')}</div>
+              </>
+            ) : null}
+            {configured && !minted ? guardNote : null}
             <div className="wh-hint">
               {t(
                 '请求体若是含字符串 input 字段的 JSON 对象，取该字段作为运行输入；否则整个请求体原文即输入（上限 64KB）。',

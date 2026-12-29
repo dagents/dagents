@@ -14,12 +14,24 @@
  * 收在这里，宿主只需渲染一行。
  */
 
-import { useCallback, useState } from 'react'
+import { useCallback, useState, type ReactElement } from 'react'
+import { createPortal } from 'react-dom'
 import { ScheduleDialog } from '@/components/canvas/schedule-dialog'
 import { WebhookDialog } from '@/components/canvas/webhook-dialog'
 import { useI18n } from '@/i18n'
 import { useFlowTriggerIndicators } from '@/lib/use-flow-trigger-indicators'
 import './canvas-trigger-buttons.css'
+
+/**
+ * 两个对话框挂到 body 上，不留在顶栏按钮组里（挑刺客户第 3 轮复核时发现）：按钮组
+ * 自己横向滚动，≤768px 时还带 mask-image（右缘渐隐）—— fixed 定位的对话框留在这个
+ * 容器里会被裁成标题下的一条、再被渐隐盖掉，手机上「定时 / Webhook」两个对话框
+ * 根本打不开；桌面端也会继承按钮的 nowrap、整段说明不折行被右缘裁掉。关着时对话框
+ * 渲染 null，portal 没有代价；SSR 没有 document，原样渲染（同样是 null）。
+ */
+function mountOutsideHeader(node: ReactElement): ReactElement {
+  return typeof document === 'undefined' ? node : createPortal(node, document.body)
+}
 
 export function CanvasTriggerButtons({
   flowId,
@@ -63,20 +75,24 @@ export function CanvasTriggerButtons({
         {t('Webhook')}
       </button>
 
-      <ScheduleDialog
-        open={scheduleOpen}
-        onClose={() => setScheduleOpen(false)}
-        flowId={flowId}
-        flowName={flowName}
-        onChanged={bump}
-      />
-      <WebhookDialog
-        open={webhookOpen}
-        onClose={() => setWebhookOpen(false)}
-        flowId={flowId}
-        flowName={flowName}
-        onChanged={bump}
-      />
+      {mountOutsideHeader(
+        <ScheduleDialog
+          open={scheduleOpen}
+          onClose={() => setScheduleOpen(false)}
+          flowId={flowId}
+          flowName={flowName}
+          onChanged={bump}
+        />,
+      )}
+      {mountOutsideHeader(
+        <WebhookDialog
+          open={webhookOpen}
+          onClose={() => setWebhookOpen(false)}
+          flowId={flowId}
+          flowName={flowName}
+          onChanged={bump}
+        />,
+      )}
     </>
   )
 }

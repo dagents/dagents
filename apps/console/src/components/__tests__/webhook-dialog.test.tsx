@@ -202,6 +202,15 @@ describe('WebhookDialog — §3 已配置（GET 永不带 token）', () => {
     expect(screen.getByTestId('webhook-path-hidden')).toHaveTextContent('只显示一次')
     expect(screen.getByTestId('webhook-last-triggered')).toBeInTheDocument()
     expect(screen.getByTestId('webhook-rotate')).toBeInTheDocument()
+    // 调用约定常驻（挑刺客户第 3 轮：此前只在创建那一刻的面板里）：幂等 / 限流说明 +
+    // 不含真 token 的调用示例（占位符）+ 请求体映射
+    expect(screen.getByTestId('webhook-guard-note')).toHaveTextContent('只起跑一次')
+    expect(screen.getByTestId('webhook-guard-note')).toHaveTextContent('每分钟至多 30 次')
+    const template = screen.getByTestId('webhook-curl-template').textContent ?? ''
+    expect(template).toContain('/api/v1/hooks/<token>')
+    expect(template).toContain('Idempotency-Key')
+    expect(template).not.toMatch(/hooks\/\?[^<\s]/) // 占位符之外没有真 token
+    expect(screen.queryByTestId('webhook-curl')).not.toBeInTheDocument()
   })
 
   it('从未触发如实显示', async () => {

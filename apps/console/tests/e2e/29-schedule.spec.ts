@@ -9,6 +9,12 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *   SC-02  新建 → 入清单且「下次运行」在未来 → 停用清空游标 → 删除移除
  *   SC-03  交付策略（案例盈利轮 R4）：两个开关的缺省值 → 进网关行 → 清单行标签 →
  *          编辑回填与改写（catch_up / overlap 真库往返）
+ *   SC-04  校验报错是人话不是库原文（挑刺客户第 3 轮）：坏时区 / 字段越界 → 内联
+ *          中文人话（无 CronPattern / Original error）；API 的 code + reason + params
+ *   SC-05  「上次没起来」在两个日常面上可见（挑刺客户第 3 轮）：首页卡片异常标签 →
+ *          深链直接打开「定时」对话框；运行页水位链接；对话框行如实标注
+ *   SC-06  手机视口下两个触发对话框可用（挂在 body 上，不被顶栏按钮组的裁切 /
+ *          渐隐盖掉，文案折行）—— 第 3 轮复核时发现此前在 ≤768px 根本打不开
  *
  * 流程用 start → directReply（零外部依赖）。cron 取「10 小时后的整点」——
  * 游标离现在足够远，用例期间不会被调度器的 30s tick 真的点着。
@@ -196,5 +202,140 @@ test.describe('画布「定时」对话框（SC）', () => {
     await item.getByRole('button', { name: '删除' }).click()
     await expect(item).toHaveCount(0, { timeout: 15_000 })
     expect((await listSchedules()).some((s) => s.name === SCHEDULE_NAME)).toBe(false)
+  })
+
+  test('SC-04: validation errors are human sentences (not croner raw text); API carries code + reason + params', async ({
+    page,
+    request,
+  }) => {
+    // API：坏时区 → code invalid_timezone（不再标成「cron 表达式非法」）；字段越界 → invalid_cron + reason
+    const badTz = (await (
+      await request.post('/api/schedules/preview', {
+        data: { cron: '0 9 * * *', timezone: 'Mars/Olympus' },
+      })
+    ).json()) as { data: Record<string, unknown> }
+    expect(badTz.data.code).toBe('invalid_timezone')
+    expect(badTz.data.params).toEqual({ timezone: 'Mars/Olympus' })
+    expect(String(badTz.data.error)).toContain('Asia/Shanghai')
+    const badField = (await (
+      await request.post('/api/schedules/preview', {
+        data: { cron: '61 * * * *', timezone: '' },
+      })
+    ).json()) as { data: Record<string, unknown> }
+    expect(badField.data).toMatchObject({
+      valid: false,
+      code: 'invalid_cron',
+      reason: 'field_range',
+    })
+    expect(badField.data.params).toEqual({ field: 'minute' })
+    const createBadTz = await request.post(`/api/workflows/${flowId}/schedules`, {
+      data: { cron: '0 9 * * *', timezone: 'Mars/Olympus' },
+    })
+    expect(createBadTz.status()).toBe(400)
+    const rejected = (await createBadTz.json()) as { code?: string; error?: string }
+    expect(rejected.code).toBe('invalid_timezone')
+    expect(rejected.error).toContain('时区')
+
+    // UI：坏时区 → 一句怎么办的中文人话；库的英文原文只进悬停（title），不当正文
+    const dialog = await openScheduleDialog(page)
+    await expect(dialog.getByTestId('schedule-form')).toBeVisible()
+    const preview = dialog.getByTestId('cron-preview')
+    const alert = preview.getByRole('alert')
+    await dialog.getByLabel('时区').fill('Mars/Olympus')
+    await dialog.getByLabel('cron 表达式').fill('0 9 * * *')
+    await expect(preview).toHaveAttribute('data-state', 'invalid', { timeout: 10_000 })
+    await expect(alert).toContainText('时区名不认识')
+    await expect(alert).toContainText('Asia/Shanghai')
+    await expect(alert).not.toContainText('CronPattern')
+    await expect(alert).not.toContainText('Original error')
+    await expect(dialog.getByRole('button', { name: '创建' })).toBeDisabled()
+
+    // 字段越界：点名哪个字段、允许范围
+    await dialog.getByLabel('时区').fill('')
+    await dialog.getByLabel('cron 表达式').fill('* 25 * * *')
+    await expect(alert).toContainText('小时字段超出范围（允许 0–23）', { timeout: 10_000 })
+    await expect(alert).toHaveAttribute('title', /CronPattern/)
+
+    // 段数不对：说清现在是几段
+    await dialog.getByLabel('cron 表达式').fill('every tuesday')
+    await expect(alert).toContainText('正好 5 段', { timeout: 10_000 })
+    await expect(alert).toContainText('现在是 2 段')
+  })
+
+  test('SC-05: a schedule that did not start is visible on the home card (deep link) and on the runs page', async ({
+    page,
+    request,
+  }) => {
+    // 建一条调度，再直接写行模拟一次被预算拒绝的 tick（调度器的 last_status 回写）
+    const created = (await (
+      await request.post(`/api/workflows/${flowId}/schedules`, {
+        data: { cron: cronTenHoursOut(), name: `${SCHEDULE_NAME}-budget` },
+      })
+    ).json()) as { data?: { schedule?: ScheduleRow } }
+    const scheduleId = created.data?.schedule?.id
+    expect(scheduleId).toBeTruthy()
+    await ctx.db.runQuery(
+      `UPDATE flow_schedules SET last_status = 'skipped_budget', last_error = $2, last_run_at = now()
+       WHERE id = $1::uuid`,
+      [scheduleId, '已达今日花费上限（上限 $0.00，已花 $0.00）——新的运行暂停起跑'],
+    )
+    try {
+      // 首页卡片：异常标签（与「下次」各说各的），点它深链到画布并直接打开「定时」对话框
+      await page.goto('/')
+      const card = page.locator(`.flow-card[data-flow-id="${flowId}"]`)
+      const issue = card.getByTestId('flow-card-schedule-issue')
+      await expect(issue).toBeVisible({ timeout: 30_000 })
+      await expect(issue).toHaveText(/上次没起来 · 花费已达上限/)
+      await expect(issue).toHaveAttribute('title', /花费上限/)
+      await issue.click()
+      await expect(page).toHaveURL(new RegExp(`/workflows/${flowId}/canvas\\?dialog=schedule$`))
+      const dialog = page.getByRole('dialog', { name: '定时触发' })
+      await expect(dialog).toBeVisible({ timeout: 30_000 })
+      const item = dialog.locator('.sched-item').filter({ hasText: `${SCHEDULE_NAME}-budget` })
+      await expect(item.getByTestId('sched-last')).toContainText('预算已超，未起跑')
+      await expect(item).toContainText('花费已达上限，新的运行暂停起跑')
+
+      // 运行页：水位区一条「N 条定时上次没起来」，点它回首页（调度在流程卡片上管）
+      await page.goto('/runs')
+      const watermark = page.getByTestId('runs-schedule-issues')
+      await expect(watermark).toBeVisible({ timeout: 30_000 })
+      await expect(watermark).toHaveText(/\d+ 条定时上次没起来/)
+      await watermark.click()
+      await expect(page).toHaveURL(/\/$/)
+    } finally {
+      await ctx.db.runQuery(`DELETE FROM flow_schedules WHERE id = $1::uuid`, [scheduleId])
+    }
+  })
+
+  test('SC-06: both trigger dialogs are usable on a phone viewport (mounted outside the header strip)', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const dialog = await openScheduleDialog(page)
+    await expect(dialog.getByText('还没有定时配置。')).toBeVisible()
+    // 整个对话框落在视口内、有真实高度（此前被顶栏按钮组的 overflow + mask 裁成标题下的一条）
+    const box = (await dialog.boundingBox())!
+    expect(box.y).toBeGreaterThan(40)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    expect(box.height).toBeGreaterThan(200)
+    // 说明文案折行（不继承顶栏按钮的 nowrap）
+    expect(await dialog.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('normal')
+    await dialog.getByRole('button', { name: '关闭' }).first().click()
+    await expect(dialog).toHaveCount(0)
+
+    await page.getByTestId('canvas-webhook-btn').click()
+    const wh = page.getByRole('dialog', { name: 'Webhook 触发' })
+    await expect(wh).toBeVisible()
+    const whBox = (await wh.boundingBox())!
+    expect(whBox.y).toBeGreaterThan(40)
+    expect(whBox.x + whBox.width).toBeLessThanOrEqual(390)
+    expect(whBox.height).toBeGreaterThan(300)
+    expect(await wh.evaluate((el) => getComputedStyle(el).whiteSpace)).toBe('normal')
+    // 未配置态：说明 + 请求体映射两段都在对话框宽度内（不横向溢出）
+    const hint = wh.getByText('请求体若是含字符串 input 字段的 JSON 对象')
+    const hintBox = (await hint.boundingBox())!
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual(whBox.x + whBox.width)
+    expect(hintBox.height).toBeGreaterThan(20) // 折成了多行
   })
 })
