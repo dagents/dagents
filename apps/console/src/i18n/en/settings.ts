@@ -279,6 +279,11 @@ export const settings: Record<string, string> = {
   '关键写操作的安全审计轨迹：工作流、运行（删除 / 取消）、Agent、项目目录、Webhook 凭证、定时调度、LLM Provider、花费上限与站外通知的增删改。记录操作者、动作、目标与来源 IP；账单与审计不随删除消失。':
     'Security audit trail for sensitive writes: workflows, runs (delete / cancel), agents, project folders, webhook credentials, schedules, LLM providers, spend limits and the outbound notification config. Records the actor, action, target and source IP; billing and audit rows survive deletes.',
   '目标类型': 'Target type',
+  // 密钥页的存储事实（secret-storage-notice，挑刺客户第 4 轮）
+  '网关没有配置 ENCRYPTION_KEY：现在保存的 API Key 以可逆编码存库（能从数据库和备份里还原），不是加密。配置后新建 / 更新的密钥才走 AES-256-GCM。':
+    'ENCRYPTION_KEY is not configured: API keys you save now are stored with reversible encoding (recoverable from the database and backups), not encrypted. Keys created or updated after configuring it use AES-256-GCM.',
+  '网关鉴权未开启（本机模式的缺省）：只在本机访问时够用；要暴露给其他设备或公网，先给网关配 GATEWAY_API_KEY（至少 16 字符）。':
+    'Gateway auth is off (the local-mode default): fine only while access is local. Before exposing it to other devices or the internet, set GATEWAY_API_KEY (at least 16 characters).',
   '按目标类型筛选': 'Filter by target type',
   '操作动作': 'Action',
   '如 workflow.create…': 'e.g. workflow.create…',

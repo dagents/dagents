@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
+import { SecretStorageNotice } from '@/components/secret-storage-notice'
 import { useToast } from '@/components/toast'
 import { NotificationSettings } from '@/components/notification-settings'
 import { AuditLog } from '@/components/audit-log'
@@ -444,6 +445,9 @@ function LlmProvidersTab(): React.ReactElement {
           {t('+ 新建 Provider')}
         </button>
       </div>
+
+      {/* 存储事实：没配 ENCRYPTION_KEY 时 key 只是可逆编码存库——在贴 key 的地方说（挑刺客户第 4 轮） */}
+      <SecretStorageNotice />
 
       <div className="table-wrap">
         <table className="data settings-table settings-providers">

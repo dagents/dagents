@@ -23,6 +23,7 @@ import { usageRoutes } from './routes/usage.js'
 import { budgetRoutes } from './routes/budget.js'
 import { runEventsRoutes } from './routes/run-events.js'
 import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
+import { securityRoutes } from './routes/security.js'
 import { skillsRoutes } from './routes/skills.js'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
@@ -259,6 +260,8 @@ app.route('/api/v1/run-events', runEventsRoutes)
  * a hardcoded "未配置" for every row.
  */
 app.route('/api/v1/cli-runtimes', cliRuntimeRoutes)
+// 安全配置状态（两个布尔）：密钥页据此提示「可逆编码存库」/「鉴权未开启」
+app.route('/api/v1/security', securityRoutes)
 
 /**
  * Skills catalog (registry-not-database): runtime discovery of local agent
