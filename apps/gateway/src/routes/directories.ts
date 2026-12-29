@@ -15,6 +15,7 @@ import {
 } from '../repositories/directories.repo.js'
 import { ok, fail } from '../lib/http.js'
 import { UUID_RE } from '../lib/http.js'
+import { recordAudit } from '../audit.js'
 import { detectDeployment, type DeploymentKind } from './cli-runtimes.js'
 import {
   defaultOpenerEnv,
@@ -429,7 +430,12 @@ directoryRoutes.post('/', async (c) => {
   if (!row) {
     return fail(c, 502, 'directory create failed')
   }
-
+  // 审计（挑刺客户第 4 轮）：项目目录是 Agent 能读写的地方，增删改要留痕
+  await recordAudit(c, {
+    action: 'directory.create',
+    target: { type: 'directory', id: row.id },
+    detail: { path: row.path, name: row.name },
+  })
   return ok(c, { directory: normalizeDir(row) })
 })
 
@@ -480,7 +486,11 @@ directoryRoutes.patch('/:id', async (c) => {
   if (!row) {
     return fail(c, 404, 'directory not found', { id })
   }
-
+  await recordAudit(c, {
+    action: 'directory.update',
+    target: { type: 'directory', id: row.id },
+    detail: { changedFields: Object.keys(data) },
+  })
   return ok(c, { directory: normalizeDir(row) })
 })
 
@@ -500,6 +510,9 @@ directoryRoutes.delete('/:id', async (c) => {
   if (!deletedId) {
     return fail(c, 404, 'directory not found', { id })
   }
-
+  await recordAudit(c, {
+    action: 'directory.delete',
+    target: { type: 'directory', id: deletedId },
+  })
   return ok(c, { deleted: true, id: deletedId })
 })

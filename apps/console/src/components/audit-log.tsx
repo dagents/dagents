@@ -26,9 +26,10 @@ import '@/styles/audit-log.css'
 /** 页大小 —— 审计浏览偏大页（gateway cap 200，我们用 50 平衡首屏与翻页）。 */
 const PAGE_SIZE = 50
 
-/** targetType 下拉选项 —— 覆盖审计表 CHECK 约束里的全部 target_type（网关
- *  现在写 workflow / llm_provider；token / pipeline_version / chat 是已移除路径
- *  留下的历史行）。此前漏了 workflow —— 写得进审计却筛不出来。 */
+/** targetType 下拉选项 —— 覆盖审计表 CHECK 约束里的全部 target_type（网关写
+ *  workflow / run / token（Webhook 凭证）/ app_settings / directory / agent /
+ *  llm_provider；pipeline_version / chat 是已移除路径留下的历史行）。此前漏了
+ *  workflow —— 写得进审计却筛不出来。 */
 type TargetFilter =
   | 'all'
   | 'workflow'
@@ -38,14 +39,18 @@ type TargetFilter =
   | 'agent'
   | 'chat'
   | 'run'
+  | 'app_settings'
+  | 'directory'
 const TARGET_OPTIONS: ReadonlyArray<{ value: TargetFilter; label: string }> = [
   { value: 'all', label: '全部目标' },
   { value: 'workflow', label: '工作流 (workflow)' },
   { value: 'run', label: '运行 (run)' },
+  { value: 'token', label: '令牌 / Webhook 凭证 (token)' },
+  { value: 'app_settings', label: '平台设置 (app_settings)' },
+  { value: 'directory', label: '项目目录 (directory)' },
   { value: 'llm_provider', label: 'LLM Provider (llm_provider)' },
   { value: 'agent', label: 'Agent (agent)' },
   { value: 'pipeline_version', label: '流水线版本 (pipeline_version)' },
-  { value: 'token', label: '令牌 (token)' },
   { value: 'chat', label: '对话 (chat)' },
 ]
 
@@ -194,7 +199,9 @@ export function AuditLog(): React.ReactElement {
         <div>
           <div className="card-title" style={{ fontSize: 'var(--text-lg)' }}>{t('审计日志')}</div>
           <div className="muted mt-2" style={{ fontSize: 'var(--text-sm)' }}>
-            {t('平台全部写操作的安全审计轨迹。记录操作者、动作、目标与来源 IP，便于追溯与合规排查。')}
+            {t(
+              '关键写操作的安全审计轨迹：工作流、运行（删除 / 取消）、Agent、项目目录、Webhook 凭证、定时调度、LLM Provider、花费上限与站外通知的增删改。记录操作者、动作、目标与来源 IP；账单与审计不随删除消失。',
+            )}
           </div>
         </div>
       </div>

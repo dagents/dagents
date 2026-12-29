@@ -265,7 +265,9 @@ export const settings: Record<string, string> = {
   '运行 (run)': 'Runs (run)',
   'Agent (agent)': 'Agents (agent)',
   '对话 (chat)': 'Chats (chat)',
-  '令牌 (token)': 'Tokens (token)',
+  '令牌 / Webhook 凭证 (token)': 'Tokens / webhook credentials (token)',
+  '平台设置 (app_settings)': 'Platform settings (app_settings)',
+  '项目目录 (directory)': 'Project folders (directory)',
   '流水线版本 (pipeline_version)': 'Pipeline versions (pipeline_version)',
   'LLM Provider (llm_provider)': 'LLM providers (llm_provider)',
   '全部操作者': 'All actors',
@@ -274,8 +276,8 @@ export const settings: Record<string, string> = {
   '更新': 'Update',
   '{n} 分钟前': '{n} min ago',
   '{n} 小时前': '{n} h ago',
-  '平台全部写操作的安全审计轨迹。记录操作者、动作、目标与来源 IP，便于追溯与合规排查。':
-    'Security audit trail of every write on the platform. Records actor, action, target, and source IP for traceability and compliance.',
+  '关键写操作的安全审计轨迹：工作流、运行（删除 / 取消）、Agent、项目目录、Webhook 凭证、定时调度、LLM Provider、花费上限与站外通知的增删改。记录操作者、动作、目标与来源 IP；账单与审计不随删除消失。':
+    'Security audit trail for sensitive writes: workflows, runs (delete / cancel), agents, project folders, webhook credentials, schedules, LLM providers, spend limits and the outbound notification config. Records the actor, action, target and source IP; billing and audit rows survive deletes.',
   '目标类型': 'Target type',
   '按目标类型筛选': 'Filter by target type',
   '操作动作': 'Action',

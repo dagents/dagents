@@ -35,6 +35,8 @@ export type AuditTargetType =
   | 'agent'
   | 'chat'
   | 'run'
+  | 'app_settings'
+  | 'directory'
 
 /**
  * One durable audit record for a sensitive operation (spec §1.4 gateway 职责 #5;

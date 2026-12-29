@@ -15,6 +15,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { createLogger } from '@dagents/shared'
 import { fail, ok } from '../lib/http.js'
+import { recordAudit } from '../audit.js'
 import {
   InvalidRunEventsConfigError,
   runEventsWebhookStatus,
@@ -51,7 +52,15 @@ runEventsRoutes.put('/config', async (c) => {
   const parsed = configBody.safeParse(body)
   if (!parsed.success) return fail(c, 400, 'invalid body')
   try {
-    return ok(c, await saveRunEventsWebhookConfig(parsed.data))
+    const status = await saveRunEventsWebhookConfig(parsed.data)
+    // 审计（挑刺客户第 4 轮）：这是带签名密钥的外发数据通道——改了地址 / 密钥要留痕
+    //（status 只有 urlHost + signed + source，完整地址与密钥永不进审计）
+    await recordAudit(c, {
+      action: 'app_settings.run_events_update',
+      target: { type: 'app_settings', id: 'run-events' },
+      detail: { configured: status.configured, urlHost: status.urlHost ?? null, signed: status.signed },
+    })
+    return ok(c, status)
   } catch (err) {
     if (err instanceof InvalidRunEventsConfigError) return fail(c, 400, err.message)
     log.error('run events config save failed', { error: String(err) })

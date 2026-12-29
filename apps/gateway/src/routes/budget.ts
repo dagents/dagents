@@ -12,6 +12,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { createLogger } from '@dagents/shared'
 import { fail, ok } from '../lib/http.js'
+import { recordAudit } from '../audit.js'
 import {
   BUDGET_USD_MAX,
   getBudgetStatus,
@@ -54,6 +55,12 @@ budgetRoutes.put('/', async (c) => {
       dailyUsd: parsed.data.dailyUsd === undefined ? current.dailyUsd : parsed.data.dailyUsd,
       monthlyUsd:
         parsed.data.monthlyUsd === undefined ? current.monthlyUsd : parsed.data.monthlyUsd,
+    })
+    // 审计（挑刺客户第 4 轮）：花费上限是护栏，谁把它调没的要查得到
+    await recordAudit(c, {
+      action: 'app_settings.budget_update',
+      target: { type: 'app_settings', id: 'budget' },
+      detail: { before: current, after: limits },
     })
     return ok(c, { limits, status: await getBudgetStatus(undefined, { alwaysQuery: true }) })
   } catch (err) {

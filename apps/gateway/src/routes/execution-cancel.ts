@@ -22,6 +22,7 @@ import { getRunRowStatus } from '../repositories/runs.repo.js'
 import { stopDetachedAwaitingRun } from '../repositories/run-checkpoints.repo.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
 import { emitRunEvent } from '../lib/run-events-webhook.js'
+import { recordAudit } from '../audit.js'
 
 const log = createLogger({ svc: 'gateway:run-cancel' })
 
@@ -58,6 +59,12 @@ runCancelRoutes.post('/runs/:runId/cancel', async (c) => {
     log.info('detached awaiting run stopped by user', { runId, flowId: row.pipeline_id })
     notifyRunFinished({ runId, flowId: row.pipeline_id, status: 'stopped' })
     emitRunEvent(runId, 'run.finished')
+    // 「谁停了这次运行」要查得到（无人值守的运行被人为停下是安全事件）
+    await recordAudit(c, {
+      action: 'run.cancel',
+      target: { type: 'run', id: runId },
+      detail: { flowId: row.pipeline_id, kind: 'detached-awaiting' },
+    })
     return ok(c, {
       runId,
       status: 'cancelled',
@@ -65,6 +72,11 @@ runCancelRoutes.post('/runs/:runId/cancel', async (c) => {
       kind: 'detached-awaiting',
     })
   }
+  await recordAudit(c, {
+    action: 'run.cancel',
+    target: { type: 'run', id: runId },
+    detail: { kind: result.kind },
+  })
   return ok(c, {
     runId,
     status: 'cancelled',

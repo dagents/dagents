@@ -16,6 +16,7 @@ import {
 import { listFlowsContainingText } from '../repositories/workflows.repo.js'
 import { SUPPORTED_AGENT_KINDS } from '../lib/agent-kinds.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
+import { recordAudit } from '../audit.js'
 
 /**
  * `/api/v1/agents/*` — Agent catalogue API（plan v0.3-M9.1 / 后端契约 1）。
@@ -222,6 +223,7 @@ agentsRoutes.delete('/:id', async (c) => {
   }
 
   log.info('agent deleted', { id })
+  await recordAudit(c, { action: 'agent.delete', target: { type: 'agent', id } })
   return ok(c, { id, deleted: true })
 })
 
@@ -278,6 +280,12 @@ agentsRoutes.patch('/:id', async (c) => {
   }
 
   log.info('agent updated', { id, fields: Object.keys(patch) })
+  // 审计（挑刺客户第 4 轮）：Agent 的 instructions / skills / model 改动要留痕（不带正文）
+  await recordAudit(c, {
+    action: 'agent.update',
+    target: { type: 'agent', id },
+    detail: { changedFields: Object.keys(patch) },
+  })
   return ok(c, { id, updated: true })
 })
 
@@ -339,5 +347,10 @@ agentsRoutes.post('/', async (c) => {
   }
 
   log.info('agent created', { id, kind: parsed.kind })
+  await recordAudit(c, {
+    action: 'agent.create',
+    target: { type: 'agent', id },
+    detail: { name: parsed.name, kind: parsed.kind, model: parsed.model || null },
+  })
   return ok(c, { id })
 })

@@ -36,7 +36,17 @@ const querySchema = z.object({
   // 写得进审计却查不出来（?targetType=workflow 直接 400）；run 是运行页
   // 删除运行记录的审计目标（2026-12-26）。
   targetType: z
-    .enum(['token', 'pipeline_version', 'llm_provider', 'workflow', 'agent', 'chat', 'run'])
+    .enum([
+      'token',
+      'pipeline_version',
+      'llm_provider',
+      'workflow',
+      'agent',
+      'chat',
+      'run',
+      'app_settings',
+      'directory',
+    ])
     .optional(),
   targetId: z.string().max(256).optional(),
   runId: z.string().max(128).optional(),

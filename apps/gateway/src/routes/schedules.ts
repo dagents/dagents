@@ -37,6 +37,7 @@ import {
   type CronIssueParams,
 } from '../lib/cron-schedule.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
+import { recordAudit } from '../audit.js'
 
 /**
  * 流程作用域的两个端点（挂在 `/api/v1/workflows` 前缀下）。
@@ -274,12 +275,32 @@ flowScheduleRoutes.post('/:id/schedules', async (c) => {
       cron: row.cron,
       enabled: row.enabled,
     })
+    // 审计（挑刺客户第 4 轮）：调度会在没人盯着时起跑，谁建的 / 建成什么样要留痕
+    await recordAudit(c, {
+      action: 'schedule.create',
+      target: { type: 'workflow', id: flowId },
+      detail: scheduleAuditDetail(toScheduleDto(row)),
+    })
     return c.json({ success: true, data: { schedule: toScheduleDto(row) } }, 201)
   } catch (err) {
     log.error('schedule create failed', { flowId, error: String(err) })
     return fail(c, 502, 'schedule create failed')
   }
 })
+
+/** 调度审计行的 detail（不带运行输入原文——那可能是几 KB 的任务文本）。 */
+function scheduleAuditDetail(s: ReturnType<typeof toScheduleDto>): Record<string, unknown> {
+  return {
+    scheduleId: s.id,
+    name: s.name,
+    cron: s.cron,
+    timezone: s.timezone,
+    enabled: s.enabled,
+    catchUp: s.catchUp,
+    overlap: s.overlap,
+    directoryId: s.directoryId,
+  }
+}
 
 /** 预览：未来 5 次触发时刻（控制台 cron 输入框的即时反馈）。 */
 scheduleRoutes.post('/preview', async (c) => {
@@ -361,6 +382,11 @@ scheduleRoutes.patch('/:id', async (c) => {
     })
     if (!row) return fail(c, 404, 'schedule not found', { id })
     log.info('schedule updated', { scheduleId: id, fields: Object.keys(patch) })
+    await recordAudit(c, {
+      action: 'schedule.update',
+      target: { type: 'workflow', id: current.flow_id },
+      detail: { ...scheduleAuditDetail(toScheduleDto(row)), changedFields: Object.keys(patch) },
+    })
     return ok(c, { schedule: toScheduleDto(row) })
   } catch (err) {
     log.error('schedule update failed', { id, error: String(err) })
@@ -372,8 +398,14 @@ scheduleRoutes.delete('/:id', async (c) => {
   const id = c.req.param('id')
   if (!UUID_RE.test(id)) return fail(c, 400, 'invalid schedule id', { id })
   try {
+    const existing = await getSchedule(id)
     const deleted = await deleteSchedule(id)
     if (!deleted) return fail(c, 404, 'schedule not found', { id })
+    await recordAudit(c, {
+      action: 'schedule.delete',
+      target: { type: 'workflow', id: existing?.flow_id ?? id },
+      detail: { scheduleId: id, cron: existing?.cron ?? null },
+    })
   } catch (err) {
     log.error('schedule delete failed', { id, error: String(err) })
     return fail(c, 502, 'schedule delete failed')

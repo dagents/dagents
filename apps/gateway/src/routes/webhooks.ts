@@ -139,6 +139,17 @@ webhookRoutes.put('/:id/webhook', async (c) => {
       enabled: row.enabled,
       webhookId: row.id,
     })
+    // 审计（挑刺客户第 4 轮：Webhook 凭证的铸造 / 轮换此前不留痕）——detail 永不带 token
+    await recordAudit(c, {
+      action: !existing ? 'webhook.mint' : mint ? 'webhook.rotate' : 'webhook.update',
+      target: { type: 'token', id: row.id },
+      detail: {
+        flowId,
+        minted: mint,
+        enabled: row.enabled,
+        directoryId: row.directory_id,
+      },
+    })
     return ok(c, { webhook: toWebhookDto(row, token) })
   } catch (err) {
     log.error('webhook put failed', { flowId, error: String(err) })
@@ -150,8 +161,14 @@ webhookRoutes.delete('/:id/webhook', async (c) => {
   const flowId = c.req.param('id')
   if (!UUID_RE.test(flowId)) return fail(c, 400, 'invalid flow id', { id: flowId })
   try {
+    const existing = await getWebhookByFlow(flowId)
     const deleted = await deleteWebhook(flowId)
     if (!deleted) return fail(c, 404, 'webhook not configured', { flowId })
+    await recordAudit(c, {
+      action: 'webhook.delete',
+      target: { type: 'token', id: existing?.id ?? flowId },
+      detail: { flowId },
+    })
   } catch (err) {
     log.error('webhook delete failed', { flowId, error: String(err) })
     return fail(c, 502, 'webhook delete failed')

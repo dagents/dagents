@@ -128,6 +128,14 @@ describe('POST /api/v1/workflows/runs/:runId/cancel — 悬空的挂起运行', 
     expect(state.spanError).toContain('取消')
     expect(notify.finished).toHaveBeenCalledWith({ runId, flowId, status: 'stopped' })
     expect(events.emitted).toHaveBeenCalledWith(runId, 'run.finished')
+    // 「谁停了这次运行」进审计（挑刺客户第 4 轮：人为停下无人值守的运行是安全事件）
+    const audit = await runQuery<{ action: string; target_type: string; detail: Record<string, unknown> }>(
+      `SELECT action, target_type, detail FROM audit_log WHERE target_id = $1 AND action = 'run.cancel'`,
+      [runId],
+    )
+    expect(audit.records).toHaveLength(1)
+    expect(audit.records[0]).toMatchObject({ target_type: 'run', detail: { kind: 'detached-awaiting' } })
+    await runQuery(`DELETE FROM audit_log WHERE target_id = $1 AND action = 'run.cancel'`, [runId])
   })
 
   it('§2 收敛后再取消 → 409 且不重复通知；之后可以删除', async () => {
