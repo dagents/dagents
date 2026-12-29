@@ -187,6 +187,13 @@ describe('formatTokensBadge', () => {
     expect(formatTokensBadge({})).toBeNull()
     expect(formatTokensBadge(null)).toBeNull()
   })
+
+  it('百万级走 M 档，与用量页同一个格式器（挑刺客户第 5 轮：此前显示 1800.0k）', () => {
+    expect(formatTokensBadge({ inputTokens: 1_800_000, outputTokens: 999_999 })).toBe(
+      '↑1.8M ↓1000.0k',
+    )
+    expect(formatTokensBadge({ inputTokens: 1_234_567 })).toBe('↑1.2M ↓0')
+  })
 })
 
 describe('sectionTranscript（复制实录）', () => {

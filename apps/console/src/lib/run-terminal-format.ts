@@ -15,6 +15,7 @@
  */
 
 import type { RunNodeSpan } from '@/lib/node-spans'
+import { formatTokens } from '@/lib/format'
 import { extractDeliverableText, type DeliverableItem, type RunLiveFrame } from '@dagents/contracts'
 
 /** 终端行类型 —— 与引擎 IStreamActivityKind 对齐。`user_input`（2026-09-08
@@ -121,8 +122,9 @@ export function formatTokensBadge(tokens: unknown): string | null {
   if (!tokens || typeof tokens !== 'object') return null
   const u = tokens as { inputTokens?: number; outputTokens?: number }
   if (u.inputTokens == null && u.outputTokens == null) return null
-  const fmt = (n?: number): string =>
-    n == null ? '0' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+  // 数字走 lib/format 的 formatTokens 单源（k / M 两档——此前这里自带的 fmt 没有 M 档，
+  // 180 万显示成 1800.0k）；缺的一侧照旧显示 0
+  const fmt = (n?: number): string => (n == null ? '0' : formatTokens(n))
   return `↑${fmt(u.inputTokens)} ↓${fmt(u.outputTokens)}`
 }
 

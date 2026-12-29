@@ -1,8 +1,13 @@
 /**
  * Shared formatting utilities — single source for time / token / byte / id
  * formatting across the console. Before this module each view carried its own
- * copy (three timeAgo ladders, two formatTokens casings, raw UTC slice bugs);
- * new code must import from here instead of redefining local helpers.
+ * copy (three timeAgo ladders, raw UTC slice bugs); new code must import from
+ * here instead of redefining local helpers.
+ *
+ * `formatTokens` 是 token 计数的唯一格式器（小写 k、M 档）。挑刺客户第 5 轮：这里曾躺着
+ * 一个没人用的「大写 K、无 M 档」版本，而真正在跑的另有两套（用量页一套、轨迹徽章一套——
+ * 徽章把 180 万显示成 `1800.0k`）。现在用量页（经 usage-summary 的 re-export）与徽章
+ * （`formatTokensBadge`）都走这一个。
  *
  * All time helpers parse ISO strings and render in the *user's local
  * timezone* — never slice raw ISO strings (that shows UTC and drifts by the
@@ -48,10 +53,15 @@ export function timeAgo(dateStr: string | null, t: TFn): string {
   })
 }
 
-/** Token counts with a single canonical casing (`1.2K`). */
-export function formatTokens(n: number): string {
-  if (n >= 1000) return `${(n / 1000).toFixed(1)}K`
-  return String(n)
+/**
+ * Token counts with k / M suffixes（12,340 → 「12.3k」、1,800,000 → 「1.8M」）；0 → 「0」；
+ * null / undefined / 非有限 → '—'.
+ */
+export function formatTokens(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value)) return '—'
+  if (value < 1000) return String(Math.round(value))
+  if (value < 1_000_000) return `${(value / 1000).toFixed(1)}k`
+  return `${(value / 1_000_000).toFixed(1)}M`
 }
 
 /** Durations: sub-second in ms, seconds to 1m, then minutes with one decimal. */

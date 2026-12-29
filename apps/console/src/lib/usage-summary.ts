@@ -155,16 +155,9 @@ export function formatUsdPrecise(value: number | null | undefined): string {
   return value >= 100 ? `$${value.toFixed(2)}` : `$${value.toFixed(4)}`
 }
 
-/**
- * Format a token count with k/M suffixes（12,340 → 「12.3k」）。0 → 「0」；
- * null/undefined → '—'.
- */
-export function formatTokens(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return '—'
-  if (value < 1000) return String(Math.round(value))
-  if (value < 1_000_000) return `${(value / 1000).toFixed(1)}k`
-  return `${(value / 1_000_000).toFixed(1)}M`
-}
+/** token 计数格式的单源在 lib/format.ts（挑刺客户第 5 轮：此前这里一套、轨迹徽章一套、
+ *  format.ts 还躺着一个没人用的第三套）；此处 re-export 保住既有 import 面。 */
+export { formatTokens } from './format'
 
 /** One bar in the byDay chart（宽度按最大日成本归一）。 */
 export interface DayBar {
