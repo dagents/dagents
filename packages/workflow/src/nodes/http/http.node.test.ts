@@ -227,7 +227,7 @@ describe('HttpNode', () => {
         '',
         makeContext(),
       ),
-    ).rejects.toThrow(/未在 allowedDomains 声明（已声明：）/)
+    ).rejects.toThrow(/未在 allowedDomains 声明——声明为空集（\[\] = 当前全部拒绝）/)
   })
 
   it('invalid 声明 → deny-all（合法域名也拒，与策略无关）', async () => {

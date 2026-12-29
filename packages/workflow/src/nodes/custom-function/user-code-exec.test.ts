@@ -134,7 +134,7 @@ describe('runUserCode（worker 隔离执行）', () => {
           execRunner: async () => ({ code: 0, stdout: '', stderr: '', truncated: false }),
         },
       ),
-    ).rejects.toThrow(/git 未在 allowedCommands 声明（已声明：）/)
+    ).rejects.toThrow(/git 未在 allowedCommands 声明——声明为空集（\[\] = 当前全部拒绝）/)
   })
 
   it('execRunner 未注入 → 宿主通道缺席的结构化错误', async () => {

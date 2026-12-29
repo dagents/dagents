@@ -1,4 +1,5 @@
 import { Worker } from 'node:worker_threads'
+import { describeDeclared } from '../../utils/flow-permissions.js'
 import type { ControlledExecRequest, ControlledExecResult } from '../../types/execution.js'
 
 /**
@@ -241,7 +242,7 @@ export function runUserCode(
           __execResult: {
             id: req.id,
             ok: false,
-            error: `节点被拒绝：命令 ${req.cmd} 未在 allowedCommands 声明（已声明：${allowed.join(', ')}）——在节点配置「命令白名单」补充后重试`,
+            error: `节点被拒绝：命令 ${req.cmd} 未在 allowedCommands 声明${describeDeclared(allowed, '命令白名单')}`,
           },
         })
         return
