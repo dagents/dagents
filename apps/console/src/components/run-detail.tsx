@@ -33,6 +33,7 @@ import { useDirectories } from '@/components/use-directories'
 import { RunTerminal } from '@/components/run-terminal'
 import { RunResultDetail, type LoadedRunResult } from '@/components/runs-result-detail'
 import { useToast } from '@/components/toast'
+import { gatewayErrorText } from '@/lib/gateway-error-explain'
 import { useI18n } from '@/i18n'
 import { ApiError } from '@/lib/api'
 import { formatDateTime, formatDuration } from '@/lib/format'
@@ -317,7 +318,7 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
       await cancelRun(runId)
       toast.info(t('已请求停止，等待运行收敛…'), 4000)
     } catch (err) {
-      toast.error(errMsg(err, t('停止失败')), 6000)
+      toast.error(gatewayErrorText(err, t) || t('停止失败'), 6000)
     } finally {
       setBusy(false)
     }

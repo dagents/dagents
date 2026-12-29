@@ -158,6 +158,9 @@ export const common: Record<string, string> = {
   'CLI 卡住了：很长时间没有任何输出': 'The CLI stalled: no output for a long time',
   'CLI 进程活着但一直不说话（卡在工具调用 / 等待确认）。已自动中止；重试一次，还卡就检查这个节点的指令是不是让它陷入了等待。':
     'The CLI process stayed alive but went silent (stuck in a tool call / waiting for confirmation). It was stopped automatically; retry once, and if it stalls again check whether this node’s instructions leave it waiting.',
+  '应答窗口超时，运行按失败收尾': 'The answer window expired — the run was closed as failed',
+  '这条运行在等人工输入，24 小时内没人应答就自动结束了——无人值守时这是一次漏交付。重跑一次，并在挂起时及时应答；或者把这一步改成自动判定（条件节点）。':
+    'This run was waiting for a human answer and nobody answered within 24 hours, so it was ended automatically — for unattended delivery that is a silently missed delivery. Run it again and answer when it pauses, or replace the step with an automatic check (a Condition node).',
   '等模型响应超时': 'Timed out waiting for the model',
   '模型服务长时间没有响应。重试一次；总是超时就换个模型，或检查网络 / 代理。':
     'The model service did not respond for a long time. Retry once; if it keeps timing out, switch models or check the network / proxy.',

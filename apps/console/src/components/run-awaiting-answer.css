@@ -39,3 +39,8 @@
 .rd-awaiting-hint {
   font-size: var(--text-xs);
 }
+
+.rd-awaiting-deadline {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}

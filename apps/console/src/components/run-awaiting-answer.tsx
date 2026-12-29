@@ -14,6 +14,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { fetchRunCheckpoint, type RunCheckpointInfo } from '@/lib/runs'
+import { formatDateTime } from '@/lib/format'
+import { explainGatewayRejection } from '@/lib/gateway-error-explain'
 import './run-awaiting-answer.css'
 
 type Awaiting = NonNullable<RunCheckpointInfo['awaiting']>
@@ -73,9 +75,18 @@ export function RunAwaitingAnswer({
       const json = (await res.json().catch(() => null)) as {
         success?: boolean
         error?: string
+        code?: string
+        budget?: unknown
       } | null
       if (!res.ok || !json?.success) {
-        toast.error(json?.error ?? t('提交答案失败'), 6000)
+        // 已知 code（预算 402 等）出本地化人话（lib/gateway-error-explain）
+        toast.error(
+          explainGatewayRejection(
+            { status: res.status, code: json?.code, error: json?.error, data: json?.budget },
+            t,
+          ).text,
+          6000,
+        )
         return
       }
       setSent(true)
@@ -105,6 +116,13 @@ export function RunAwaitingAnswer({
     <div className="rd-awaiting" data-testid="run-awaiting-answer">
       <div className="rd-awaiting-head">
         <span className="rd-awaiting-badge">{t('等待你的输入')}</span>
+        {awaiting.deadlineAt && (
+          <span className="rd-awaiting-deadline muted" data-testid="run-awaiting-deadline">
+            {t('应答窗将于 {time} 关闭，过期自动结束', {
+              time: formatDateTime(awaiting.deadlineAt),
+            })}
+          </span>
+        )}
       </div>
       <div className="rd-awaiting-prompt">{awaiting.prompt}</div>
       {options.length > 0 ? (

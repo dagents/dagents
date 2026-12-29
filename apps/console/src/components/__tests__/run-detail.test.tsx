@@ -511,13 +511,23 @@ describe('RunDetail（运行现场页）', () => {
           runId: RUN_ID,
           status: 'awaiting_input',
           completedNodeCount: 1,
-          awaiting: { nodeId: 'gate', prompt: '按计划 A 还是 B？', inputType: 'text' },
+          awaiting: {
+            nodeId: 'gate',
+            prompt: '按计划 A 还是 B？',
+            inputType: 'text',
+            deadlineAt: '2026-12-29T06:00:00.000Z',
+          },
         },
       },
     }
     render(<RunDetail runId={RUN_ID} />)
     const box = await screen.findByTestId('run-awaiting-answer')
     expect(box).toHaveTextContent('按计划 A 还是 B？')
+    // 应答窗什么时候关，摆在问题旁边（挑刺客户第 3 轮：此前从通知点进来的人不知道这扇窗会关）
+    expect(screen.getByTestId('run-awaiting-deadline')).toHaveTextContent('应答窗将于')
+    expect(screen.getByTestId('run-awaiting-deadline').textContent).toMatch(
+      /[0-9]{2}[-/.][0-9]{2} [0-9]{2}:[0-9]{2}/,
+    )
     // 车票退为备用入口，不再是唯一出路
     expect(screen.queryByRole('button', { name: '去应答' })).toBeNull()
     expect(screen.getByRole('link', { name: /也可以去画布里应答/ })).toHaveAttribute(

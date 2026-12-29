@@ -73,6 +73,7 @@ import {
   type RunSourceFilter,
   type RunStatusGroupKey,
 } from '@/lib/runs'
+import { gatewayErrorText } from '@/lib/gateway-error-explain'
 import { STOP_REASON_LABEL } from '@/lib/run-status'
 import { usePolling } from '@/lib/use-polling'
 import { useRunActivity } from '@/lib/use-run-activity'
@@ -379,8 +380,8 @@ export function RunsView(): React.ReactElement {
         await cancelRun(run.runId)
         toast.info(t('已请求停止，等待运行收敛…'), 4000)
       } catch (err: unknown) {
-        const reason = err instanceof Error && err.message ? err.message : t('停止失败')
-        toast.error(reason, 6000)
+        // 已知 code（no_active_execution 等）出本地化人话；其余保留原文
+        toast.error(gatewayErrorText(err, t) || t('停止失败'), 6000)
       } finally {
         setBusyRunId(null)
         void refreshLoaded()
@@ -404,7 +405,10 @@ export function RunsView(): React.ReactElement {
           delete next[run.runId]
           return next
         })
-        toast.error(t('续跑失败：{reason}', { reason: errorMessage(err) ?? t('未知错误') }), 8000)
+        toast.error(
+          t('续跑失败：{reason}', { reason: gatewayErrorText(err, t) || t('未知错误') }),
+          8000,
+        )
         void refreshLoaded()
       } finally {
         setBusyRunId(null)
@@ -425,7 +429,10 @@ export function RunsView(): React.ReactElement {
         })
         openRun(run.flowId, newRunId)
       } catch (err: unknown) {
-        toast.error(t('重跑失败：{reason}', { reason: errorMessage(err) ?? t('未知错误') }), 8000)
+        toast.error(
+          t('重跑失败：{reason}', { reason: gatewayErrorText(err, t) || t('未知错误') }),
+          8000,
+        )
       } finally {
         setBusyRunId(null)
       }
@@ -463,7 +470,7 @@ export function RunsView(): React.ReactElement {
         toast.info(t('已删除运行记录'), 4000)
       } catch (err: unknown) {
         toast.error(
-          t('删除运行记录失败：{reason}', { reason: errorMessage(err) ?? t('未知错误') }),
+          t('删除运行记录失败：{reason}', { reason: gatewayErrorText(err, t) || t('未知错误') }),
           8000,
         )
       } finally {
@@ -849,10 +856,21 @@ export function RunsView(): React.ReactElement {
                             className={`runs-cell runs-cell-error${run.error ? ' has-error' : ''}`}
                           >
                             {run.error ? (
-                              <span className="runs-error" title={run.error}>
-                                {/* 人话结论领头（2026-12-28），原文放悬停；认不出来照旧原文 */}
-                                <RunErrorTitle error={run.error} fallback={run.error} />
-                              </span>
+                              // 用户自己按的停止不是故障：错误列不摆引擎内部串（挑刺客户第 3 轮）
+                              run.status === 'stopped' && run.stopReason === 'user' ? (
+                                <span
+                                  className="muted"
+                                  title={run.error}
+                                  data-testid="runs-stopped-by-user"
+                                >
+                                  {t('已按你的要求停止')}
+                                </span>
+                              ) : (
+                                <span className="runs-error" title={run.error}>
+                                  {/* 人话结论领头（2026-12-28），原文放悬停；认不出来照旧原文 */}
+                                  <RunErrorTitle error={run.error} fallback={run.error} />
+                                </span>
+                              )
                             ) : (
                               <span className="muted">—</span>
                             )}

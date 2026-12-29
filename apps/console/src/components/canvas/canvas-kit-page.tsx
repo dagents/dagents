@@ -27,6 +27,7 @@ import {
   type ExplainContext,
   type TopologyIssue,
 } from '@/lib/topology-explain'
+import { explainGatewayRejection } from '@/lib/gateway-error-explain'
 import { RunPermissionSummary } from '@/components/canvas/run-permission-summary'
 import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
@@ -669,6 +670,9 @@ export function CanvasKitPage({
           success?: boolean
           error?: string
           data?: { runId?: string }
+          /** 运行门的机器可读码（budget_exceeded …）与随行读数（402 的 budget 窗口）。 */
+          code?: string
+          budget?: unknown
           /** 运行门拓扑预检拒绝（422）带的诊断清单（code / message / node / edge）。 */
           errors?: TopologyIssue[]
         } | null
@@ -698,9 +702,14 @@ export function CanvasKitPage({
                     : { nodeLabel: (id) => id, t },
                 )
               : ''
+          // 已知 code（预算 402 等）按 code + 读数出本地化人话，网关的中文原文进悬停
+          const explained = explainGatewayRejection(
+            { status: res.status, code: json?.code, error: json?.error, data: json?.budget },
+            t,
+          )
           const reason = gateDetail
             ? `${json?.error ?? `HTTP ${res.status}`}：${gateDetail}`
-            : (json?.error ?? `HTTP ${res.status}`)
+            : explained.text
           setRunSummary(t('启动失败 · {reason}', { reason: reason.slice(0, 80) }))
           toast.error(t('启动失败：{reason}', { reason: reason.slice(0, 240) }), 8000)
           return

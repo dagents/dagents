@@ -544,8 +544,15 @@ export interface RunCheckpointInfo {
   runId: string
   status: string
   completedNodeCount: number
-  /** 挂起载荷（仅 awaiting_input 时非空）。options = 选择型问题的候选项（非选择型为空）。 */
-  awaiting: { nodeId: string; prompt: string; inputType: string; options: string[] } | null
+  /** 挂起载荷（仅 awaiting_input 时非空）。options = 选择型问题的候选项（非选择型为空）；
+   *  deadlineAt = 应答窗关闭时刻（网关在挂起载荷里带着；过期自动收敛为失败）。 */
+  awaiting: {
+    nodeId: string
+    prompt: string
+    inputType: string
+    options: string[]
+    deadlineAt: string | null
+  } | null
 }
 
 /** 边界归一：checkpoint 信封的 `data` → RunCheckpointInfo。 */
@@ -567,6 +574,7 @@ export function normalizeRunCheckpoint(runId: string, raw: unknown): RunCheckpoi
           options: Array.isArray(awaiting.options)
             ? awaiting.options.filter((o): o is string => typeof o === 'string')
             : [],
+          deadlineAt: str(awaiting.deadlineAt) ?? null,
         }
       : null,
   }
@@ -710,20 +718,25 @@ export async function rerunRunWarm(
     clientRunId,
   )
   if (!res.ok || !body?.success) {
-    throw new ApiError(
+    throw new RunStartError(
       `run rerun failed (${res.status})${body?.error ? `: ${body.error}` : ''}`,
       res.status,
+      body?.error ?? `HTTP ${res.status}`,
+      body?.code ?? null,
+      body?.budget ?? null,
     )
   }
   return body.data?.runId ?? res.headers.get('x-run-id') ?? clientRunId
 }
 
-/** 起跑请求的信封：成功 `{ success, data: { runId } }`；被拒 `{ success, error, code? }`。 */
+/** 起跑请求的信封：成功 `{ success, data: { runId } }`；被拒 `{ success, error, code?, budget? }`。 */
 interface RunStartEnvelope {
   success?: boolean
   error?: string
   /** 运行门的机器可读码（如 budget_exceeded）；没有则缺席。 */
   code?: string
+  /** 402 时随行的花费窗口读数（人话层据此出本地化文案）。 */
+  budget?: unknown
   data?: { runId?: string }
 }
 
@@ -749,8 +762,14 @@ async function postRunStart(
 export class RunStartError extends ApiError {
   readonly reason: string
   readonly code: string | null
-  constructor(message: string, status: number, reason: string, code: string | null) {
-    super(message, status)
+  constructor(
+    message: string,
+    status: number,
+    reason: string,
+    code: string | null,
+    data: unknown = null,
+  ) {
+    super(message, status, { code, data })
     this.name = 'RunStartError'
     this.reason = reason
     this.code = code
@@ -789,6 +808,7 @@ export async function startRun(
       res.status,
       reason,
       body?.code ?? null,
+      body?.budget ?? null,
     )
   }
   return body.data?.runId ?? res.headers.get('x-run-id') ?? clientRunId

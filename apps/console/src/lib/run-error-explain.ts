@@ -29,6 +29,7 @@ export type RunErrorKind =
   | 'rejected'
   | 'config'
   | 'empty-output'
+  | 'awaiting-timeout'
 
 export interface RunErrorAction {
   /** 按钮文案（i18n key）。 */
@@ -106,6 +107,19 @@ export function explainRunError(raw: string | null | undefined): RunErrorExplana
       params: { name: cli },
       hint: '这个节点靠本机的 {name} CLI 执行（Agent 节点，或没配 Provider 时 LLM 节点的兜底），而网关在 PATH 上找不到它。装好并登录后再运行；或者改走 HTTP 模型服务——在「设置」里配一个 Provider。',
       action: { label: '查看 CLI 运行时', href: SETTINGS_TAB_HREF.runtimes },
+    }
+  }
+
+  // ── 应答窗口超时（先于笼统的「超时」规则：这是没人来应答，不是模型没响应）──
+  // 挑刺客户第 3 轮：「应答窗口超时」撞上 TIMEOUT_RE，被解释成「等模型响应超时、
+  // 换个模型 / 查网络」——三个建议没一条能用。
+  if (/应答窗口超时|等待人工输入超过/.test(text)) {
+    return {
+      kind: 'awaiting-timeout',
+      title: '应答窗口超时，运行按失败收尾',
+      params: {},
+      hint: '这条运行在等人工输入，24 小时内没人应答就自动结束了——无人值守时这是一次漏交付。重跑一次，并在挂起时及时应答；或者把这一步改成自动判定（条件节点）。',
+      action: null,
     }
   }
 

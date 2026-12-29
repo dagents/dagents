@@ -150,8 +150,6 @@ export const runs: Record<string, string> = {
 
   // ── 「Webhook」对话框 ──
   'Webhook 触发': 'Webhook trigger',
-  '重复投递保护：带相同 Idempotency-Key 的请求只起跑一次，重复的请求拿回同一个 runId；触发过于频繁会得到 429。':
-    'Duplicate protection: requests with the same Idempotency-Key start the flow once — repeats get the same runId back; too many triggers return 429.',
   '给外部系统一个地址：POST 到它就在后台起跑「{name}」，请求体作为运行输入。':
     'Give external systems a URL: a POST to it runs “{name}” in the background, with the request body as the run input.',
   未配置: 'Not configured',
@@ -237,6 +235,7 @@ export const runs: Record<string, string> = {
   // 现场页直接应答（2026-12-28）
   '也可以去画布里应答（还能插话）': 'Or answer on the canvas (where you can also interject)',
   '等待你的输入': 'Waiting for your input',
+  '应答窗将于 {time} 关闭，过期自动结束': 'The answer window closes at {time}; the run ends automatically after that',
   '流程在等你的输入，但它所属的流程已被删除——没法在这里应答。':
     'The run is waiting for your input, but its workflow has been deleted — it cannot be answered here.',
   '已提交，等待流程继续…': 'Submitted — waiting for the run to continue…',
@@ -305,4 +304,15 @@ export const runs: Record<string, string> = {
   '复制路径': 'Copy path',
   '已复制路径': 'Path copied',
   '再试一次': 'Try again',
+  // 网关拒绝信封的人话层（lib/gateway-error-explain）
+  '已达{window}花费上限（上限 {limit}，已花 {spent}）——新的运行暂停起跑，到 {time} 自动恢复；在途的运行不受影响。上限在「设置 → 用量与成本」里调整':
+    '{window} spending limit reached (limit {limit}, spent {spent}) — new runs are paused until {time}; running runs are unaffected. Change the limit under Settings → Usage & cost',
+  '运行仍在进行（或正在等待输入）——先取消，收尾后再删除':
+    'The run is still in progress (or waiting for input) — cancel it first, then delete once it has finished',
+  '这条运行已经结束了，没有可取消的执行': 'This run has already ended — there is nothing to cancel',
+  '触发过于频繁——同一个 Webhook 每分钟至多 30 次起跑，稍后再试':
+    'Too many triggers — a webhook can start at most 30 runs per minute; try again shortly',
+  '请求体过大（上限 64KB）': 'Request body too large (limit 64KB)',
+  请求失败: 'Request failed',
+  '已按你的要求停止': 'Stopped at your request',
 }

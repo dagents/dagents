@@ -57,6 +57,15 @@ describe('explainRunError', () => {
     expect(explainRunError('connect ECONNREFUSED 127.0.0.1:4010')?.kind).toBe('network')
   })
 
+  it('§3b 应答窗口超时是「没人来应答」，不是「模型没响应」（挑刺客户第 3 轮）', () => {
+    const e = explainRunError('应答窗口超时：等待人工输入超过 24 小时，运行已收敛为失败')
+    expect(e?.kind).toBe('awaiting-timeout')
+    expect(e?.title).toBe('应答窗口超时，运行按失败收尾')
+    expect(e?.hint).not.toBeNull()
+    expect(e?.hint).not.toContain('换个模型')
+    expect(e?.action).toBeNull()
+  })
+
   it('§4 权限拒绝 / 配置 / 空内容', () => {
     expect(explainRunError('节点被拒绝：http 节点没有声明 allowedDomains')?.kind).toBe('rejected')
     expect(explainRunError('LLM 节点的 outputSchema 不是合法 JSON——请修正节点配置')?.kind).toBe(

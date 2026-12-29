@@ -24,7 +24,8 @@ import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import type { FlowData } from '@dagents/workflow'
 import { type Directory, directoryOptionLabel, fetchDirectories } from '@/lib/directories'
-import { runPageHref, RunStartError, startRun } from '@/lib/runs'
+import { runPageHref, startRun } from '@/lib/runs'
+import { gatewayErrorText } from '@/lib/gateway-error-explain'
 import '@/styles/dialog.css'
 // flows.css 提供 PX-F06 增强态（.genflow-prompt/.genflow-engine/.genflow-progress/
 // .btn-spinner）；选择器均为 flow 对话框专属类名，无页面级副作用。
@@ -214,12 +215,7 @@ export function GenerateFlowDialog({
         try {
           runId = await startRun(flowId, { input: sentence, directoryId: dirId })
         } catch (err) {
-          startFailure =
-            err instanceof RunStartError
-              ? err.reason
-              : err instanceof Error
-                ? err.message
-                : String(err)
+          startFailure = gatewayErrorText(err, t)
         }
       }
       if (runId) {

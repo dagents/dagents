@@ -21,7 +21,8 @@ import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useI18n } from '@/i18n'
 import { reviseFlow, ReviseError } from '@/lib/flow-revise'
-import { runPageHref, saveReviseNote, RunStartError, startRun } from '@/lib/runs'
+import { runPageHref, saveReviseNote, startRun } from '@/lib/runs'
+import { gatewayErrorText } from '@/lib/gateway-error-explain'
 import './run-feedback.css'
 
 type Phase = 'idle' | 'revising' | 'starting'
@@ -86,13 +87,9 @@ export function RunFeedback({
         router.push(runPageHref(newRunId))
       } catch (err) {
         if (!mounted.current) return
-        const reason =
-          err instanceof RunStartError
-            ? err.reason
-            : err instanceof Error
-              ? err.message
-              : String(err)
-        setError(t('流程已按你的意见改好了，但没能起跑：{reason}', { reason }))
+        setError(
+          t('流程已按你的意见改好了，但没能起跑：{reason}', { reason: gatewayErrorText(err, t) }),
+        )
         setPhase('idle')
       }
     } catch (err) {
