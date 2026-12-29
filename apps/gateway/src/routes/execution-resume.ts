@@ -2,9 +2,19 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import { runQuery } from '@dagents/db'
+import type { CheckpointAwaiting } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { getCheckpoint, convergeExpiredAwaitingRun } from '../repositories/run-checkpoints.repo.js'
+import {
+  answerSuggestionDeps,
+  generateAnswerSuggestions,
+  loadFlowName,
+  readStoredSuggestions,
+  storeCheckpointSuggestions,
+  suggestionsInFlight,
+} from '../lib/answer-suggestions.js'
+import { parseSelectedModel } from './flow-generator.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
 import { emitRunEvent } from '../lib/run-events-webhook.js'
 import { hasJournalRows } from '../repositories/run-node-journal.repo.js'
@@ -108,6 +118,62 @@ runResumeRoutes.get('/runs/:runId/checkpoint', async (c) => {
     updatedAt: ckpt.updated_at,
     hasJournal,
   })
+})
+
+/**
+ * GET /runs/:runId/answer-suggestions —— 挂起应答的推荐回答（2026-12-29）。
+ *
+ * 节点自带 options → `source: 'options'`、不生成（界面把选项摆成卡片）；
+ * 没带 options → 第一次调用按需生成（lib/answer-suggestions），存进 checkpoint 的
+ * `awaiting.suggestions`，之后 `source: 'cached'`。生成失败 502 + `code:
+ * 'suggestion_failed'`——界面只是没有推荐，文本框照常可用（fail-open）。
+ */
+runResumeRoutes.get('/runs/:runId/answer-suggestions', async (c) => {
+  const runId = c.req.param('runId')
+  if (!UUID_RE.test(runId)) return fail(c, 400, 'invalid run id', { runId })
+  const ckpt = await getCheckpoint(runId)
+  if (!ckpt) return fail(c, 404, 'no checkpoint for run', { runId })
+  if (ckpt.status !== 'awaiting_input' || !ckpt.awaiting) {
+    return fail(c, 409, `run is not awaiting input (checkpoint status: ${ckpt.status})`, {
+      runId,
+      code: 'not_awaiting',
+    })
+  }
+  const awaiting = ckpt.awaiting as CheckpointAwaiting & { suggestions?: unknown }
+  if ((awaiting.options ?? []).length > 0) {
+    return ok(c, { suggestions: [], source: 'options' })
+  }
+  const stored = readStoredSuggestions(awaiting.suggestions)
+  if (stored) return ok(c, { suggestions: stored, source: 'cached' })
+  // `?model=<providerId>::<model>`：指定 provider 作引擎（与生成器的 selectedChatModel 同一
+  // 写法；e2e 用它把模型钉在 Mock Provider 上）。不带 → CLI 优先、HTTP 兜底。
+  const engine = parseSelectedModel(c.req.query('model'))
+  try {
+    // 两个标签页同时打开同一个挂起：只生成一次
+    const suggestions = await suggestionsInFlight(runId, async () => {
+      const [flowName, runInput] = await Promise.all([
+        loadFlowName(ckpt.flow_id),
+        originalStartInput(runId),
+      ])
+      const list = await generateAnswerSuggestions(
+        { prompt: awaiting.prompt, flowName, runInput },
+        { runId, flowId: ckpt.flow_id },
+        answerSuggestionDeps,
+        engine,
+      )
+      // 期间用户已经自己答了（checkpoint 不再 awaiting）→ 不去碰它
+      await storeCheckpointSuggestions(runId, list)
+      return list
+    })
+    return ok(c, { suggestions, source: 'generated' })
+  } catch (err) {
+    log.warn('answer suggestions failed', { runId, error: String(err) })
+    return fail(c, 502, 'answer suggestions failed', {
+      runId,
+      code: 'suggestion_failed',
+      detail: String(err),
+    })
+  }
 })
 
 runResumeRoutes.post('/runs/:runId/resume', async (c) => {
