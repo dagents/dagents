@@ -514,30 +514,20 @@ describe('交付面接线（真实 HTTP 栈，directReply 流零外部依赖）'
     // 读面：node-spans 信封同一 runId 也携带（spans 兜底路——journal 写侧
     // 未接线时自动降级，行为可用）。span-writer 增量链是异步 fire-and-forget，
     // 同步响应后毫秒级最终一致 —— 轮询断言（真实消费方即 700ms 轮询）。
-    await expect
-      .poll(
-        async () => {
-          const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
-          const spansBody = (await spansRes.json()) as {
-            data?: {
-              deliverables?: Array<{
-                nodeId: string
-                output: Record<string, unknown> | string | null
-              }>
-            }
-          }
-          return (spansBody.data?.deliverables ?? []).find((d) => d.nodeId === 'd1') ?? null
-        },
-        { timeout: 5000, interval: 100 },
-      )
-      .not.toBeNull()
-    const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
-    const spansBody = (await spansRes.json()) as {
-      data?: {
-        deliverables?: Array<{ nodeId: string; output: Record<string, unknown> | string | null }>
-      }
+    type SpanDeliverable = { nodeId: string; output: Record<string, unknown> | string | null }
+    // 轮询到「d1 在清单里且带产出」为止，并且**就断言轮询到的那一份**（不再另读一次——
+    // 两次读之间清单可能仍在收敛；慢机器上 span 行先落、产出随后回填，2026-12-29 CI 红：
+    // expected undefined to be true）
+    let d1: SpanDeliverable | null = null
+    for (let i = 0; i < 50 && !d1; i++) {
+      const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
+      const spansBody = (await spansRes.json()) as { data?: { deliverables?: SpanDeliverable[] } }
+      d1 =
+        (spansBody.data?.deliverables ?? []).find(
+          (d) => d.nodeId === 'd1' && d.output && typeof d.output === 'object',
+        ) ?? null
+      if (!d1) await new Promise((r) => setTimeout(r, 100))
     }
-    const d1 = (spansBody.data?.deliverables ?? []).find((d) => d.nodeId === 'd1')
     // directReply 的产出形状是 { content }（direct-reply.node.ts:69）
     expect(d1?.output && typeof d1.output === 'object' && 'content' in d1.output).toBe(true)
   })
