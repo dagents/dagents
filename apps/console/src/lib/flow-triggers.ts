@@ -13,6 +13,9 @@
  *   - 管理类 400 是 `{ success:false, error, detail }`，`detail` 是顶层兄弟字段
  *     （不是嵌在 error 里）。`apiFetch` 的错误文案只保留 detail —— 这里补出
  *     结构化的 `TriggerApiError`（reason + detail 两段），对话框内联两行展示。
+ *   - cron 校验失败带机器字段 `code` + `reason` + `params`（预览回包与 400 信封
+ *     都有）：措辞在 `cronIssueText` 按 reason 出、过 t()，网关的中文人话与解析库
+ *     的英文原文都不当正文直出（挑刺客户第 3 轮）。
  *   - Webhook 的 token / path **只在铸造那一刻**的 PUT 回包里出现（首次配置或
  *     `rotate:true`；网关只存 sha-256），GET 永远不带 —— 类型上就是可选字段。
  *
@@ -82,12 +85,29 @@ export interface ScheduleInput {
 
 export type SchedulePatch = Partial<ScheduleInput>
 
-export interface CronPreview {
+/** cron 校验失败的机器码（网关 `code`）。 */
+export type CronIssueCode = 'invalid_timezone' | 'invalid_cron' | 'never_triggers'
+
+/**
+ * cron / 时区校验失败的结构化原因（挑刺客户第 3 轮）：`reason` + `params` 供
+ * `cronIssueText` 出本地化译文——网关的人话只有中文，EN 界面按它出英文；认不出
+ * reason（旧网关）回落 `error` 原文。
+ */
+export interface CronIssue {
+  /** 旧网关不带 code —— 此时回落 `error` 原文。 */
+  code?: CronIssueCode | null
+  reason?: string | null
+  params?: Record<string, string | number> | null
+  /** 网关的中文人话（旧网关 / 认不出 reason 时兜底）。 */
+  error: string | null
+  /** 解析库的英文原文（只做悬停 / 技术细节，不当正文）。 */
+  detail?: string | null
+}
+
+export interface CronPreview extends CronIssue {
   valid: boolean
   /** 未来 5 次触发时刻（ISO，升序）；非法时为空数组。 */
   next: string[]
-  /** 可读的校验失败原因；合法时为 null。 */
-  error: string | null
 }
 
 export interface FlowWebhook {
@@ -112,14 +132,28 @@ export interface WebhookPutBody {
 
 // ── 错误 ───────────────────────────────────────────────────────────────────
 
-/** 触发源接口的错误：带网关的两段式原因（一级 error + 二级 detail）。 */
+/**
+ * 触发源接口的错误：带网关的两段式原因（一级 error + 二级 detail），以及 cron
+ * 校验的机器字段（code / reason / params——译文按它们出，见 cronIssueText）。
+ */
 export class TriggerApiError extends ApiError {
   /** 网关的一级原因（如「cron 表达式非法」）；非 JSON 错误体时为 null。 */
   readonly reason: string | null
   /** 网关的二级说明（如具体解析错误）；无则 null。 */
   readonly detail: string | null
+  /** 机器码（invalid_timezone / invalid_cron / never_triggers…）；无则 null。 */
+  readonly code: string | null
+  /** cron 错误的细分原因与参数（随 code 一起来）；无则 null / 空对象。 */
+  readonly cause: string | null
+  readonly params: Record<string, string | number>
 
-  constructor(label: string, status: number, reason: string | null, detail: string | null) {
+  constructor(
+    label: string,
+    status: number,
+    reason: string | null,
+    detail: string | null,
+    extra: { code?: string | null; reason?: unknown; params?: unknown } = {},
+  ) {
     super(
       reason ? (detail ? `${reason}：${detail}` : reason) : `${label} failed (${status})`,
       status,
@@ -127,15 +161,144 @@ export class TriggerApiError extends ApiError {
     this.name = 'TriggerApiError'
     this.reason = reason
     this.detail = detail
+    this.code = extra.code ?? null
+    this.cause = str(extra.reason)
+    this.params = normalizeParams(extra.params)
   }
 }
 
-/** 任意抛出物 → 触发源错误视图（网络异常 / 非 TriggerApiError 也归一成两段式）。 */
-export function describeTriggerError(
-  err: unknown,
-  fallback: string,
-): { reason: string; detail: string | null } {
+function normalizeParams(v: unknown): Record<string, string | number> {
+  if (!v || typeof v !== 'object') return {}
+  const out: Record<string, string | number> = {}
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    if (typeof val === 'string' || typeof val === 'number') out[k] = val
+  }
+  return out
+}
+
+/** 表单里的一条说明（自然键 = i18n key + 插值参数）。 */
+export interface TextIssue {
+  key: string
+  params: Record<string, string | number>
+}
+
+const CRON_ISSUE_LABEL: Record<CronIssueCode, string> = {
+  invalid_timezone: '时区名非法',
+  invalid_cron: 'cron 表达式非法',
+  never_triggers: '该 cron 表达式不会触发',
+}
+
+/**
+ * 字段越界的整句（自然键 = i18n key；不拼「分钟」+「字段超出范围」——「小时 / 分钟 /
+ * 星期」这几个词在别处是单位 / 复数标签，译文不同，拆开成整句各走各的词条）。
+ */
+const CRON_FIELD_RANGE_TEXT: Record<string, string> = {
+  minute: '分钟字段超出范围（允许 0–59）',
+  hour: '小时字段超出范围（允许 0–23）',
+  day: '日字段超出范围（允许 1–31）',
+  month: '月字段超出范围（允许 1–12）',
+  weekday: '星期字段超出范围（允许 0–7）',
+}
+
+type TFn = (key: string, params?: Record<string, string | number>) => string
+
+/**
+ * cron / 时区校验失败 → 本地化人话（按网关的 code + reason + params 出，不反解中文）。
+ * `technical` 是解析库的英文原文（认出 reason 时才有，供悬停 / 折叠）；认不出的
+ * code / reason 原样给网关的 `error`。
+ */
+export function cronIssueText(
+  issue: CronIssue,
+  t: TFn,
+): { text: string; technical: string | null } {
+  const p = issue.params ?? {}
+  const num = (v: unknown): number => (typeof v === 'number' ? v : Number(v) || 0)
+  const txt = (v: unknown): string => (v == null ? '' : String(v))
+  const technical = txt(issue.detail) || null
+  switch (issue.code) {
+    case 'invalid_timezone':
+      return {
+        text: t(
+          '时区名不认识：「{zone}」——要填 IANA 名称（如 Asia/Shanghai），留空 = 网关本地时区',
+          {
+            zone: txt(p.timezone),
+          },
+        ),
+        technical,
+      }
+    case 'never_triggers':
+      return { text: t('该表达式不会触发'), technical }
+    case 'invalid_cron':
+      switch (issue.reason) {
+        case 'parts_count':
+          return {
+            text: t('表达式要正好 5 段（分 时 日 月 周），用空格隔开——现在是 {n} 段', {
+              n: num(p.count),
+            }),
+            technical,
+          }
+        case 'field_range':
+          return {
+            text: t(CRON_FIELD_RANGE_TEXT[txt(p.field)] ?? CRON_FIELD_RANGE_TEXT.weekday),
+            technical,
+          }
+        case 'illegal_chars':
+          return {
+            text: t('第 {n} 段「{text}」有认不了的字符', { n: num(p.index), text: txt(p.text) }),
+            technical,
+          }
+        case 'empty_entry':
+          return { text: t('有一段是空的——多半是结尾多了逗号或空格'), technical }
+        case 'range_order':
+          return { text: t('范围的起点比终点大：「{text}」', { text: txt(p.text) }), technical }
+        case 'bad_step':
+          return {
+            text: t('步长要写在通配符或范围上（如 */5、0-30/5），不能写「{text}」', {
+              text: txt(p.text),
+            }),
+            technical,
+          }
+        case 'unsupported_syntax':
+          return { text: t('这种写法不支持：「{text}」', { text: txt(p.text) }), technical }
+        case 'unparseable':
+          return {
+            text: t('表达式解析不了——按「分 时 日 月 周」五段写，如「*/10 * * * *」'),
+            technical,
+          }
+        default:
+          return { text: issue.error ?? t('cron 表达式非法'), technical }
+      }
+    default:
+      return { text: issue.error ?? t('cron 表达式非法'), technical }
+  }
+}
+
+/** 触发源接口错误信封里 cron 校验的三个机器字段（缺则 undefined）。 */
+function cronExtraOf(body: ErrorEnvelope | null): {
+  code?: string
+  reason?: unknown
+  params?: unknown
+} {
+  const code = str(body?.code)
+  if (!code) return {}
+  return { code, reason: body?.reason, params: body?.params }
+}
+
+/**
+ * 任意抛出物 → 触发源错误视图（网络异常 / 非 TriggerApiError 也归一成两段式）。
+ * 带 cron 机器码的 400：一级是码的本地化标签、二级是按 reason 出的人话（网关的
+ * 中文原文不再直出）；其余照旧给网关的 error + detail。
+ */
+export function describeTriggerError(err: unknown, fallback: string, t?: TFn): TriggerErrorView {
   if (err instanceof TriggerApiError) {
+    const code = err.code as CronIssueCode | null
+    if (t && code && code in CRON_ISSUE_LABEL) {
+      return {
+        reason: t(CRON_ISSUE_LABEL[code]),
+        detail: cronIssueText({ code, reason: err.cause, params: err.params, error: err.detail }, t)
+          .text,
+      }
+    }
     return { reason: err.reason ?? fallback, detail: err.detail }
   }
   if (err instanceof ApiError) return { reason: err.message, detail: null }
@@ -143,10 +306,18 @@ export function describeTriggerError(
   return { reason: fallback, detail: null }
 }
 
+export interface TriggerErrorView {
+  reason: string
+  detail: string | null
+}
+
 interface ErrorEnvelope {
   success?: boolean
   error?: unknown
   detail?: unknown
+  code?: unknown
+  reason?: unknown
+  params?: unknown
 }
 
 function str(v: unknown): string | null {
@@ -162,7 +333,13 @@ async function request<T>(path: string, init: RequestInit | undefined, label: st
   }
   if (!res.ok) {
     const body = (await res.json().catch(() => null)) as ErrorEnvelope | null
-    throw new TriggerApiError(label, res.status, str(body?.error), str(body?.detail))
+    throw new TriggerApiError(
+      label,
+      res.status,
+      str(body?.error),
+      str(body?.detail),
+      cronExtraOf(body),
+    )
   }
   return unwrapEnvelope<T>(res, label)
 }
@@ -176,20 +353,26 @@ export function scheduleInputChars(input: unknown): number {
   return JSON.stringify(input ?? null)?.length ?? 0
 }
 
-/** 运行输入超限的可读原因；未超限返回 null。 */
-export function scheduleInputError(input: string): string | null {
+/** 运行输入超限的可读原因（自然键 + 参数）；未超限返回 null。 */
+export function scheduleInputError(input: string): TextIssue | null {
   const chars = scheduleInputChars(input || null)
   return chars > SCHEDULE_INPUT_MAX_CHARS
-    ? `运行输入过大（${chars} 字符，上限 ${SCHEDULE_INPUT_MAX_CHARS}）`
+    ? {
+        key: '运行输入过大（{chars} 字符，上限 {limit}）',
+        params: { chars, limit: SCHEDULE_INPUT_MAX_CHARS },
+      }
     : null
 }
 
 /** cron 的本地快速校验（空 / 超长）；语义是否成立交给网关预览裁决。 */
-export function quickCronError(cron: string): string | null {
+export function quickCronError(cron: string): TextIssue | null {
   const trimmed = cron.trim()
-  if (!trimmed) return '请填写 cron 表达式'
+  if (!trimmed) return { key: '请填写 cron 表达式', params: {} }
   if (trimmed.length > SCHEDULE_CRON_MAX_CHARS)
-    return `cron 表达式过长（上限 ${SCHEDULE_CRON_MAX_CHARS} 字符）`
+    return {
+      key: 'cron 表达式过长（上限 {limit} 字符）',
+      params: { limit: SCHEDULE_CRON_MAX_CHARS },
+    }
   return null
 }
 
@@ -440,7 +623,15 @@ export async function previewCron(
   timezone = '',
   signal?: AbortSignal,
 ): Promise<CronPreview> {
-  const data = await request<{ valid?: unknown; next?: unknown; error?: unknown }>(
+  const data = await request<{
+    valid?: unknown
+    next?: unknown
+    error?: unknown
+    code?: unknown
+    reason?: unknown
+    params?: unknown
+    detail?: unknown
+  }>(
     '/api/schedules/preview',
     {
       method: 'POST',
@@ -453,10 +644,18 @@ export async function previewCron(
   const next = Array.isArray(data?.next)
     ? data.next.filter((v): v is string => typeof v === 'string')
     : []
+  const code = str(data?.code)
   return {
     valid: data?.valid === true && next.length > 0,
     next,
     error: str(data?.error),
+    code:
+      code === 'invalid_timezone' || code === 'invalid_cron' || code === 'never_triggers'
+        ? code
+        : undefined,
+    reason: str(data?.reason),
+    params: normalizeParams(data?.params),
+    detail: str(data?.detail),
   }
 }
 

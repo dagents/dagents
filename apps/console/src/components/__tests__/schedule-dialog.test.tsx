@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ScheduleDialog } from '@/components/canvas/schedule-dialog'
+import { I18nProvider } from '@/i18n'
 import type { FlowSchedule } from '@/lib/flow-triggers'
 
 /**
@@ -15,7 +16,8 @@ import type { FlowSchedule } from '@/lib/flow-triggers'
  *   §9 交付策略：两个开关的缺省值、进请求体、编辑态回填
  *   §6 启停开关 → PATCH { enabled } → 停用后「下次运行」清空
  *   §7 删除（confirm → DELETE）
- *   §8 网关 400 的 error + detail 两段内联展示
+ *   §8 网关 400 的 error + detail 两段内联展示；带 cron 机器码（code / reason /
+ *      params）时按码出本地化人话（§8b），预览报错同理（§3b）
  *
  * useDirectories 用替身；fetch 桩是一只带状态的小网关（清单可增删改）。
  */
@@ -38,10 +40,24 @@ interface Call {
 
 interface Gateway {
   schedules: FlowSchedule[]
-  /** 新建时回的错误（status + 网关信封）；null = 正常 201。 */
-  createError: { status: number; error: string; detail?: string } | null
+  /** 新建时回的错误（status + 网关信封，可带 cron 机器码）；null = 正常 201。 */
+  createError: {
+    status: number
+    error: string
+    detail?: string
+    code?: string
+    reason?: string
+    params?: Record<string, string | number>
+  } | null
   /** 预览端点直接失败（非 2xx）。 */
   previewDown: boolean
+  /** 非法表达式时预览回的机器字段（覆盖默认的「只有 error」形态）。 */
+  previewIssue: {
+    code: string
+    reason: string
+    params: Record<string, string | number>
+    detail?: string
+  } | null
 }
 
 function schedule(partial: Partial<FlowSchedule> & { id: string }): FlowSchedule {
@@ -82,7 +98,12 @@ const PREVIEW_TIMES = [
 ]
 
 function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Call[] } {
-  const gw: Gateway = { schedules: initial, createError: null, previewDown: false }
+  const gw: Gateway = {
+    schedules: initial,
+    createError: null,
+    previewDown: false,
+    previewIssue: null,
+  }
   const calls: Call[] = []
   vi.stubGlobal(
     'fetch',
@@ -117,17 +138,39 @@ function installGateway(initial: FlowSchedule[] = []): { gw: Gateway; calls: Cal
       }
       if (p === '/api/schedules/preview') {
         if (gw.previewDown) return json({ success: false, error: 'gateway unavailable' }, 502)
-        const { cron } = JSON.parse(body) as { cron: string }
+        const { cron, timezone = '' } = JSON.parse(body) as { cron: string; timezone?: string }
+        // 时区：空 = 网关本地；否则要像真的 IANA 区名（真实网关用 Intl 认）
+        if (
+          timezone &&
+          !/^(Asia|America|Europe|Africa|Australia|Pacific|Etc)\/[A-Za-z_+0-9-]+$/.test(timezone)
+        )
+          return json({
+            success: true,
+            data: {
+              valid: false,
+              next: [],
+              code: 'invalid_timezone',
+              reason: 'unparseable',
+              params: { timezone },
+              error: '时区名不认识',
+            },
+          })
         // 认每天 / 每周（星期列表）/ 每隔 N 分钟或小时——与白话选择器生成的形状一致
         const valid =
           /^(\d{1,2} \d{1,2} \* \* (\*|[\d,]+)|\*\/\d{1,2} \* \* \* \*|0 \*\/\d{1,2} \* \* \*)$/.test(
             cron,
           )
-        return json(
-          valid
-            ? { success: true, data: { valid: true, next: PREVIEW_TIMES, error: null } }
-            : { success: true, data: { valid: false, next: [], error: 'Unexpected character' } },
-        )
+        if (valid)
+          return json({ success: true, data: { valid: true, next: PREVIEW_TIMES, error: null } })
+        if (gw.previewIssue)
+          return json({
+            success: true,
+            data: { valid: false, next: [], error: '网关中文原文', ...gw.previewIssue },
+          })
+        return json({
+          success: true,
+          data: { valid: false, next: [], error: 'Unexpected character' },
+        })
       }
       const sched = p.match(/^\/api\/schedules\/([^/]+)$/)
       if (sched) {
@@ -449,6 +492,102 @@ describe('ScheduleDialog — §7 删除', () => {
       calls.some((c) => c.method === 'DELETE' && c.url.pathname === '/api/schedules/s-1'),
     ).toBe(true)
     expect(gw.schedules).toHaveLength(0)
+  })
+})
+
+/** 按语言渲染（偏好写 localStorage，I18nProvider 挂载后读）。 */
+function renderIn(locale: 'zh-CN' | 'en') {
+  window.localStorage.setItem('dagents.locale', locale)
+  return render(
+    <I18nProvider>
+      <ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />
+    </I18nProvider>,
+  )
+}
+
+describe('ScheduleDialog — §3b 预览报错按机器码出人话（挑刺客户第 3 轮）', () => {
+  it('带 code / reason / params：正文是按 reason 出的人话，库的英文原文只在悬停里', async () => {
+    const { gw } = installGateway()
+    gw.previewIssue = {
+      code: 'invalid_cron',
+      reason: 'field_range',
+      params: { field: 'minute' },
+      detail: 'CronPattern: Invalid value for minute: 61',
+    }
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), '61 * * * *')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('分钟字段超出范围（允许 0–59）')
+    expect(alert).not.toHaveTextContent('CronPattern')
+    expect(alert).not.toHaveTextContent('网关中文原文')
+    expect(alert).toHaveAttribute('title', 'CronPattern: Invalid value for minute: 61')
+    expect(screen.getByRole('button', { name: '创建' })).toBeDisabled()
+  })
+
+  it('EN 界面：同一条报错是英文，网关的中文原文不出现', async () => {
+    const { calls } = installGateway()
+    const user = userEvent.setup()
+    renderIn('en')
+    await screen.findByText('No schedules yet.')
+    const tz = screen.getByLabelText('Timezone')
+    // 缺省填的是浏览器的时区名，先清空再输
+    await user.clear(tz)
+    await user.type(tz, 'Mars/Olympus')
+    await user.type(screen.getByLabelText('Cron expression'), '0 9 * * *')
+    const alert = await screen.findByRole('alert')
+    await waitFor(() => expect(alert).toHaveTextContent('Unrecognized timezone'))
+    expect(alert).toHaveTextContent('Mars/Olympus')
+    expect(alert).not.toHaveTextContent(/[\u4e00-\u9fff]/)
+    // 送去预览的就是输入框里的时区名
+    const last = calls.filter((c) => c.url.pathname === '/api/schedules/preview').at(-1)!
+    expect(JSON.parse(last.body)).toEqual({ cron: '0 9 * * *', timezone: 'Mars/Olympus' })
+  })
+
+  it('旧网关（只有 error、没有 code）：原文照旧', async () => {
+    installGateway()
+    const user = userEvent.setup()
+    render(<ScheduleDialog open onClose={() => {}} flowId={FLOW} flowName="F" />)
+    await screen.findByText('还没有定时配置。')
+    await user.type(cronInput(), 'every tuesday')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unexpected character')
+  })
+
+  it('运行输入超限：本地的快速校验也是本地化文案', async () => {
+    installGateway()
+    renderIn('en')
+    await screen.findByText('No schedules yet.')
+    fireEvent.change(screen.getByLabelText('Run input'), { target: { value: 'x'.repeat(16001) } })
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Run input is too large (16003 chars, limit 16000)',
+    )
+  })
+})
+
+describe('ScheduleDialog — §8b 网关 400 带 cron 机器码', () => {
+  it('一级是码的标签、二级是按 reason 出的人话（网关的中文 detail 不直出）', async () => {
+    const { gw } = installGateway()
+    gw.createError = {
+      status: 400,
+      error: 'cron 表达式非法',
+      detail: '第 6 段「foo」有认不了的字符',
+      code: 'invalid_cron',
+      reason: 'illegal_chars',
+      params: { index: 6, text: 'foo' },
+    }
+    const user = userEvent.setup()
+    renderIn('en')
+    await screen.findByText('No schedules yet.')
+    // 预览桩认这个形状 → 提交可用；网关在创建时才拒（例如预览与创建之间的输入漂移）
+    await user.type(screen.getByLabelText('Cron expression'), '0 9 * * *')
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Create' })).toBeEnabled())
+    await user.click(screen.getByRole('button', { name: 'Create' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Invalid cron expression')
+    expect(alert).toHaveTextContent('Field 6 (“foo”) contains characters that can’t be read')
+    expect(alert).not.toHaveTextContent(/[\u4e00-\u9fff]/)
+    expect(screen.getByTestId('schedule-form')).toBeInTheDocument()
   })
 })
 

@@ -31,6 +31,8 @@ import {
   scheduleLastStatusNote,
   timezoneLabel,
   updateSchedule,
+  cronIssueText,
+  type CronIssue,
 } from '@/lib/flow-triggers'
 
 /**
@@ -105,14 +107,19 @@ describe('纯函数', () => {
     expect(scheduleInputError('')).toBeNull()
     expect(scheduleInputError('a'.repeat(SCHEDULE_INPUT_MAX_CHARS - 2))).toBeNull()
     const tooLong = 'a'.repeat(SCHEDULE_INPUT_MAX_CHARS)
-    expect(scheduleInputError(tooLong)).toBe(
-      `运行输入过大（${SCHEDULE_INPUT_MAX_CHARS + 2} 字符，上限 ${SCHEDULE_INPUT_MAX_CHARS}）`,
-    )
+    // 自然键 + 参数（渲染处过 t()，EN 界面才有译文）
+    expect(scheduleInputError(tooLong)).toEqual({
+      key: '运行输入过大（{chars} 字符，上限 {limit}）',
+      params: { chars: SCHEDULE_INPUT_MAX_CHARS + 2, limit: SCHEDULE_INPUT_MAX_CHARS },
+    })
   })
 
   it('quickCronError：空 / 超长给可读原因，语义校验不在这里', () => {
-    expect(quickCronError('   ')).toBe('请填写 cron 表达式')
-    expect(quickCronError('x'.repeat(121))).toBe('cron 表达式过长（上限 120 字符）')
+    expect(quickCronError('   ')).toEqual({ key: '请填写 cron 表达式', params: {} })
+    expect(quickCronError('x'.repeat(121))).toEqual({
+      key: 'cron 表达式过长（上限 {limit} 字符）',
+      params: { limit: 120 },
+    })
     expect(quickCronError('every tuesday')).toBeNull()
     expect(quickCronError('0 9 * * *')).toBeNull()
   })
@@ -315,7 +322,154 @@ describe('请求体构造', () => {
   })
 })
 
+/** 用真词典当 t()：中文原样、英文查 en 词典（插值手写一遍，等价于 useI18n 的 t）。 */
+const enT = (key: string, params?: Record<string, string | number>): string => {
+  let out = en[key] ?? key
+  for (const [k, v] of Object.entries(params ?? {})) out = out.replaceAll(`{${k}}`, String(v))
+  return out
+}
+
+describe('cronIssueText（cron 校验的人话层，挑刺客户第 3 轮）', () => {
+  const zh = (key: string, params?: Record<string, string | number>): string => {
+    let out = key
+    for (const [k, v] of Object.entries(params ?? {})) out = out.replaceAll(`{${k}}`, String(v))
+    return out
+  }
+
+  it('每种 reason 一句中文人话（点名出错处），库的英文原文只在 technical 里', () => {
+    const cases: Array<[CronIssue, RegExp]> = [
+      [
+        { code: 'invalid_timezone', params: { timezone: 'Mars/Olympus' }, error: 'x' },
+        /时区名不认识：「Mars\/Olympus」.*Asia\/Shanghai/,
+      ],
+      [
+        { code: 'invalid_cron', reason: 'parts_count', params: { count: 2 }, error: 'x' },
+        /5 段.*现在是 2 段/,
+      ],
+      [
+        { code: 'invalid_cron', reason: 'field_range', params: { field: 'minute' }, error: 'x' },
+        /分钟.*0–59/,
+      ],
+      [
+        { code: 'invalid_cron', reason: 'field_range', params: { field: 'weekday' }, error: 'x' },
+        /星期.*0–7/,
+      ],
+      [
+        {
+          code: 'invalid_cron',
+          reason: 'illegal_chars',
+          params: { index: 6, text: 'foo' },
+          error: 'x',
+        },
+        /第 6 段「foo」/,
+      ],
+      [{ code: 'invalid_cron', reason: 'empty_entry', error: 'x' }, /空的.*逗号/],
+      [
+        { code: 'invalid_cron', reason: 'range_order', params: { text: '5-1' }, error: 'x' },
+        /「5-1」/,
+      ],
+      [
+        { code: 'invalid_cron', reason: 'bad_step', params: { text: '60/5' }, error: 'x' },
+        /「60\/5」/,
+      ],
+      [
+        { code: 'invalid_cron', reason: 'unsupported_syntax', params: { text: '#' }, error: 'x' },
+        /「#」/,
+      ],
+      [{ code: 'invalid_cron', reason: 'unparseable', error: 'x' }, /五段写/],
+      [{ code: 'never_triggers', error: 'x' }, /不会触发/],
+    ]
+    for (const [issue, re] of cases) {
+      const out = cronIssueText(issue, zh)
+      expect(out.text, JSON.stringify(issue)).toMatch(re)
+      expect(cronIssueText({ ...issue, detail: 'CronPattern: boom' }, zh).technical, out.text).toBe(
+        'CronPattern: boom',
+      )
+    }
+  })
+
+  it('EN 界面按同一份 reason 出英文（每个词条都在词典里）', () => {
+    for (const [issue] of [
+      [{ code: 'invalid_timezone', params: { timezone: 'Mars/Olympus' }, error: '时区名不认识' }],
+      [{ code: 'invalid_cron', reason: 'parts_count', params: { count: 7 }, error: 'x' }],
+      [{ code: 'invalid_cron', reason: 'field_range', params: { field: 'hour' }, error: 'x' }],
+      [
+        {
+          code: 'invalid_cron',
+          reason: 'illegal_chars',
+          params: { index: 1, text: '*/x' },
+          error: 'x',
+        },
+      ],
+      [{ code: 'invalid_cron', reason: 'empty_entry', error: 'x' }],
+      [{ code: 'invalid_cron', reason: 'range_order', params: { text: '9-2' }, error: 'x' }],
+      [{ code: 'invalid_cron', reason: 'bad_step', params: { text: '60/5' }, error: 'x' }],
+      [{ code: 'invalid_cron', reason: 'unsupported_syntax', params: { text: '#' }, error: 'x' }],
+      [{ code: 'invalid_cron', reason: 'unparseable', error: 'x' }],
+      [{ code: 'never_triggers', error: 'x' }],
+    ] as Array<[CronIssue]>) {
+      const out = cronIssueText(issue, enT)
+      expect(/[\u4e00-\u9fff]/.test(out.text), JSON.stringify(issue)).toBe(false)
+      expect(out.text).not.toContain('{')
+    }
+    expect(
+      cronIssueText(
+        { code: 'invalid_cron', reason: 'field_range', params: { field: 'minute' }, error: 'x' },
+        enT,
+      ).text,
+    ).toBe('The minute field is out of range (allowed 0–59)')
+    // 本地快速校验的两条也是自然键（空 / 超长）
+    expect(enT(quickCronError(' ')!.key, quickCronError(' ')!.params)).toBe(
+      'Enter a cron expression',
+    )
+    expect(enT(quickCronError('x'.repeat(121))!.key, quickCronError('x'.repeat(121))!.params)).toBe(
+      'Cron expression is too long (limit 120 characters)',
+    )
+    const tooLong = scheduleInputError('a'.repeat(SCHEDULE_INPUT_MAX_CHARS))!
+    expect(enT(tooLong.key, tooLong.params)).not.toContain('{')
+  })
+
+  it('旧网关（没有 code / 认不出 reason）：原样给网关的 error，不当 technical', () => {
+    expect(cronIssueText({ error: 'Unknown descriptor' }, zh)).toEqual({
+      text: 'Unknown descriptor',
+      technical: null,
+    })
+    expect(
+      cronIssueText({ code: 'invalid_cron', reason: 'something_new', error: '新错误' }, zh),
+    ).toEqual({
+      text: '新错误',
+      technical: null,
+    })
+    expect(
+      cronIssueText({ code: 'invalid_cron', reason: 'unparseable', detail: 'raw', error: 'x' }, zh)
+        .technical,
+    ).toBe('raw')
+  })
+})
+
 describe('describeTriggerError', () => {
+  it('带 cron 机器码的 400：一级是码的标签、二级按 reason 出人话（网关中文不直出）', () => {
+    const err = new TriggerApiError('x', 400, 'cron 表达式非法', '分钟字段超出范围（允许 0–59）', {
+      code: 'invalid_cron',
+      reason: 'field_range',
+      params: { field: 'minute' },
+    })
+    expect(describeTriggerError(err, '失败', enT)).toEqual({
+      reason: 'Invalid cron expression',
+      detail: 'The minute field is out of range (allowed 0–59)',
+    })
+    const tz = new TriggerApiError('x', 400, '时区名非法', '时区名不认识：…', {
+      code: 'invalid_timezone',
+      params: { timezone: 'Mars/Olympus' },
+    })
+    expect(describeTriggerError(tz, '失败', enT).reason).toBe('Unrecognized timezone')
+    // 不给 t()（旧调用点）→ 照旧给网关的两段
+    expect(describeTriggerError(err, '失败')).toEqual({
+      reason: 'cron 表达式非法',
+      detail: '分钟字段超出范围（允许 0–59）',
+    })
+  })
+
   it('TriggerApiError 保留两段；普通 ApiError / Error 归一成一段；未知抛出物用兜底文案', () => {
     expect(
       describeTriggerError(
@@ -443,6 +597,10 @@ describe('客户端', () => {
       valid: true,
       next: ['2026-12-01T01:00:00.000Z', '2026-12-02T01:00:00.000Z'],
       error: null,
+      code: undefined,
+      reason: null,
+      params: {},
+      detail: null,
     })
 
     stubFetch([
@@ -456,7 +614,44 @@ describe('客户端', () => {
       },
     ])
     const bad = await previewCron('nope')
-    expect(bad).toEqual({ valid: false, next: [], error: 'Unknown descriptor' })
+    expect(bad).toEqual({
+      valid: false,
+      next: [],
+      error: 'Unknown descriptor',
+      code: undefined,
+      reason: null,
+      params: {},
+      detail: null,
+    })
+
+    // 带机器字段的回包：code / reason / params / detail 原样带出（译文在 cronIssueText 出）
+    stubFetch([
+      {
+        match: '/api/schedules/preview',
+        respond: () =>
+          jsonResponse({
+            success: true,
+            data: {
+              valid: false,
+              next: [],
+              code: 'invalid_cron',
+              reason: 'illegal_chars',
+              params: { index: 6, text: 'foo', junk: { nested: 1 } },
+              error: '第 6 段「foo」有认不了的字符',
+              detail: 'CronPattern: configuration entry 5 (foo) contains illegal characters.',
+            },
+          }),
+      },
+    ])
+    expect(await previewCron('0 9 * * * foo')).toEqual({
+      valid: false,
+      next: [],
+      code: 'invalid_cron',
+      reason: 'illegal_chars',
+      params: { index: 6, text: 'foo' },
+      error: '第 6 段「foo」有认不了的字符',
+      detail: 'CronPattern: configuration entry 5 (foo) contains illegal characters.',
+    })
   })
 
   it('updateSchedule：PATCH 只送显式字段；返回更新后的 schedule', async () => {

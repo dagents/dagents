@@ -321,4 +321,29 @@ export const runs: Record<string, string> = {
     'The last scheduled fire was blocked by the spend limit and never started; change the limit under Settings → Usage & cost',
   '上一次定时触发没能起跑': 'The last scheduled trigger did not start a run',
   '{n} 条定时上次没起来': 'Schedules that did not start last time: {n}',
+  // cron / 时区校验的人话（lib/flow-triggers 的 cronIssueText，按网关 code + reason 出）
+  '时区名不认识：「{zone}」——要填 IANA 名称（如 Asia/Shanghai），留空 = 网关本地时区':
+    'Unrecognized timezone “{zone}” — use an IANA name such as Asia/Shanghai, or leave it empty for the gateway’s local time',
+  '表达式要正好 5 段（分 时 日 月 周），用空格隔开——现在是 {n} 段':
+    'The expression needs exactly 5 fields (minute hour day month weekday), separated by spaces — it has {n} now',
+  '分钟字段超出范围（允许 0–59）': 'The minute field is out of range (allowed 0–59)',
+  '小时字段超出范围（允许 0–23）': 'The hour field is out of range (allowed 0–23)',
+  '日字段超出范围（允许 1–31）': 'The day-of-month field is out of range (allowed 1–31)',
+  '月字段超出范围（允许 1–12）': 'The month field is out of range (allowed 1–12)',
+  '星期字段超出范围（允许 0–7）': 'The weekday field is out of range (allowed 0–7)',
+  '第 {n} 段「{text}」有认不了的字符': 'Field {n} (“{text}”) contains characters that can’t be read',
+  '有一段是空的——多半是结尾多了逗号或空格':
+    'A field is empty — usually a trailing comma or space',
+  '范围的起点比终点大：「{text}」': 'Range start is greater than its end: “{text}”',
+  '步长要写在通配符或范围上（如 */5、0-30/5），不能写「{text}」':
+    'Steps go on a wildcard or a range (e.g. */5, 0-30/5), not on “{text}”',
+  '这种写法不支持：「{text}」': 'Unsupported syntax: “{text}”',
+  '表达式解析不了——按「分 时 日 月 周」五段写，如「*/10 * * * *」':
+    'The expression can’t be parsed — write five fields (minute hour day month weekday), e.g. */10 * * * *',
+  'cron 表达式非法': 'Invalid cron expression',
+  时区名非法: 'Unrecognized timezone',
+  '该 cron 表达式不会触发': 'This cron expression never fires',
+  '运行输入过大（{chars} 字符，上限 {limit}）': 'Run input is too large ({chars} chars, limit {limit})',
+  'cron 表达式过长（上限 {limit} 字符）': 'Cron expression is too long (limit {limit} characters)',
+  '请填写 cron 表达式': 'Enter a cron expression',
 }

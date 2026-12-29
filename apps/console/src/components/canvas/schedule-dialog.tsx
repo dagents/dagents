@@ -13,7 +13,9 @@
  * 未来 5 次触发时刻按**调度自己的时区** + 浏览器 locale 显示（网关回绝对
  * 时刻；按浏览器本地时区显示会让「0 9 * * *」看起来是别的小时数）。非法
  * 表达式网关回 200 + `valid:false` —— 在线内联报错并禁用提交；预览没返回 /
- * 不可用时不拦人，由网关 400 的 `error` + `detail` 兜底。
+ * 不可用时不拦人，由网关 400 的 `error` + `detail` 兜底。报错文案按网关的
+ * `code` + `reason` + `params` 出（`cronIssueText`，中英各一份）；解析库的英文
+ * 原文只进悬停（挑刺客户第 3 轮：此前直出 croner 的三层英文异常）。
  *
  * 时区缺省取浏览器的 IANA 名；留空 = 网关本地时区（输入框下方明示）。
  *
@@ -39,6 +41,7 @@ import {
   SCHEDULE_NAME_MAX_CHARS,
   browserTimezone,
   createSchedule,
+  cronIssueText,
   defaultTriggerDirId,
   deleteSchedule,
   describeTriggerError,
@@ -294,6 +297,7 @@ function ScheduleDialogBody({
                               {lastNote ? (
                                 <span className="sched-last-note">{t(lastNote)}</span>
                               ) : null}
+                              {/* 查看运行 → 运行现场页（终稿 / 产出在那儿；画布是现场页上的票） */}
                               {s.lastRunId ? (
                                 <Link className="sched-last-run" href={runPageHref(s.lastRunId)}>
                                   {t('查看运行')}
@@ -389,7 +393,13 @@ type PreviewState =
   | { kind: 'idle' }
   | { kind: 'checking' }
   | { kind: 'valid'; next: string[] }
-  | { kind: 'invalid'; error: string | null }
+  | {
+      kind: 'invalid'
+      /** 已过 t() 的人话（按网关 code + reason 出，见 cronIssueText）。 */
+      error: string
+      /** 解析库的英文原文（悬停看；不当正文）。 */
+      technical: string | null
+    }
   | { kind: 'unavailable' }
 
 interface ScheduleFormProps {
@@ -498,7 +508,7 @@ function ScheduleForm({
     }
     const quick = quickCronError(cron)
     if (quick) {
-      setPreview({ kind: 'invalid', error: quick })
+      setPreview({ kind: 'invalid', error: t(quick.key, quick.params), technical: null })
       return
     }
     setPreview((prev) => (prev.kind === 'checking' ? prev : { kind: 'checking' }))
@@ -508,9 +518,12 @@ function ScheduleForm({
       void previewCron(cron, timezone, controller.signal)
         .then((res) => {
           if (cancelled) return
-          setPreview(
-            res.valid ? { kind: 'valid', next: res.next } : { kind: 'invalid', error: res.error },
-          )
+          if (res.valid) {
+            setPreview({ kind: 'valid', next: res.next })
+            return
+          }
+          const issue = cronIssueText(res, t)
+          setPreview({ kind: 'invalid', error: issue.text, technical: issue.technical })
         })
         .catch(() => {
           if (!cancelled) setPreview({ kind: 'unavailable' })
@@ -521,13 +534,14 @@ function ScheduleForm({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [cron, timezone])
+    // t 随语言变（useCallback 按 locale 记忆）：切语言时已亮的报错要跟着换文案
+  }, [cron, timezone, t])
 
   const inputError = scheduleInputError(input)
+  const inputErrorText = inputError ? t(inputError.key, inputError.params) : null
   const zone = timezone.trim()
   const dirMissing = dirId !== '' && !directories.some((d) => d.id === dirId)
   const cronInvalid = preview.kind === 'invalid'
-  const cronError = cronInvalid ? (preview.error ?? t('该表达式不会触发')) : null
   const hasCron = Boolean(cron.trim())
 
   /** 改控件 → 换算成表达式写回；凑不出合法表达式时写空串（提交按钮据此禁用）。 */
@@ -562,9 +576,13 @@ function ScheduleForm({
   const submit = async (): Promise<void> => {
     if (submitting) return
     // 本地可判的先拦；预览已判非法也拦（预览未回 / 不可用则交给网关 400 兜底）
-    const blocked = quickCronError(cron) ?? inputError ?? cronError
-    if (blocked) {
-      setFormError({ reason: blocked, detail: null })
+    const local = quickCronError(cron) ?? inputError
+    if (local) {
+      setFormError({ reason: t(local.key, local.params), detail: null })
+      return
+    }
+    if (preview.kind === 'invalid') {
+      setFormError({ reason: preview.error, detail: null })
       return
     }
     setSubmitting(true)
@@ -585,7 +603,8 @@ function ScheduleForm({
         : await createSchedule(flowId, body)
       onSaved(saved, !schedule)
     } catch (err) {
-      setFormError(describeTriggerError(err, t('保存失败')))
+      // 带 cron 机器码的 400 按码出本地化人话；其余给网关的 error + detail
+      setFormError(describeTriggerError(err, t('保存失败'), t))
     } finally {
       setSubmitting(false)
     }
@@ -756,8 +775,8 @@ function ScheduleForm({
         ) : null}
         {preview.kind === 'checking' ? <span className="muted">{t('校验中…')}</span> : null}
         {cronInvalid ? (
-          <span className="sched-preview-error" role="alert">
-            {cronError}
+          <span className="sched-preview-error" role="alert" title={preview.technical ?? undefined}>
+            {preview.error}
           </span>
         ) : null}
         {preview.kind === 'unavailable' ? (
@@ -788,9 +807,9 @@ function ScheduleForm({
           placeholder={t('每次起跑时交给流程的任务内容；留空则不带输入')}
           onChange={(e) => setInput(e.target.value)}
         />
-        {inputError ? (
+        {inputErrorText ? (
           <span className="sched-field-error" role="alert">
-            {inputError}
+            {inputErrorText}
           </span>
         ) : null}
       </div>
