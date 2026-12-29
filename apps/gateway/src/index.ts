@@ -14,6 +14,7 @@ import { reportErrorToSink } from './lib/error-sink.js'
 import { startAwaitingReaper } from './lib/awaiting-reaper.js'
 import { emitScheduleFailedEvent } from './lib/run-events-webhook.js'
 import { retryUntilDeadline, DB_INIT_RETRY_MS } from './lib/db-init-retry.js'
+import { apiKeyMisconfiguration } from './lib/auth-config.js'
 
 const tracing = startTracing('gateway')
 const log = createLogger({ svc: 'gateway:main' })
@@ -22,6 +23,14 @@ const port = Number(process.env.GATEWAY_PORT ?? 8080)
 // 默认绑定 127.0.0.1，防止网关被局域网直接访问绕过 console 代理层。
 // 如需从其他设备访问（如远程开发），显式设置 GATEWAY_HOST=0.0.0.0。
 const hostname = process.env.GATEWAY_HOST ?? '127.0.0.1'
+
+// 鉴权配置先于一切（挑刺客户第 4 轮）：GATEWAY_API_KEY 设了但不足 16 字符时鉴权整体不生效——
+// 与其静默敞着，不如拒绝启动并把话说明白（配置错误是用户能一眼修好的那种）。
+const authMisconfig = apiKeyMisconfiguration()
+if (authMisconfig) {
+  log.error('refusing to start — ' + authMisconfig)
+  process.exit(1)
+}
 
 // 启动期依赖重试（稳定性专项 2026-10-04）：docker compose 竞态 / 机器重启
 // 顺序里 Postgres 慢半拍，网关不该当场退出等人工 restart。预算内带退避

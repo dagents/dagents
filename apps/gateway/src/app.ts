@@ -26,7 +26,13 @@ import { cliRuntimeRoutes } from './routes/cli-runtimes.js'
 import { skillsRoutes } from './routes/skills.js'
 import { runQuery } from '@dagents/db'
 import { createLogger } from '@dagents/shared'
-import { requireAuth, verifyApiKey, bearerFromRequest, originAllowed } from './auth.js'
+import {
+  requireAuth,
+  verifyApiKey,
+  bearerFromRequest,
+  originAllowed,
+  hostAllowed,
+} from './auth.js'
 import { reportErrorToSink } from './lib/error-sink.js'
 import { renderMetrics } from './lib/metrics.js'
 
@@ -85,12 +91,15 @@ app.get('/metrics', (c) =>
  * above this block would skip the gate entirely).
  */
 app.use('*', async (c, next) => {
+  const host = c.req.header('host') ?? ''
+  // Host 先于 Origin：rebinding 页面的 Host 与 Origin 同名（「同源」自洽），GET 甚至不带
+  // Origin——只认环回 / 私网 IP / 白名单的 Host 才挡得住（绑定地址只影响私网 IP 认不认，见 auth.ts）
+  if (!hostAllowed(host)) {
+    return c.json({ success: false, error: 'host rejected' }, 403)
+  }
   const origin = c.req.header('origin')
-  if (origin) {
-    const host = c.req.header('host') ?? ''
-    if (!originAllowed(origin, host)) {
-      return c.json({ success: false, error: 'cross-origin request rejected' }, 403)
-    }
+  if (origin && !originAllowed(origin, host)) {
+    return c.json({ success: false, error: 'cross-origin request rejected' }, 403)
   }
 
   if (!requireAuth()) {
