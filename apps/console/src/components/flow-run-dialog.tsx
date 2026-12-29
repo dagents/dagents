@@ -66,6 +66,18 @@ export function FlowRunDialog({
       return ''
     }
   })
+  /** 提交 = 先记忆再上交。按钮与 ⌘⏎ 两条路都走这里——此前快捷键那条不记忆，
+   *  「输入按 flowId 记忆」只对点按钮的人生效（挑刺客户第 5 轮补测时撞见）。 */
+  const submit = (): void => {
+    if (flowId) {
+      try {
+        window.localStorage.setItem(`dagents.canvas.runInput.${flowId}`, input)
+      } catch {
+        /* 私隐模式等场景忽略 */
+      }
+    }
+    onSubmit(input, buildHumanInputsState(humanSpecs, humanAnswers))
+  }
   // HumanInput 预供答案（2026-09-18）：打开时拉 flow 详情提取待答清单
   const [humanSpecs, setHumanSpecs] = useState<HumanInputSpec[]>([])
   const [humanAnswers, setHumanAnswers] = useState<Record<string, string>>({})
@@ -131,7 +143,7 @@ export function FlowRunDialog({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault()
-                    onSubmit(input, buildHumanInputsState(humanSpecs, humanAnswers))
+                    submit()
                   }
                 }}
               />
@@ -177,15 +189,8 @@ export function FlowRunDialog({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => {
-              // 输入记忆（⬆ 语义）：提交即记（2026-09-08 可操作终端 §4.2）
-              if (flowId) {
-                try {
-                  window.localStorage.setItem(`dagents.canvas.runInput.${flowId}`, input)
-                } catch { /* 私隐模式等场景忽略 */ }
-              }
-              onSubmit(input, buildHumanInputsState(humanSpecs, humanAnswers))
-            }}
+            // 输入记忆（⬆ 语义）：提交即记（2026-09-08 可操作终端 §4.2），与 ⌘⏎ 同一条路
+            onClick={submit}
           >
             {t('开始运行')}
             <span className="btn-kbd" aria-hidden="true">⌘⏎</span>
