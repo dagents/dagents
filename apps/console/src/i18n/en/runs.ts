@@ -315,4 +315,10 @@ export const runs: Record<string, string> = {
   '请求体过大（上限 64KB）': 'Request body too large (limit 64KB)',
   请求失败: 'Request failed',
   '已按你的要求停止': 'Stopped at your request',
+  '上次没起来 · 花费已达上限': 'Last fire skipped · spend limit reached',
+  '上次起跑失败': 'Last fire failed to start',
+  '上一次定时触发被花费上限拦下了，没有起跑；上限在「设置 → 用量与成本」里调整':
+    'The last scheduled fire was blocked by the spend limit and never started; change the limit under Settings → Usage & cost',
+  '上一次定时触发没能起跑': 'The last scheduled trigger did not start a run',
+  '{n} 条定时上次没起来': 'Schedules that did not start last time: {n}',
 }

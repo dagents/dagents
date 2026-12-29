@@ -31,7 +31,7 @@ export const RUN_ACTIVITY_POLL_MS = 10_000
 /** run-updated 帧的防抖窗口（一批帧只触发一次刷新）。 */
 export const RUN_ACTIVITY_DEBOUNCE_MS = 300
 
-export const EMPTY_RUN_STATS: RunStats = { active: 0, awaiting: 0 }
+export const EMPTY_RUN_STATS: RunStats = { active: 0, awaiting: 0, scheduleIssues: 0 }
 
 export interface RunActivitySnapshot {
   stats: RunStats

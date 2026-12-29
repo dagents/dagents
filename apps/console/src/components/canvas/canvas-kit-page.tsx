@@ -87,6 +87,8 @@ export interface CanvasKitPageProps {
   initialContextMd?: string | null
   /** ?created=1 —— 模板实例化落地：显示一次性首跑引导条。 */
   firstRunHint?: boolean
+  /** ?dialog=schedule|webhook —— 挂载即打开那个触发源对话框（首页卡片「上次没起来」的深链）。 */
+  initialDialog?: 'schedule' | 'webhook' | null
 }
 
 /** span 展示工具（formatSpanPayload / spanToDisplay / activity 流 / tokens
@@ -132,6 +134,7 @@ export function CanvasKitPage({
   readOnly = false,
   watchRunId = null,
   firstRunHint = false,
+    initialDialog = null,
   initialContextMd = null,
 }: CanvasKitPageProps): React.ReactElement {
   const editorRef = useRef<FlowEditorHandle>(null)
@@ -1167,7 +1170,11 @@ export function CanvasKitPage({
             </button>
             {/* 后台触发入口（2026-11 后台工作流）：定时 / Webhook —— 无需开着
                 页面的两种起跑方式；按钮上的小点 = 该流程有启用中的配置 */}
-            <CanvasTriggerButtons flowId={flowId} flowName={flowName} />
+            <CanvasTriggerButtons
+              flowId={flowId}
+              flowName={flowName}
+              initialDialog={initialDialog}
+            />
             <button
               className="canvas-run-btn"
               onClick={() => {

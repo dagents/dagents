@@ -11,7 +11,7 @@ import '@/styles/flow-templates.css'
 
 interface CanvasWorkflowPageProps {
   params: Promise<{ id: string }>
-  searchParams?: Promise<{ run?: string; created?: string }>
+  searchParams?: Promise<{ run?: string; created?: string; dialog?: string }>
 }
 
 export default async function CanvasWorkflowPage({
@@ -23,6 +23,9 @@ export default async function CanvasWorkflowPage({
   const runParam = (await searchParams)?.run ?? null
   // ?created=1 —— 模板实例化落地（首跑引导条来源，见 FlowiseCanvas）
   const firstRunHint = (await searchParams)?.created === '1'
+  // ?dialog=schedule|webhook —— 进画布即打开那个触发源对话框（首页卡片的「上次没起来」深链）
+  const dialogParam = (await searchParams)?.dialog
+  const initialDialog = dialogParam === 'schedule' || dialogParam === 'webhook' ? dialogParam : null
   const watchRunId = /^[0-9a-fA-F-]{8,64}$/.test(runParam ?? '') ? runParam : null
 
   let flowData = {
@@ -100,6 +103,7 @@ export default async function CanvasWorkflowPage({
                 initialFlow={flowData}
                 watchRunId={watchRunId}
                 firstRunHint={firstRunHint}
+                initialDialog={initialDialog}
                 initialContextMd={flowContextMd}
               />
             </ErrorBoundary>

@@ -529,6 +529,13 @@ export function RunsView(): React.ReactElement {
                 {t('{m} 个待输入', { m: activity.stats.awaiting })}
               </span>
             ) : null}
+            {/* 调度「昨晚没跑」在运行页原本毫无痕迹（没有 run 行可显示）——页头给一条水位，
+                点回首页（卡片的「上次没起来」标签带详情深链） */}
+            {activity.loaded && activity.stats.scheduleIssues > 0 ? (
+              <Link className="runs-watermark-issue" href="/" data-testid="runs-schedule-issues">
+                {t('{n} 条定时上次没起来', { n: activity.stats.scheduleIssues })}
+              </Link>
+            ) : null}
             <span
               className={`runs-live${connected ? ' on' : ''}`}
               title={

@@ -24,6 +24,7 @@ import {
   hasTriggerInfo,
   nextRunWhen,
   nextRunWhenLabel,
+  scheduleIssueText,
   scheduleTitle,
   type FlowLatestOutput,
   type FlowTriggerInfo,
@@ -31,9 +32,11 @@ import {
 import './flow-card-result.css'
 
 export function FlowCardResult({
+  flowId,
   output,
   triggers,
 }: {
+  flowId?: string
   output: FlowLatestOutput | null
   triggers: FlowTriggerInfo | null
 }): React.ReactElement | null {
@@ -62,6 +65,16 @@ export function FlowCardResult({
     triggers && triggers.scheduleCount > 1
       ? t('等 {n} 个定时', { n: triggers.scheduleCount })
       : null
+  // 上次没起来（失败 / 预算）：变黄 + 一句短语，点进画布的定时对话框看详情
+  const issue = triggers?.scheduleIssue ? scheduleIssueText(triggers.scheduleIssue, t) : null
+  const issueProps = issue
+    ? {
+        className: 'flow-trigger-chip is-issue',
+        'data-testid': 'flow-card-schedule-issue',
+        title: issue.title,
+        children: issue.label,
+      }
+    : null
 
   return (
     <div className="flow-card-result" data-testid="flow-card-result">
@@ -99,6 +112,17 @@ export function FlowCardResult({
             >
               {t('Webhook')}
             </span>
+          ) : null}
+          {issueProps ? (
+            // 深链 ?dialog=schedule：进画布即打开定时对话框（详情 / 上次结果都在那里）
+            flowId ? (
+              <Link
+                href={`/workflows/${encodeURIComponent(flowId)}/canvas?dialog=schedule`}
+                {...issueProps}
+              />
+            ) : (
+              <span {...issueProps} />
+            )
           ) : null}
         </div>
       ) : null}

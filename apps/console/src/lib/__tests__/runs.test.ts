@@ -423,14 +423,26 @@ describe('normalizeRunItem / normalizeRunCheckpoint（边界归一）', () => {
       normalizeRunCheckpoint('r1', {
         status: 'awaiting_input',
         completedNodeCount: 2,
-        awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm', options: ['yes', 'no', 3] },
+        awaiting: {
+          nodeId: 'n1',
+          prompt: 'ok?',
+          inputType: 'confirm',
+          options: ['yes', 'no', 3],
+          deadlineAt: '2026-12-29T06:00:00.000Z',
+        },
       }),
     ).toEqual({
       runId: 'r1',
       status: 'awaiting_input',
       completedNodeCount: 2,
-      // 选择型问题的候选项只留字符串（现场页应答框的下拉用）
-      awaiting: { nodeId: 'n1', prompt: 'ok?', inputType: 'confirm', options: ['yes', 'no'] },
+      // 选择型问题的候选项只留字符串（现场页应答框的下拉用）；deadlineAt = 应答窗关闭时刻
+      awaiting: {
+        nodeId: 'n1',
+        prompt: 'ok?',
+        inputType: 'confirm',
+        options: ['yes', 'no'],
+        deadlineAt: '2026-12-29T06:00:00.000Z',
+      },
     })
     expect(normalizeRunCheckpoint('r1', { status: 'resumable' })).toEqual({
       runId: 'r1',
@@ -673,16 +685,21 @@ describe('fetchRunsTop（重拉已加载范围）', () => {
 })
 
 describe('stats / 单 run 动作', () => {
-  it('fetchRunStats：解包并钳成非负整数', async () => {
-    stubFetch({
-      '/api/runs/stats': () => jsonResponse({ success: true, data: { active: 3, awaiting: 0 } }),
-    })
-    expect(await fetchRunStats()).toEqual({ active: 3, awaiting: 0 })
+  it('fetchRunStats：解包并钳成非负整数；调度异常数缺席（旧网关）= 0', async () => {
     stubFetch({
       '/api/runs/stats': () =>
-        jsonResponse({ success: true, data: { active: -1.9, awaiting: null } }),
+        jsonResponse({ success: true, data: { active: 3, awaiting: 0, scheduleIssues: 2 } }),
     })
-    expect(await fetchRunStats()).toEqual({ active: 0, awaiting: 0 })
+    expect(await fetchRunStats()).toEqual({ active: 3, awaiting: 0, scheduleIssues: 2 })
+    stubFetch({
+      '/api/runs/stats': () =>
+        jsonResponse({ success: true, data: { active: -1.9, awaiting: null, scheduleIssues: -3 } }),
+    })
+    expect(await fetchRunStats()).toEqual({ active: 0, awaiting: 0, scheduleIssues: 0 })
+    stubFetch({
+      '/api/runs/stats': () => jsonResponse({ success: true, data: { active: 1, awaiting: 0 } }),
+    })
+    expect(await fetchRunStats()).toEqual({ active: 1, awaiting: 0, scheduleIssues: 0 })
   })
 
   it('fetchRunCheckpoint：404 → null（不可续跑，不是错误）；成功归一；其它非 2xx 抛错', async () => {

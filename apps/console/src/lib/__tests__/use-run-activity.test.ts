@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
+import type { RunStats } from '@/lib/runs'
 import { act, renderHook } from '@testing-library/react'
 import type { ConsoleWsFrame } from '@dagents/contracts'
 import {
@@ -47,14 +48,14 @@ async function flush(): Promise<void> {
   await vi.advanceTimersByTimeAsync(0)
 }
 
-function makeStore(initial: { active: number; awaiting: number } = { active: 0, awaiting: 0 }) {
+function makeStore(initial: RunStats = { active: 0, awaiting: 0, scheduleIssues: 0 }) {
   let next = initial
   const fetchStats = vi.fn(async () => ({ ...next }))
   const store = createRunActivityStore({ fetchStats })
   return {
     store,
     fetchStats,
-    setNext: (v: { active: number; awaiting: number }) => {
+    setNext: (v: RunStats) => {
       next = v
     },
   }
@@ -62,12 +63,12 @@ function makeStore(initial: { active: number; awaiting: number } = { active: 0, 
 
 describe('createRunActivityStore — 轮询节拍与引用计数', () => {
   it('首个订阅者到达即拉一次，之后每 10s 一拍；最后一个离开即停', async () => {
-    const { store, fetchStats } = makeStore({ active: 2, awaiting: 1 })
+    const { store, fetchStats } = makeStore({ active: 2, awaiting: 1, scheduleIssues: 0 })
     const release = store.acquire()
     expect(fetchStats).toHaveBeenCalledTimes(1)
     await flush()
     expect(store.getSnapshot()).toEqual({
-      stats: { active: 2, awaiting: 1 },
+      stats: { active: 2, awaiting: 1, scheduleIssues: 0 },
       loaded: true,
       tick: 0,
     })
@@ -170,10 +171,10 @@ describe('createRunActivityStore — 通配帧防抖', () => {
 
 describe('createRunActivityStore — 水位刷新', () => {
   it('在途请求被复用：并发 refresh 只发一次', async () => {
-    let resolve: (v: { active: number; awaiting: number }) => void = () => {}
+    let resolve: (v: RunStats) => void = () => {}
     const fetchStats = vi.fn(
       () =>
-        new Promise<{ active: number; awaiting: number }>((r) => {
+        new Promise<RunStats>((r) => {
           resolve = r
         }),
     )
@@ -182,18 +183,18 @@ describe('createRunActivityStore — 水位刷新', () => {
     const p2 = store.refresh()
     expect(p1).toBe(p2)
     expect(fetchStats).toHaveBeenCalledTimes(1)
-    resolve({ active: 1, awaiting: 0 })
+    resolve({ active: 1, awaiting: 0, scheduleIssues: 0 })
     await p1
     expect(store.getSnapshot().stats.active).toBe(1)
     // 落地后下一次 refresh 是新请求
     void store.refresh()
     expect(fetchStats).toHaveBeenCalledTimes(2)
-    resolve({ active: 1, awaiting: 0 })
+    resolve({ active: 1, awaiting: 0, scheduleIssues: 0 })
     await flush()
   })
 
   it('数字没变不发布（快照引用稳定），变了才换新快照', async () => {
-    const { store, setNext } = makeStore({ active: 1, awaiting: 0 })
+    const { store, setNext } = makeStore({ active: 1, awaiting: 0, scheduleIssues: 0 })
     const release = store.acquire()
     await flush()
     const s1 = store.getSnapshot()
@@ -204,11 +205,11 @@ describe('createRunActivityStore — 水位刷新', () => {
     expect(store.getSnapshot()).toBe(s1)
     expect(listener).not.toHaveBeenCalled()
 
-    setNext({ active: 3, awaiting: 2 })
+    setNext({ active: 3, awaiting: 2, scheduleIssues: 0 })
     await store.refresh()
     const s2 = store.getSnapshot()
     expect(s2).not.toBe(s1)
-    expect(s2.stats).toEqual({ active: 3, awaiting: 2 })
+    expect(s2.stats).toEqual({ active: 3, awaiting: 2, scheduleIssues: 0 })
     expect(listener).toHaveBeenCalledTimes(1)
 
     unsub()
@@ -219,7 +220,7 @@ describe('createRunActivityStore — 水位刷新', () => {
     let fail = false
     const fetchStats = vi.fn(async () => {
       if (fail) throw new Error('gateway unavailable')
-      return { active: 4, awaiting: 0 }
+      return { active: 4, awaiting: 0, scheduleIssues: 0 }
     })
     const store = createRunActivityStore({ fetchStats })
     const release = store.acquire()
@@ -229,7 +230,7 @@ describe('createRunActivityStore — 水位刷新', () => {
     fail = true
     await expect(store.refresh()).resolves.toBeUndefined()
     expect(store.getSnapshot()).toEqual({
-      stats: { active: 4, awaiting: 0 },
+      stats: { active: 4, awaiting: 0, scheduleIssues: 0 },
       loaded: true,
       tick: 0,
     })
@@ -282,16 +283,19 @@ describe('useRunActivity（hook）', () => {
           })
         }
         statsCalls.push(url)
-        return new Response(JSON.stringify({ success: true, data: { active: 1, awaiting: 2 } }), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
+        return new Response(
+          JSON.stringify({ success: true, data: { active: 1, awaiting: 2, scheduleIssues: 0 } }),
+          {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          },
+        )
       }),
     )
     const a = renderHook(() => useRunActivity())
     const b = renderHook(() => useRunActivity())
     await vi.waitFor(() => expect(a.result.current.loaded).toBe(true))
-    expect(a.result.current.stats).toEqual({ active: 1, awaiting: 2 })
+    expect(a.result.current.stats).toEqual({ active: 1, awaiting: 2, scheduleIssues: 0 })
     expect(b.result.current.loaded).toBe(true)
     expect(statsCalls).toHaveLength(1)
 

@@ -24,13 +24,16 @@ import './canvas-trigger-buttons.css'
 export function CanvasTriggerButtons({
   flowId,
   flowName,
+  initialDialog = null,
 }: {
   flowId: string
   flowName: string
+  /** ?dialog=schedule|webhook：挂载即打开那个对话框（首页卡片「上次没起来」的深链）。 */
+  initialDialog?: 'schedule' | 'webhook' | null
 }): React.ReactElement {
   const { t } = useI18n()
-  const [scheduleOpen, setScheduleOpen] = useState(false)
-  const [webhookOpen, setWebhookOpen] = useState(false)
+  const [scheduleOpen, setScheduleOpen] = useState(initialDialog === 'schedule')
+  const [webhookOpen, setWebhookOpen] = useState(initialDialog === 'webhook')
   const [tick, setTick] = useState(0)
   const flags = useFlowTriggerIndicators(flowId, tick)
   const bump = useCallback((): void => setTick((n) => n + 1), [])

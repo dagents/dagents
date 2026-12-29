@@ -35,6 +35,19 @@ export interface FlowTriggerInfo {
   /** 启用调度里最早的游标；没有启用中的调度 = null。 */
   nextRunAt: string | null
   webhookEnabled: boolean
+  /**
+   * 启用中的调度最近一次「没起来」（起跑失败 / 花费已达上限被跳过）。null = 上次正常。
+   * 挑刺客户第 3 轮：预算超限、起跑失败此前只在画布的定时对话框里可见，首页毫无痕迹。
+   */
+  scheduleIssue: FlowScheduleIssue | null
+}
+
+export interface FlowScheduleIssue {
+  status: 'failed' | 'skipped_budget'
+  /** 网关记下的原因（可能是中文原文）；没有 = null。 */
+  error: string | null
+  /** 那次触发的时间（ISO）；没有 = null。 */
+  at: string | null
 }
 
 function asRecord(raw: unknown): Record<string, unknown> {
@@ -69,7 +82,28 @@ export function normalizeTriggerInfo(raw: unknown): FlowTriggerInfo {
     scheduleTimezone: nonEmptyString(r.scheduleTimezone),
     nextRunAt: isoOrNull(r.nextRunAt),
     webhookEnabled: r.webhookEnabled === true,
+    scheduleIssue: normalizeScheduleIssue(r),
   }
+}
+
+function normalizeScheduleIssue(r: Record<string, unknown>): FlowScheduleIssue | null {
+  const status = r.scheduleLastStatus
+  if (status !== 'failed' && status !== 'skipped_budget') return null
+  return { status, error: nonEmptyString(r.scheduleLastError), at: isoOrNull(r.scheduleLastRunAt) }
+}
+
+/** 「上次没起来」的说法：标签一句 + 悬停说明（预算的那种给本地化人话，起跑失败给网关原文）。 */
+export function scheduleIssueText(
+  issue: FlowScheduleIssue,
+  t: TFn,
+): { label: string; title: string } {
+  if (issue.status === 'skipped_budget') {
+    return {
+      label: t('上次没起来 · 花费已达上限'),
+      title: t('上一次定时触发被花费上限拦下了，没有起跑；上限在「设置 → 用量与成本」里调整'),
+    }
+  }
+  return { label: t('上次起跑失败'), title: issue.error ?? t('上一次定时触发没能起跑') }
 }
 
 /** 有没有任何值得说的触发源（都没有就不渲染那一组标签）。 */

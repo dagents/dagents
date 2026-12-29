@@ -668,3 +668,11 @@ table.data.runs-table tbody td.runs-detail-cell {
     flex-wrap: wrap;
   }
 }
+
+/* 页头的「N 条定时上次没起来」水位（挑刺客户第 3 轮）：琥珀色、点回首页看卡片标签 */
+.runs-head-meta .runs-watermark-issue {
+  font-size: var(--text-xs);
+  color: var(--warn, #b45309);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

@@ -13,6 +13,7 @@ import {
   nextRunWhenLabel,
   normalizeLatestOutput,
   normalizeTriggerInfo,
+  scheduleIssueText,
   scheduleTitle,
 } from '@/lib/flow-card-result'
 
@@ -63,6 +64,7 @@ describe('§1 边界归一', () => {
       scheduleTimezone: null,
       nextRunAt: null,
       webhookEnabled: false,
+      scheduleIssue: null,
     })
     expect(
       normalizeTriggerInfo({ scheduleCount: 'abc', scheduleName: '', webhookEnabled: 'yes' }),
@@ -83,6 +85,29 @@ describe('§1 边界归一', () => {
       scheduleTimezone: 'Asia/Shanghai',
       nextRunAt: '2026-12-28T00:00:00.000Z',
       webhookEnabled: true,
+      scheduleIssue: null,
+    })
+  })
+
+  it('上次没起来：failed / skipped_budget 归一成 issue；其它状态与坏值 = null；文案按状态出', () => {
+    const issue = normalizeTriggerInfo({
+      scheduleLastStatus: 'skipped_budget',
+      scheduleLastError: '已达今日花费上限',
+      scheduleLastRunAt: '2026-12-29T01:00:00.000Z',
+    }).scheduleIssue
+    expect(issue).toEqual({
+      status: 'skipped_budget',
+      error: '已达今日花费上限',
+      at: '2026-12-29T01:00:00.000Z',
+    })
+    expect(normalizeTriggerInfo({ scheduleLastStatus: 'started' }).scheduleIssue).toBeNull()
+    expect(normalizeTriggerInfo({ scheduleLastStatus: 'skipped_overlap' }).scheduleIssue).toBeNull()
+    expect(normalizeTriggerInfo({ scheduleLastStatus: 42 }).scheduleIssue).toBeNull()
+    const t = (k: string) => k
+    expect(scheduleIssueText(issue!, t).label).toBe('上次没起来 · 花费已达上限')
+    expect(scheduleIssueText({ status: 'failed', error: 'boom', at: null }, t)).toEqual({
+      label: '上次起跑失败',
+      title: 'boom',
     })
   })
 

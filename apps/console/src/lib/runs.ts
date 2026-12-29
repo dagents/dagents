@@ -97,6 +97,8 @@ export interface RunStats {
   active: number
   /** awaiting_input。 */
   awaiting: number
+  /** 启用中、上次没起来（失败 / 花费超限）的调度数（旧网关不带 = 0）。 */
+  scheduleIssues: number
 }
 
 // ── 状态分组 ───────────────────────────────────────────────────────────────
@@ -534,6 +536,7 @@ export async function fetchRunStats(signal?: AbortSignal): Promise<RunStats> {
   return {
     active: Math.max(0, Math.trunc(data?.active ?? 0)),
     awaiting: Math.max(0, Math.trunc(data?.awaiting ?? 0)),
+    scheduleIssues: Math.max(0, Math.trunc(data?.scheduleIssues ?? 0)),
   }
 }
 

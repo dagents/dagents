@@ -792,6 +792,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                   {/* 上次产出 + 下次触发（2026-12-26 首页以结果为中心）。卡头的
                       兄弟：预览是链接，不能嵌在 role="button" 的卡头里。 */}
                   <FlowCardResult
+                    flowId={f.id}
                     output={runSummaries[f.id]?.latestOutput ?? null}
                     triggers={runSummaries[f.id]?.triggers ?? null}
                   />
