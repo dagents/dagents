@@ -206,17 +206,20 @@ test.describe('全局运行页 /runs（RN）', () => {
     expect(iAwait).toBeLessThan(iRun)
     expect(iRun).toBeLessThan(iDone)
 
-    // 流程名与「打开」都指向画布旁观；点进去结果面板自动打开
+    // 流程名与「打开」都指向运行现场页（2026-12-29 挑刺客户第 3 轮：此前全落画布旁观，
+    // 专门为看结果建的现场页只有首页一条路）；现场页上「查看是怎么做的」是回画布的票
     const done = seeded['completed:canvas']!
     await expect(rowOf(page, done).getByRole('link', { name: FLOW_NAME })).toHaveAttribute(
       'href',
-      new RegExp(`/workflows/${flowId}/canvas\\?run=${done}$`),
+      `/runs/${done}`,
     )
     await rowOf(page, done).getByRole('link', { name: '打开' }).click()
-    await expect(page).toHaveURL(new RegExp(`/workflows/${flowId}/canvas\\?run=${done}`), {
-      timeout: 30_000,
-    })
-    await expect(page.locator('.canvas-results-panel')).toBeVisible({ timeout: 30_000 })
+    await expect(page).toHaveURL(new RegExp(`/runs/${done}$`), { timeout: 30_000 })
+    await expect(page.getByTestId('run-detail')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      `/workflows/${flowId}/canvas?run=${done}`,
+    )
   })
 
   test('RN-02: status-group and source filters narrow the rows and reach /api/runs as query params', async ({

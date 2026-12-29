@@ -63,7 +63,7 @@ import {
   type SchedulePreset,
   type Weekday,
 } from '@/lib/schedule-presets'
-import { runCanvasHref } from '@/lib/runs'
+import { runPageHref } from '@/lib/runs'
 import './schedule-dialog.css'
 
 /** cron 预览的防抖窗口。 */
@@ -295,10 +295,7 @@ function ScheduleDialogBody({
                                 <span className="sched-last-note">{t(lastNote)}</span>
                               ) : null}
                               {s.lastRunId ? (
-                                <Link
-                                  className="sched-last-run"
-                                  href={runCanvasHref(flowId, s.lastRunId)}
-                                >
+                                <Link className="sched-last-run" href={runPageHref(s.lastRunId)}>
                                   {t('查看运行')}
                                 </Link>
                               ) : null}

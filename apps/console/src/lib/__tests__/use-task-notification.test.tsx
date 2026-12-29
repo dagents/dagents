@@ -11,13 +11,10 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import {
-  canvasRunHref,
-  resetFlowNameCacheForTests,
-  useTaskNotification,
-} from '@/lib/use-task-notification'
+import { resetFlowNameCacheForTests, useTaskNotification } from '@/lib/use-task-notification'
 import { resetRunNotifyClaimForTests, sharedRunNotifyClaim } from '@/lib/run-notify-claim'
 import { playSuccessSound, playErrorSound } from '@/lib/notification-sound'
+import { runPageHref } from '@/lib/runs'
 import { ToastProvider } from '@/components/toast'
 import { I18nProvider } from '@/i18n'
 
@@ -254,17 +251,10 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
 // Chat 会话面退役前，桌面通知的点击回落到 /chats/:id（run 分支甚至把
 // flowId 当 chatId 用 → 必 404）。现在 run 的唯一家是画布旁观，点击落点
 // 必须与 flows-view / flow-runs-panel 构造的「画布旁观」链接同形。
-describe('canvasRunHref —— run 通知的点击落点 = 画布旁观链接', () => {
-  it('flowId + runId → /workflows/:flowId/canvas?run=:runId', () => {
-    expect(canvasRunHref('flow-1', 'run-1')).toBe('/workflows/flow-1/canvas?run=run-1')
-  })
-
-  it('无 flowId → null（只聚焦标签页，不跳转）', () => {
-    expect(canvasRunHref(undefined, 'run-1')).toBeNull()
-    expect(canvasRunHref('', 'run-1')).toBeNull()
-  })
-
-  it('id 内的特殊字符被转义，不破坏 href 结构', () => {
-    expect(canvasRunHref('a/b', 'r 1')).toBe('/workflows/a%2Fb/canvas?run=r%201')
+describe('run 通知的点击落点 = 运行现场页（挑刺客户第 3 轮：此前落画布旁观）', () => {
+  it('桌面通知的 href 是 /runs/:runId（终态与等待输入都一样）', () => {
+    // 见上面各用例对 showDesktop 第三参的断言；这里只钉住单源函数本身
+    expect(runPageHref('run-1')).toBe('/runs/run-1')
+    expect(runPageHref('r 1')).toBe('/runs/r%201')
   })
 })

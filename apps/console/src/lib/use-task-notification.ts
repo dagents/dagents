@@ -71,6 +71,8 @@ const DEFAULT_SETTINGS: NotificationSettings = {
 }
 
 /** Read the settings object from localStorage, merged over defaults. */
+import { runPageHref } from './runs'
+
 export function readNotificationSettings(): NotificationSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY)
@@ -94,15 +96,6 @@ export function writeNotificationSettings(s: NotificationSettings): void {
   }
 }
 
-/**
- * Where a finished run lives: the canvas watch view (`?run=` observer). Same
- * href shape flows-view (`router.push`) and flow-runs-panel (「画布旁观」link)
- * build. `null` when the frame carries no flowId — nothing to route to.
- */
-export function canvasRunHref(flowId: string | undefined, runId: string): string | null {
-  if (!flowId) return null
-  return `/workflows/${encodeURIComponent(flowId)}/canvas?run=${encodeURIComponent(runId)}`
-}
 
 /* ── 通知正文里的流程名（2026-12-28 产品走查）────────────────────────────
  * 「运行 a1b2c3d4 已完成」没人知道是哪个流程跑完了——正文写流程名：「周报生成 已完成」。
@@ -307,7 +300,7 @@ export function useTaskNotification(): UseTaskNotificationResult {
               t('⏸ 工作流等待输入'),
               text,
               'dagents-task-awaiting',
-              canvasRunHref(frame.flowId, frame.runId),
+              runPageHref(frame.runId),
             )
           }
           toast.warning(text, 8000)
@@ -355,7 +348,7 @@ export function useTaskNotification(): UseTaskNotificationResult {
       }
       const showDone = (text: string): void => {
         if (settings.desktopEnabled) {
-          showDesktop(title, text, 'dagents-task-done', canvasRunHref(frame.flowId, frame.runId))
+          showDesktop(title, text, 'dagents-task-done', runPageHref(frame.runId))
         }
         if (ok) toast.success(text, { duration: 5000 })
         else toast.error(text, 6000)

@@ -234,9 +234,10 @@ describe('RunsView — §1 行渲染', () => {
     )
 
     const ok = row('r-ok')
+    // 行的流程名与「打开」都落运行现场页（挑刺客户第 3 轮：此前全落画布旁观）
     expect(within(ok).getByRole('link', { name: 'Beta flow' })).toHaveAttribute(
       'href',
-      `/workflows/${F2}/canvas?run=r-ok`,
+      '/runs/r-ok',
     )
     expect(ok.querySelector('[data-source="schedule"]')).toHaveTextContent('定时')
 
@@ -358,7 +359,7 @@ describe('RunsView — §3 行内动作', () => {
     const running = row('r-run')
     expect(within(running).getByRole('link', { name: '打开' })).toHaveAttribute(
       'href',
-      `/workflows/${F1}/canvas?run=r-run`,
+      '/runs/r-run',
     )
     expect(within(running).queryByRole('button', { name: '重跑' })).not.toBeInTheDocument()
     await user.click(within(running).getByRole('button', { name: '取消' }))
@@ -373,7 +374,7 @@ describe('RunsView — §3 行内动作', () => {
     const wait = row('r-wait')
     expect(within(wait).getByRole('link', { name: '去应答' })).toHaveAttribute(
       'href',
-      `/workflows/${F1}/canvas?run=r-wait`,
+      '/runs/r-wait',
     )
     expect(within(wait).queryByRole('link', { name: '打开' })).not.toBeInTheDocument()
   })
@@ -399,9 +400,7 @@ describe('RunsView — §3 行内动作', () => {
     expect(within(row('r-budget')).queryByRole('button', { name: '续跑' })).not.toBeInTheDocument()
 
     await user.click(within(row('r-fail')).getByRole('button', { name: '续跑' }))
-    await waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith(`/workflows/${F1}/canvas?run=new-resume`),
-    )
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/runs/new-resume'))
     const resume = calls.find((c) => c.url.pathname === '/api/workflows/runs/r-fail/resume')
     expect(resume?.method).toBe('POST')
   })
@@ -437,9 +436,7 @@ describe('RunsView — §3 行内动作', () => {
       expect(calls.filter((c) => c.url.pathname.endsWith('/checkpoint'))).toHaveLength(7)
     })
     await user.click(within(row('r-ok')).getByRole('button', { name: '重跑' }))
-    await waitFor(() =>
-      expect(mocks.push).toHaveBeenCalledWith(`/workflows/${F2}/canvas?run=new-rerun`),
-    )
+    await waitFor(() => expect(mocks.push).toHaveBeenCalledWith('/runs/new-rerun'))
     const rerun = calls.find((c) => c.url.pathname === `/api/workflows/${F2}/run`)
     expect(rerun?.url.search).toBe('?async=1')
     expect(rerun?.method).toBe('POST')

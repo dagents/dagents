@@ -21,7 +21,9 @@
  * 不截掉刚加载的页。
  *
  * 行内动作（全部走既有 BFF 路由，不新增端点）：
- *   打开 / 去应答 = 画布旁观（`?run=`，挂起态在那里应答）；续跑 = checkpoint
+ *   打开 / 去应答 = 运行现场页 `/runs/:runId`（终稿 / 产出清单 / 应答框都在那里，
+ *   画布旁观是现场页上「查看是怎么做的」的票——挑刺客户第 3 轮：此前四个入口全落
+ *   画布，专门为看结果建的现场页只有首页一条路）；续跑 = checkpoint
  *   为 resumable 才出现（对候选行逐个 GET /checkpoint 探测）→ POST resume →
  *   跳新 run；重跑 = 暖缓存重跑（`warmFromRunId`）→ 跳新 run；取消 = POST cancel。
  *
@@ -64,7 +66,7 @@ import {
   isSettledRun,
   rerunRunWarm,
   resumeRun,
-  runCanvasHref,
+  runPageHref,
   runCostLabel,
   runSourceLabel,
   runStatusLabel,
@@ -365,8 +367,8 @@ export function RunsView(): React.ReactElement {
 
   // ── 行内动作 ──
   const openRun = useCallback(
-    (flowId: string, runId: string): void => {
-      router.push(runCanvasHref(flowId, runId))
+    (runId: string): void => {
+      router.push(runPageHref(runId))
     },
     [router],
   )
@@ -397,7 +399,7 @@ export function RunsView(): React.ReactElement {
       try {
         const newRunId = await resumeRun(run.runId)
         toast.info(t('已从断点继续'), 4000)
-        openRun(run.flowId, newRunId)
+        openRun(newRunId)
       } catch (err: unknown) {
         // 断点已被消费 / 失效：撤掉入口（不再重复探测），如实回执
         setResumable((prev) => {
@@ -427,7 +429,7 @@ export function RunsView(): React.ReactElement {
           directoryId: run.directoryId,
           warmFromRunId: run.runId,
         })
-        openRun(run.flowId, newRunId)
+        openRun(newRunId)
       } catch (err: unknown) {
         toast.error(
           t('重跑失败：{reason}', { reason: gatewayErrorText(err, t) || t('未知错误') }),
@@ -726,7 +728,7 @@ export function RunsView(): React.ReactElement {
                     const label = runStatusLabel(run.status, run.stopReason)
                     const sourceLabel = runSourceLabel(run.source)
                     const flowGone = !run.flowName
-                    const href = runCanvasHref(run.flowId, run.runId)
+                    const href = runPageHref(run.runId)
                     const timeStr = runTime(run)
                     const isResumed = run.source === 'resume' || run.source === 'answer'
                     // 暖缓存谱系（R2.5）：source 仍是 canvas/chat，谱系指向被重跑 run
