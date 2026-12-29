@@ -139,6 +139,48 @@ All notable changes to Dagents are documented here. The format follows
   - **叫法统一为「工作流」**：中文界面里的英文 Flow / flow（「27 个 flow」「新建 Flow」「删除此 Flow」…）
     全部换成工作流，英文界面的 flow 统一为 workflow；「流程」与「工作流」在中文里同义、保留。
 
+- **挑刺客户评审 · 第 3 轮（2026-12-29，无人值守主轴：定时 / Webhook / 挂起 / 取消 / 失败）** — 同一视角
+  第三轮，8 条意见逐条处理，外加复核时自己撞见的 2 条：
+  - **挂起等输入的运行可以取消了**（P1）：此前「取消」回「没有可取消的执行」（挂起时引擎已返回、句柄
+    已注销）、「删除」回「仍在进行」、「清除孤儿记录」也不收它——三路全堵，只能等 24 小时应答窗超时。
+    现在取消对「库里 awaiting、本进程没有句柄」的运行直接收敛：run → `stopped`（`stop_reason=user`）、
+    checkpoint → `resumable`（还能「从这里继续」）、挂起的 span → `stopped`，并发完成通知；再取消一次
+    如实回 409 `no_active_execution`；孤儿清理把这类记录算进去。真机：运行页「停止」→ toast
+    「已请求停止」+ 通知「已停止」，行内出现「续跑 / 重跑」。
+  - **应答窗有截止时间，超时不再被误诊**：挂起面板右侧显示「应答窗将于 12/30 18:49 关闭，过期自动结束」
+    （checkpoint 载荷新增 `deadlineAt`）；「应答窗口超时」此前被人话层归到「等模型响应超时」、教用户去
+    换模型查网络——新增 `awaiting-timeout` 一类（在超时规则之前判），说明是没人应答、怎么办。
+  - **定时「上次没起来」在两个日常面上可见**：调度被花费上限拦下（`skipped_budget`）或起跑失败
+    （`failed`）此前只有打开那个流程的定时对话框才看得到。首页卡片的触发源标签行多一枚琥珀色
+    「上次没起来 · 花费已达上限 / 上次起跑失败」（悬停说明处置），点它**深链到画布并直接打开定时
+    对话框**（`/workflows/:id/canvas?dialog=schedule`）；全局运行页的水位区多一条「N 条定时上次没起来」
+    （`/runs/stats` 新增 `scheduleIssues`）。摘要接口每行补 `scheduleLastStatus / Error / RunAt`。
+  - **cron / 时区报错是人话，中英各一份**：此前对话框直出 croner 的三层英文异常（`CronDate: Failed to
+    convert date to timezone 'Mars/Olympus'. … Original error: …`），API 还把坏时区标成「cron 表达式非法」。
+    网关 `validateCron` 先验时区再验表达式，按 croner 的真实报错归到 8 种 `reason`（段数 / 字段越界 /
+    认不了的字符 / 空段 / 范围反了 / 步长写法 / 不支持的写法 / 认不出），预览回包与 400 信封都带
+    `code + reason + params`；控制台 `cronIssueText` 按它出本地化文案（「分钟字段超出范围（允许 0–59）」
+    「第 6 段「foo」有认不了的字符」「时区名不认识：「Mars/Olympus」——要填 IANA 名称…」），库的英文原文
+    只进悬停；旧网关（没有 code）原样给 `error`。本地的空 / 超长 / 输入过大三条快速校验也走 i18n。
+  - **网关拒绝信封的人话层**（`lib/gateway-error-explain.ts`）：网关给用户看的说明只有中文，EN 界面里
+    「已达今日花费上限…」是外语。信封带机器 `code`（`budget_exceeded` / `run_in_flight` /
+    `no_active_execution` / `rate_limited` / `payload_too_large`），控制台按 code + 读数出本地化文案
+    （402 用窗口读数拼出「上限 $X，已花 $Y，到 HH:MM 自动恢复；上限在设置里调整」），原文降为技术细节；
+    运行页的取消 / 续跑 / 重跑 / 删除、现场页停止、应答提交、起跑失败提示、意见重跑共用。
+  - **站外入口契约对称**：Webhook 429 补 `code: rate_limited`（与 402 对称），413 补 `payload_too_large`，
+    运行门拒绝原样透传 code；**调用约定常驻**——已配置态的 Webhook 对话框此前只剩一句「地址已在配置
+    时显示过」，现在幂等 / 限流说明与不含真 token 的 curl 示例（`<token>` 占位）常驻，token 仍只显示一次。
+  - **用户自己停止的运行不再显示成报错**：运行列表「错误」列对 `stopped + stop_reason=user` 显示
+    「已按你的要求停止」，不再摆引擎内部串 `custom function cancelled`。
+  - **四个入口落到运行现场页**：运行页的流程名 / 「打开」、续跑 / 重跑后的跳转、通知点击（桌面通知与
+    应用内）、定时对话框的「查看运行」此前全去画布旁观——现在都去 `/runs/:runId`（终稿 / 产出 /
+    应答在那儿）；「在画布中打开」仍留作显式入口。
+  - **复核时自己撞见的**：①「定时 / Webhook」两个对话框挂在画布顶栏按钮组里——按钮组在 ≤768px 带
+    `overflow` + `mask-image`（横向滚动 + 右缘渐隐），fixed 定位的对话框被裁成标题下的一条再被渐隐
+    盖掉，**手机上根本打不开**；桌面端还继承按钮的 `nowrap`，整段说明不折行被右缘裁掉。两个对话框
+    改为 portal 到 body。②croner 对星期字段的报错有 `day of week / dayOfWeek / weekday` 三种拼法，
+    第一版归类漏了后两种（会落到通用句）。
+
 ### Fixed
 
 - 历史运行的「查看过程」终端每段都是「（无产出）」（2026-12-28）：journal 回放只带结构帧、不带产出，

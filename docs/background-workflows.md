@@ -47,6 +47,20 @@
 交付策略），实时预览未来 5 次触发时刻；每条显示下次触发、上次结果（已起跑 / 补跑 /
 已跳过 / 预算已超未起跑 / 起跑失败，带原因），可停用、编辑、删除。
 
+**写错了看到的是人话（2026-12-29，挑刺客户第 3 轮）**：此前表达式 / 时区不合法时对话框直出
+croner 的英文异常（还是三层 `Original error` 嵌套的）。现在网关先验时区、再验表达式，按 croner
+的真实报错归到八种 `reason`，回包带 `code + reason + params`，控制台 `cronIssueText` 据此出中英文案：
+「时区名不认识：「Mars/Olympus」——要填 IANA 名称（如 Asia/Shanghai），留空 = 网关本地时区」
+「分钟字段超出范围（允许 0–59）」「第 6 段「foo」有认不了的字符」「表达式要正好 5 段……现在是 2 段」
+「有一段是空的——多半是结尾多了逗号或空格」……；库的英文原文只进悬停。旧网关（回包没有 code）
+原样显示 `error`。
+
+**「上次没起来」不用进对话框找**：调度上次被花费上限拦下（`skipped_budget`）或起跑失败
+（`failed`）时，首页卡片多一枚琥珀标签「上次没起来 · 花费已达上限 / 上次起跑失败」（悬停说明
+处置），点它深链到画布并直接打开这个对话框（`/workflows/:id/canvas?dialog=schedule`）；全局运行页
+水位区多一条「N 条定时上次没起来」（`/runs/stats` 的 `scheduleIssues`）。正常起跑 / 跳过的调度
+不亮。
+
 **cron 可以不手写（2026-12-26 产品走查）**：对话框的「重复方式」提供每天（时间）/ 每周
 （星期多选 + 时间）/ 每隔 N（分钟 / 小时）/ 自定义四种。它是 cron 表达式的**派生视图**，
 不是第二份状态（`apps/console/src/lib/schedule-presets.ts` 的纯函数互转）：点切换钮或改控件
@@ -87,7 +101,8 @@
 - **停用**：`enabled=false` 时游标置 null，tick 读不到。
 - **改 cron / 输入 / 目录**：游标一律按新定义重算。
 - **起跑被拒**：并发满（429）、结构非法（422）、流程已删（404）——记 `failed` +
-  `last_error`，不重试不排队；下一个 cron 时刻自然再来。
+  `last_error`，不重试不排队；下一个 cron 时刻自然再来。`failed` / `skipped_budget` 的调度
+  计入「上次没起来」（首页卡片标签 + 运行页水位，见上）。
 - **迟到的边界**：tick 间隔内的正常抖动（≤30s）照常起跑；cron 频率高于 tick 间隔
   （如 `* * * * *` 每分钟）时最多晚一个 tick。
 
@@ -97,27 +112,38 @@
 |---|---|---|
 | GET | `/workflows/:id/schedules` | 该流程的调度清单（含停用） |
 | POST | `/workflows/:id/schedules` | 新建 → 201；body `{ cron, name?, timezone?, input?, directoryId?, enabled?, catchUp?, overlap? }` |
-| POST | `/schedules/preview` | `{ cron, timezone? }` → `{ valid, next: ISO[], error }` |
+| POST | `/schedules/preview` | `{ cron, timezone? }` → `{ valid, next: ISO[], error, code?, reason?, params?, detail? }`（不合法是 200 + `valid:false`，不是错误） |
 | PATCH | `/schedules/:id` | 任一 `{ cron, name, timezone, input, directoryId, enabled, catchUp, overlap }` |
 | DELETE | `/schedules/:id` | |
 
 调度对象：`{ id, flowId, name, cron, timezone, input, directoryId, enabled, catchUp, overlap,
 nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`。
 `catchUp` ∈ `skip | run_once`，`overlap` ∈ `skip | allow`（迁移 `1720000113000`，存量行
-取缺省）。`lastStatus` 五值：`started`（准点起跑）/ `catch_up`（补跑）/ `skipped`
-（停机期间错过、不补跑）/ `skipped_overlap`（上一轮仍在进行、跳过）/ `failed`（起跑被
-拒或异常）；没起跑的触发保留上一次真正起跑的 `lastRunId`。
+取缺省）。`lastStatus` 六值：`started`（准点起跑）/ `catch_up`（补跑）/ `skipped`
+（停机期间错过、不补跑）/ `skipped_overlap`（上一轮仍在进行、跳过）/ `skipped_budget`
+（花费上限已到、跳过）/ `failed`（起跑被拒或异常）；没起跑的触发保留上一次真正起跑的 `lastRunId`。
 
-约束：cron 走 `croner` 推算校验（非法 400，带原因）；`timezone` 为 IANA 名称，空串 =
+约束：cron 走 `croner` 推算校验（非法 400）；`timezone` 为 IANA 名称，空串 =
 网关本地时区（非法 400，而不是静默回落本地）；运行输入任意 JSON，≤16000 字符；每流程
 ≤20 条。「该表达式不会触发」也是 400。`nextRunAt` 只由服务端计算，客户端不可写。
+
+校验失败的信封（预览回包与新建 / 更新的 400 同形）：`code` ∈ `invalid_timezone` /
+`invalid_cron` / `never_triggers`；`invalid_cron` 再分 `reason`（`parts_count` / `field_range` /
+`illegal_chars` / `empty_entry` / `range_order` / `bad_step` / `unsupported_syntax` /
+`unparseable`）+ `params`（如 `{ field: 'minute' }`、`{ index: 6, text: 'foo' }`、
+`{ count: 2 }`）；`error` / 400 的 `detail` 是中文人话（日志与旧控制台用），`detail`（预览）是
+croner 的英文原文。单源 `lib/cron-schedule.ts` 的 `validateCron`——croner 的 entry 序号按
+「补了秒位的数组」数（五段表达式的第 1 段是 entry 1），星期的报错有三种拼法，归类都认。
 
 ## Webhook 触发（`flow_webhooks`）
 
 ### 用户视角
 画布工具栏「Webhook」：开启后得到一个 URL（token 只在创建/轮换那一刻显示一次，请立即
 复制），外部系统 `POST` 这个 URL 就能起跑。可选绑定项目目录（钩子触发的运行在该目录
-执行）。可停用、轮换 token（旧的立即失效）、删除。
+执行）。可停用、轮换 token（旧的立即失效）、删除。**调用约定常驻**（2026-12-29）：已配置态
+再打开对话框，幂等（`Idempotency-Key`）/ 限流（每分钟 30 次，429 + `Retry-After`）说明与
+请求体映射、以及一份 `<token>` 占位的 curl 示例都在——此前这些只在「创建那一刻」的揭示面板里
+出现，事后想查幂等怎么用只能翻文档；token 本身仍只显示一次。
 
 ### 语义
 - **token 即凭证**：32 字节随机（base64url，43 字符）。库内只存 sha-256；入站查询走
@@ -128,9 +154,10 @@ nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`�
   输入；否则请求体原文（字符串）整体作为运行输入。`{{$start.input}}` 这类模板变量拿
   到的永远是字符串。
 - **调用方不能指定运行目录**——只取钩子里配置的目录。
-- **请求体上限 64KB**（413）。
-- **起跑**：`202 { runId }`；运行门的裁决原样透传（404 / 422 / 429）。没有重试、没有
-  排队——并发满时调用方拿到 429，由调用方决定是否重试。
+- **请求体上限 64KB**（413，`code: payload_too_large`）。
+- **起跑**：`202 { runId }`；运行门的裁决原样透传（404 / 422 / 429 / 402，信封带运行门
+  自己的 `code`，如 `budget_exceeded` / `run_in_flight`）。没有重试、没有排队——并发满时
+  调用方拿到 429，由调用方决定是否重试。
 - **重复投递只起跑一次**（案例盈利轮 R6，`lib/webhook-guard.ts`）：外部系统的投递是
   at-least-once，每次重复都是一轮完整的 CLI 运行。请求带投递标识——通用的
   `Idempotency-Key`，或 GitHub / GitLab 重试时带的 `X-GitHub-Delivery` /
@@ -138,7 +165,7 @@ nextRunAt, lastRunAt, lastRunId, lastStatus, lastError, createdAt, updatedAt }`�
   `replayed: true`，不再起跑；并发到达的同一个投递汇到同一次起跑。起跑被运行门拒绝
   不留幂等痕迹，发送方的下一次重试是一次真正的重试。没有标识的请求各起各的。
 - **每个钩子每分钟至多 N 次起跑**（`DAGENTS_WEBHOOK_RATE_PER_MINUTE`，默认 30，0 =
-  关闭）：超出 → 429 + `Retry-After`。失控的发送方（或泄漏的地址）烧不掉整晚 CLI
+  关闭）：超出 → 429 + `Retry-After` + `code: rate_limited`（与 402 对称，集成方按 code 分支）。失控的发送方（或泄漏的地址）烧不掉整晚 CLI
   预算；被幂等挡下的回放不占额度。
 
 ### API（`/api/v1`）
@@ -181,8 +208,8 @@ offset, hasMore }`（`data` 是数组——流程卡片的历史面板 `FlowRuns
 - 行里带 `stopReason`（user / interrupted / superseded / model / provider），运行页据此
   区分「用户取消」与「网关重启中断」。
 
-`GET /api/v1/runs/stats` → `{ active, awaiting }`（运行中+排队、待输入；口径同正式历史，
-排除试运行）。侧栏角标用它。
+`GET /api/v1/runs/stats` → `{ active, awaiting, scheduleIssues }`（运行中+排队、待输入；
+口径同正式历史，排除试运行；`scheduleIssues` = 上次没起来的定时数，读失败按 0）。侧栏角标用它。
 
 ### 实时
 控制台的 `lib/use-run-activity.ts` 是页面级单例 store：第一个订阅者启动一个 10s 的 `/runs/stats`
@@ -197,8 +224,17 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
 网关优雅停机前先发一帧 `gateway-shutdown`，客户端据此立即重连。
 
 ### 行内动作
-打开（画布旁观 `?run=`）/ 去应答（挂起时）/ 续跑（checkpoint 可续时）/ 重跑（暖缓存
-`warmFromRunId`）/ 取消。全部复用既有端点，运行页不引入新的运行控制面。
+打开（**运行现场页 `/runs/:runId`**，2026-12-29 起不再是画布旁观——流程名链接、续跑 /
+重跑后的跳转、通知点击、定时对话框的「查看运行」同样落现场页；「在画布中打开」留作显式入口）/
+去应答（挂起时，同页原地续跑）/ 续跑（checkpoint 可续时）/ 重跑（暖缓存 `warmFromRunId`）/
+取消。全部复用既有端点，运行页不引入新的运行控制面。
+
+**取消对挂起等输入的运行也成立**（2026-12-29）：挂起时引擎已返回、执行句柄已注销，此前取消回
+「没有可取消的执行」、删除回「仍在进行」、清除孤儿也不收——只能等 24 小时应答窗超时。现在
+`POST /runs/:runId/cancel` 发现「库里 `awaiting_input` 且本进程没有句柄」就直接收敛：run →
+`stopped`（`stop_reason=user`）、checkpoint → `resumable`（还能续跑）、挂起的 span → stopped，
+并发完成通知；回包 `{ status: 'cancelled', settled: true, kind: 'detached-awaiting' }`。再取消
+一次 409 `no_active_execution`。
 「续跑」入口的判据是行上的 `hasResumableCheckpoint`（网关 `EXISTS(run_checkpoints … resumable)`，
 2026-12-28）：有就是有、没有就不探——此前每个失败 / 中止行都要打一次 `GET /checkpoint`，
 没有断点的全是 404。旧网关不带这个字段时才退回逐行探测。
@@ -213,7 +249,8 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   同一处；单段超 6 万字截断并标注，清单超 200 项截断并标注）；展开时按需取、取过即缓存
   （已收尾的运行产出不会变）。在途 / 待输入的行没有展开钮。
 - **删除运行记录**：已收尾的行有「删除」；页首「清除已删除流程的记录（n）」清掉流程已不在的
-  孤儿行。网关 `DELETE /api/v1/runs/:runId`（在途 / 待输入 409）与 `DELETE /api/v1/runs/orphans`；
+  孤儿行（含 `awaiting_input` 的孤儿——流程都没了，没人能应答）。网关 `DELETE /api/v1/runs/:runId`
+  （在途 / 待输入 409 `run_in_flight`）与 `DELETE /api/v1/runs/orphans`；
   删流程时可勾选「同时删除它的运行记录」（`DELETE /workflows/:id?deleteRuns=1`，缺省勾上，
   在途的留下并如实报数）。**只删执行轨迹**（runs / spans / journal / checkpoints / dispatch），
   `usage_events` 与 `audit_log` 永不删——成本历史不因删记录而改写；删序单源
@@ -229,7 +266,9 @@ run 的 `run-updated` 帧。帧不再只在终态发：起跑（`running`）与�
   这里仍是上一次的产出——两件事不互相冒充。
 - **下次什么时候自己跑**：「定时 · 下次 今天 09:00」（按调度自己的时区算日历；多个调度
   带总数；游标已到说「已到点，等调度器起跑」）与「Webhook」两个标签，悬停带调度名 /
-  cron / 时区。停用的调度不算。
+  cron / 时区。停用的调度不算。调度上次**没起来**（`failed` / `skipped_budget`）时多一枚琥珀
+  标签「上次没起来 · 花费已达上限 / 上次起跑失败」，点它深链打开那个流程的定时对话框
+  （`scheduleLastStatus / Error / RunAt`，2026-12-29）。
 
 数据在 `POST /api/v1/runs/summary` 每行（`latestOutputRunId` / `latestOutputAt` /
 `latestOutputPreview` + `scheduleCount` / `scheduleName` / `scheduleCron` /
@@ -346,6 +385,11 @@ export function verify(req, rawBody) {
 每分钟扫一次到期挂起，逐个收敛为 failed（挂起节点的 span 标注「应答窗口超时…」，运行页的「错误」
 列因此有解释）→ 完成通知 → 站外事件。
 
+界面把窗口说出来（2026-12-29）：挂起时 checkpoint 载荷带 `deadlineAt`，现场页的挂起面板右侧显示
+「应答窗将于 12/30 18:49 关闭，过期自动结束」；收敛后的失败在人话层里是单独一类「应答窗口超时，
+运行按失败收尾——没人应答，不是模型或网络的问题」（`awaiting-timeout`，排在超时规则之前——此前被
+归成「等模型响应超时」，教用户去换模型）。
+
 ## 花费刹车：日 / 月美元上限（2026-12-26 产品走查）
 
 定时与 Webhook 会在没人看着的时候一遍遍起跑，流程本身没有总额上限——一次写错的 cron 就能
@@ -449,6 +493,12 @@ export function verify(req, rawBody) {
   18 例）/ `budget-gate.test.ts`（402 信封、不起 run、试运行豁免、续跑 / 应答拦在认领前，6 例）；
   `scheduler.test.ts` 增 `skipped_budget` 与只通知一次；`run-result-and-delete.test.ts`（行内看产出
   与删除，12 例）；`run-events-webhook` 增「数据库优先于环境变量」。
+- 单测（2026-12-29，挑刺客户第 3 轮）：`cancel-detached-awaiting.test.ts`（挂起运行取消收敛、再取消
+  409、孤儿计数与清除收挂起孤儿，4 例）；`cron-schedule.test.ts` 增 `validateCron` 的 code / reason /
+  params 与中文人话；`flow-triggers.test.ts` 增信封机器字段与「上次没起来」可见；`webhook-guard-routes`
+  增 `rate_limited`。
 - e2e（`apps/console/tests/e2e/`）：`18-runs-page`（RN-01~07：行渲染 / 筛选 / 侧栏 / 实时刷新 /
   行内看产出 / 删除 / 清除孤儿）/ `29-schedule`（含 SC-03 交付策略真库往返、清单行标签与白话
-  选择器）/ `30-webhook`（含 WB-03 重复投递只起跑一次）/ `07-settings`（UC-SET-BUDGET 花费上限）。
+  选择器；SC-04 校验人话与信封机器字段；SC-05「上次没起来」在首页卡片（深链）与运行页水位；
+  SC-06 手机视口下两个触发对话框可用）/ `30-webhook`（含 WB-03 重复投递只起跑一次、WB-02 已配置态
+  常驻调用约定）/ `07-settings`（UC-SET-BUDGET 花费上限）。
