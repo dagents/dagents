@@ -40,6 +40,8 @@ import {
   type FlowWebhookRow,
 } from '../repositories/flow-triggers.repo.js'
 import { generateWebhookToken, hashWebhookToken } from '../lib/run-triggers.js'
+import { readBodyWithLimit } from '../lib/bounded-body.js'
+import { recordAudit } from '../audit.js'
 import { triggerRun } from '../lib/run-trigger-fire.js'
 import { deliveryKey, webhookGuard, webhookRatePerMinute } from '../lib/webhook-guard.js'
 import { declareCounter } from '../lib/metrics.js'
@@ -226,8 +228,10 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
           'rate_limited',
         )
       }
-      const raw = await c.req.text()
-      if (raw.length > WEBHOOK_MAX_BODY_BYTES) {
+      // 按真实字节有界读取（chunked 请求没有 content-length 可预检；CJK 按 UTF-16 码元
+      // 数「字节」会把上限放大三倍——挑刺客户第 4 轮）
+      const body = await readBodyWithLimit(c.req.raw, WEBHOOK_MAX_BODY_BYTES)
+      if (!body.ok) {
         throw new WebhookRejected(
           413,
           `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）`,
@@ -235,6 +239,7 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
           'payload_too_large',
         )
       }
+      const raw = body.text
       const result = await triggerRun({
         flowId: hook.flow_id,
         source: 'webhook',

@@ -513,6 +513,10 @@ describe('webhooks', () => {
     const tooBig = await fire(token, 'x'.repeat(WEBHOOK_MAX_BODY_BYTES + 1))
     expect(tooBig.status).toBe(413)
     expect(((await tooBig.json()) as { code?: string }).code).toBe('payload_too_large')
+    // 按字节不按 UTF-16 码元：30000 个汉字 = 90000 字节（码元数在上限内，此前能起跑）
+    const cjk = await fire(token, '汉'.repeat(30_000))
+    expect(cjk.status).toBe(413)
+    expect(((await cjk.json()) as { code?: string }).code).toBe('payload_too_large')
   })
 
   it('rotating invalidates the old token', async () => {
