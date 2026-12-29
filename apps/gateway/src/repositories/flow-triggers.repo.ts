@@ -171,6 +171,27 @@ export interface FlowTriggerSummaryRow {
   schedule_timezone: string | null
   /** 该流程的入站 Webhook 是否启用。 */
   webhook_enabled: boolean
+  /**
+   * 启用中的调度里最近一次「没起来」的结果（failed / skipped_budget，按 last_run_at
+   * 取最新）——2026-12-28 挑刺客户第 3 轮：预算超限 / 起跑失败此前只在画布的
+   * 定时对话框里可见，首页与运行页毫无痕迹。三者皆 null = 上次起跑正常。
+   */
+  schedule_last_status: string | null
+  schedule_last_error: string | null
+  schedule_last_run_at: Date | null
+}
+
+/** 「上次没起来」的状态：起跑失败 / 花费超限被跳过（skipped_overlap 是正常让路，不算）。 */
+export const SCHEDULE_ISSUE_STATUSES: ReadonlySet<string> = new Set(['failed', 'skipped_budget'])
+
+/** 启用中、且上次没起来的调度数（运行页页头水位）。 */
+export async function countScheduleIssues(): Promise<number> {
+  const { records } = await runQuery<{ n: number }>(
+    `SELECT COUNT(*)::int AS n FROM flow_schedules s
+      WHERE s.enabled AND s.last_status = ANY($1::text[])`,
+    [[...SCHEDULE_ISSUE_STATUSES]],
+  )
+  return records[0]?.n ?? 0
 }
 
 /**
@@ -198,7 +219,35 @@ export async function summarizeTriggersByFlow(
       GROUP BY s.flow_id`,
     [flowIds],
   )
-  for (const r of records) out.set(r.flow_id, { ...r, webhook_enabled: false })
+  for (const r of records) {
+    out.set(r.flow_id, {
+      ...r,
+      webhook_enabled: false,
+      schedule_last_status: null,
+      schedule_last_error: null,
+      schedule_last_run_at: null,
+    })
+  }
+  // 上次没起来的那条调度（按 last_run_at 取最新）；没有问题调度的流程三项皆 null
+  const issues = await runQuery<{
+    flow_id: string
+    last_status: string | null
+    last_error: string | null
+    last_run_at: Date | null
+  }>(
+    `SELECT DISTINCT ON (s.flow_id) s.flow_id, s.last_status, s.last_error, s.last_run_at
+       FROM flow_schedules s
+      WHERE s.flow_id = ANY($1::uuid[]) AND s.enabled AND s.last_status = ANY($2::text[])
+      ORDER BY s.flow_id, s.last_run_at DESC NULLS LAST`,
+    [flowIds, [...SCHEDULE_ISSUE_STATUSES]],
+  )
+  for (const i of issues.records) {
+    const row = out.get(i.flow_id)
+    if (!row) continue
+    row.schedule_last_status = i.last_status
+    row.schedule_last_error = i.last_error
+    row.schedule_last_run_at = i.last_run_at
+  }
   const hooks = await runQuery<{ flow_id: string }>(
     `SELECT flow_id FROM flow_webhooks
       WHERE flow_id = ANY($1::uuid[]) AND enabled`,
@@ -216,6 +265,9 @@ export async function summarizeTriggersByFlow(
         schedule_cron: null,
         schedule_timezone: null,
         webhook_enabled: true,
+        schedule_last_status: null,
+        schedule_last_error: null,
+        schedule_last_run_at: null,
       })
     }
   }

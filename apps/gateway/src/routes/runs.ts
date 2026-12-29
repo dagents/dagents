@@ -36,7 +36,7 @@ import {
   type RunHistoryRow,
 } from '../repositories/runs.repo.js'
 import { getRunDeliverables } from '../repositories/run-deliverables.repo.js'
-import { summarizeTriggersByFlow } from '../repositories/flow-triggers.repo.js'
+import { countScheduleIssues, summarizeTriggersByFlow } from '../repositories/flow-triggers.repo.js'
 import { buildOutputPreview } from '../lib/output-preview.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { stat } from 'node:fs/promises'
@@ -343,7 +343,13 @@ runsRoutes.get('/orphans/count', async (c) => {
  */
 runsRoutes.get('/stats', async (c) => {
   try {
-    return ok(c, await countRunActivity())
+    const [activity, scheduleIssues] = await Promise.all([
+      countRunActivity(),
+      countScheduleIssues().catch(() => 0),
+    ])
+    // scheduleIssues：启用中、上次没起来（失败 / 预算超限）的调度数——运行页页头
+    // 的一条水位（挑刺客户第 3 轮：调度「昨晚没跑」此前在运行页毫无痕迹）
+    return ok(c, { ...activity, scheduleIssues })
   } catch (err) {
     log.error('runs stats query failed', {
       error: err instanceof Error ? err.message : String(err),
@@ -401,6 +407,10 @@ runsRoutes.post('/summary', async (c) => {
         scheduleTimezone: t?.schedule_timezone ?? null,
         nextRunAt: t?.next_run_at ?? null,
         webhookEnabled: t?.webhook_enabled === true,
+        // 上次没起来（预算超限 / 起跑失败）的调度：卡片标签变黄 + 悬停原因
+        scheduleLastStatus: t?.schedule_last_status ?? null,
+        scheduleLastError: t?.schedule_last_error ?? null,
+        scheduleLastRunAt: t?.schedule_last_run_at ?? null,
       }
     }
     const byFlow = new Map(

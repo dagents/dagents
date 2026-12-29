@@ -177,6 +177,72 @@ describe('schedules API', () => {
     expect(bad.data!.valid).toBe(false)
     expect(bad.data!.next).toEqual([])
     expect(bad.data!.error).toBeTruthy()
+    // 人话 + code（挑刺客户第 3 轮：此前直出 croner 的英文异常）
+    expect(bad.data!.code).toBe('invalid_cron')
+    expect(/[\u4e00-\u9fff]/.test(String(bad.data!.error))).toBe(true)
+    // 坏时区：先报时区，不再被 croner 的异常带偏
+    const badTz = await json(
+      await post('/api/v1/schedules/preview', { cron: '0 9 * * *', timezone: 'Mars/Olympus' }),
+    )
+    expect(badTz.data!.code).toBe('invalid_timezone')
+    expect(badTz.data!.params).toEqual({ timezone: 'Mars/Olympus' })
+    expect(String(badTz.data!.error)).toContain('Asia/Shanghai')
+    // 永不触发单独一个 code
+    const never = await json(await post('/api/v1/schedules/preview', { cron: '0 0 31 2 *' }))
+    expect(never.data!.valid).toBe(false)
+    expect(never.data!.code).toBe('never_triggers')
+  })
+
+  it('上次没起来（skipped_budget / failed）的调度：运行页水位与首页摘要都带得出来', async () => {
+    // 调度器把结果写在 flow_schedules 行上；这里直接写行模拟一次被预算拒绝的 tick
+    await runQuery(
+      `UPDATE flow_schedules
+          SET last_status = 'skipped_budget', last_error = '已达今日花费上限（上限 $0.00，已花 $0.00）',
+              last_run_at = NOW()
+        WHERE id = $1::uuid`,
+      [scheduleId],
+    )
+    try {
+      const stats = await json(await app.request('/api/v1/runs/stats'))
+      expect(stats.data!.scheduleIssues).toBeGreaterThanOrEqual(1)
+
+      const summary = await json(
+        await app.request('/api/v1/runs/summary', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ flowIds: [flowId] }),
+        }),
+      )
+      const row = (summary.data!.summaries as Array<Record<string, unknown>>).find(
+        (r) => r.flowId === flowId,
+      )!
+      expect(row).toBeTruthy()
+      expect(row.scheduleLastStatus).toBe('skipped_budget')
+      expect(row.scheduleLastError).toContain('花费上限')
+      expect(row.scheduleLastRunAt).toBeTruthy()
+
+      // 下一次正常起跑（last_status 回到 started）→ 三项回到 null，卡片标签恢复
+      await runQuery(
+        `UPDATE flow_schedules SET last_status = 'started', last_error = NULL WHERE id = $1::uuid`,
+        [scheduleId],
+      )
+      const cleared = await json(
+        await app.request('/api/v1/runs/summary', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ flowIds: [flowId] }),
+        }),
+      )
+      const row2 = (cleared.data!.summaries as Array<Record<string, unknown>>).find(
+        (r) => r.flowId === flowId,
+      )!
+      expect(row2.scheduleLastStatus).toBeNull()
+    } finally {
+      await runQuery(
+        `UPDATE flow_schedules SET last_status = NULL, last_error = NULL WHERE id = $1::uuid`,
+        [scheduleId],
+      )
+    }
   })
 
   it('disable clears the cursor; re-enable recomputes it', async () => {
