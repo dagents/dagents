@@ -212,6 +212,22 @@ describe('createRunActivityStore — 水位刷新', () => {
     expect(s2.stats).toEqual({ active: 3, awaiting: 2, scheduleIssues: 0 })
     expect(listener).toHaveBeenCalledTimes(1)
 
+    // 只变「已完成」也要发布（运行页四档计数靠它亮起来——挑刺客户第 5 轮：此前只比
+    // 进行中 / 待输入，一次运行收尾后「已完成 N」不更新）
+    setNext({ active: 3, awaiting: 2, completed: 7, failed: 1, scheduleIssues: 0 })
+    await store.refresh()
+    expect(store.getSnapshot().stats).toEqual({
+      active: 3,
+      awaiting: 2,
+      completed: 7,
+      failed: 1,
+      scheduleIssues: 0,
+    })
+    expect(listener).toHaveBeenCalledTimes(2)
+    // 再拉一次数字没变 → 不发布
+    await store.refresh()
+    expect(listener).toHaveBeenCalledTimes(2)
+
     unsub()
     release()
   })

@@ -162,17 +162,74 @@ describe('GET /api/v1/runs — 运行页数据面', () => {
 })
 
 describe('GET /api/v1/runs/stats — 角标水位', () => {
-  it('返回 { active, awaiting } 两个非负整数，且计入本套种的运行中 / 待输入行', async () => {
+  it('返回四档非负整数（进行中 / 待输入 / 已完成 / 失败），且计入本套种的运行中 / 待输入行', async () => {
     const res = await app.request('/api/v1/runs/stats')
     expect(res.status).toBe(200)
     const body = (await res.json()) as {
       success: boolean
-      data: { active: number; awaiting: number }
+      data: { active: number; awaiting: number; completed: number; failed: number }
     }
     expect(body.success).toBe(true)
-    expect(Number.isInteger(body.data.active)).toBe(true)
-    expect(Number.isInteger(body.data.awaiting)).toBe(true)
+    for (const key of ['active', 'awaiting', 'completed', 'failed'] as const) {
+      expect(Number.isInteger(body.data[key]), key).toBe(true)
+      expect(body.data[key], key).toBeGreaterThanOrEqual(0)
+    }
     expect(body.data.active).toBeGreaterThanOrEqual(1)
     expect(body.data.awaiting).toBeGreaterThanOrEqual(1)
+  })
+
+  it('四档把正式历史的词表分干净（和 = 非试运行总数），「失败」档含 partial_success / budget_exceeded（挑刺客户第 5 轮）', async () => {
+    const stats = async (): Promise<{
+      active: number
+      awaiting: number
+      completed: number
+      failed: number
+    }> =>
+      (
+        (await (await app.request('/api/v1/runs/stats')).json()) as {
+          data: { active: number; awaiting: number; completed: number; failed: number }
+        }
+      ).data
+    const totalNonTrial = async (): Promise<number> =>
+      Number(
+        (
+          await runQuery<{ n: string }>(
+            `SELECT COUNT(*)::text AS n FROM runs r WHERE r.source IS DISTINCT FROM 'trial' OR r.source IS NULL`,
+          )
+        ).records[0]?.n ?? '0',
+      )
+    // 共享测试库有并发写入：四档之和落在「调用前总数」与「调用后总数」之间（闭区间）
+    const before = await totalNonTrial()
+    const s1 = await stats()
+    const after = await totalNonTrial()
+    const sum = s1.active + s1.awaiting + s1.completed + s1.failed
+    expect(sum).toBeGreaterThanOrEqual(before)
+    expect(sum).toBeLessThanOrEqual(after)
+
+    const probeFlow = randomUUID()
+    await runQuery(
+      `INSERT INTO flows (id, name, flow_data, status) VALUES ($1::uuid, 'stats-probe', '{}'::jsonb, 'draft')`,
+      [probeFlow],
+    )
+    const runIds: string[] = []
+    try {
+      for (const status of ['partial_success', 'budget_exceeded', 'completed']) {
+        const runId = randomUUID()
+        await runQuery(
+          `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                             duration_ms, cost, source, stop_reason, created_at)
+           VALUES ($1::uuid, $2, $3::uuid, $4, '{}'::jsonb, NULL, NOW(), 10, 0, 'canvas', NULL, NOW())`,
+          [runId, runId, probeFlow, status],
+        )
+        runIds.push(runId)
+      }
+      const s2 = await stats()
+      // 未达成的终态进「失败」，completed 进「已完成」（并发只会让增量偏大，不会偏小）
+      expect(s2.failed - s1.failed).toBeGreaterThanOrEqual(2)
+      expect(s2.completed - s1.completed).toBeGreaterThanOrEqual(1)
+    } finally {
+      await runQuery(`DELETE FROM runs WHERE id = ANY($1::uuid[])`, [runIds])
+      await runQuery(`DELETE FROM flows WHERE id = $1::uuid`, [probeFlow])
+    }
   })
 })

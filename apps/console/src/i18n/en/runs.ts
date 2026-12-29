@@ -34,7 +34,6 @@ export const runs: Record<string, string> = {
 
   // ── 侧栏「进行中」角标 ──
   '{n} 个进行中': '{n} in progress',
-  '{m} 个待输入': '{m} awaiting input',
   // 耗时列的在途占位（与分组标签「进行中」分开成键：那一处译作 in progress）
   '进行中…': 'Running',
 

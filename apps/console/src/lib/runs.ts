@@ -97,6 +97,10 @@ export interface RunStats {
   active: number
   /** awaiting_input。 */
   awaiting: number
+  /** 已完成的 run 数（运行页「已完成」分组的计数；旧网关不带 → 分组 tab 不显示计数）。 */
+  completed?: number
+  /** 「失败」分组的计数，与 `RUN_STATUS_GROUPS.failed` 同词表（未达成的终态都算）。 */
+  failed?: number
   /** 启用中、上次没起来（失败 / 花费超限）的调度数（旧网关不带 = 0）。 */
   scheduleIssues: number
 }
@@ -556,10 +560,15 @@ export async function fetchRunsTop(
 /** 运行水位（侧栏角标 + 运行页分组计数）。失败抛 `ApiError`，调用方决定静默。 */
 export async function fetchRunStats(signal?: AbortSignal): Promise<RunStats> {
   const data = await apiFetch<RunStats>('/api/runs/stats', { signal }, 'run stats')
+  const clamp = (value: unknown): number => Math.max(0, Math.trunc(Number(value ?? 0)))
+  // completed / failed：新网关才回（运行页四档分组的计数）；旧网关缺席就保持缺席，
+  // 别补成 0——那会让「已完成 0」在旧网关上成了假话
   return {
-    active: Math.max(0, Math.trunc(data?.active ?? 0)),
-    awaiting: Math.max(0, Math.trunc(data?.awaiting ?? 0)),
-    scheduleIssues: Math.max(0, Math.trunc(data?.scheduleIssues ?? 0)),
+    active: clamp(data?.active),
+    awaiting: clamp(data?.awaiting),
+    scheduleIssues: clamp(data?.scheduleIssues),
+    ...(data?.completed != null ? { completed: clamp(data.completed) } : {}),
+    ...(data?.failed != null ? { failed: clamp(data.failed) } : {}),
   }
 }
 

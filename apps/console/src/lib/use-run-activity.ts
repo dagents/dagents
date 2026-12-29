@@ -5,7 +5,7 @@
  * （2026-11 全局运行页 + 侧栏「进行中」角标）。
  *
  * 水位数据面是 gateway `GET /api/v1/runs/stats` → BFF `/api/runs/stats`
- * （`{ active, awaiting }`，排除试运行）。本模块把它做成**页面级单例**：
+ * （`{ active, awaiting, completed?, failed?, scheduleIssues? }`，排除试运行）。本模块把它做成**页面级单例**：
  *
  *   - 轮询：首个订阅者到达时拉一次，之后每 10s 一次（页面隐藏时跳过，重新
  *     可见立即补一轮）；最后一个订阅者离开即停 —— 侧栏与运行页同时在场时
@@ -93,7 +93,14 @@ export function createRunActivityStore(deps: RunActivityDeps): RunActivityStore 
     inflight = (async (): Promise<void> => {
       try {
         const next = await deps.fetchStats()
-        const changed = !loaded || next.active !== stats.active || next.awaiting !== stats.awaiting
+        // 四档任一变化（含调度异常数）才发布——10s 轮询不该让侧栏 / 运行页每拍空渲染一次
+        const changed =
+          !loaded ||
+          next.active !== stats.active ||
+          next.awaiting !== stats.awaiting ||
+          next.completed !== stats.completed ||
+          next.failed !== stats.failed ||
+          next.scheduleIssues !== stats.scheduleIssues
         stats = next
         loaded = true
         // 数字没变就不发布 —— 10s 轮询不该让侧栏 / 运行页每拍空渲染一次

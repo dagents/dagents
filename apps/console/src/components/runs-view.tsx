@@ -501,16 +501,25 @@ export function RunsView(): React.ReactElement {
   }, [orphanCount, toast, t, refreshLoaded])
 
   const hasActiveFilter = group !== 'all' || source !== 'all' || flowFilter !== ''
-  // 分组计数是全局水位（不含试运行）——只在无其它筛选时展示，避免与列表口径打架
+  // 分组计数是全局水位（不含试运行）——只在无其它筛选时展示，避免与列表口径打架。
+  // 四档都有数（旧网关只回 active / awaiting：缺的两档不显示计数），页头不再把这两个数
+  // 重复一遍——挑刺客户第 5 轮：同一组数字此前在一屏里出现两遍，而「已完成 / 失败」永远没数
   const showCounts = activity.loaded && source === 'all' && !flowFilter
-  const groupCount = (key: RunStatusGroupKey): number | null =>
-    showCounts
-      ? key === 'active'
-        ? activity.stats.active
-        : key === 'awaiting'
-          ? activity.stats.awaiting
-          : null
-      : null
+  const groupCount = (key: RunStatusGroupKey): number | null => {
+    if (!showCounts) return null
+    switch (key) {
+      case 'active':
+        return activity.stats.active
+      case 'awaiting':
+        return activity.stats.awaiting
+      case 'completed':
+        return activity.stats.completed ?? null
+      case 'failed':
+        return activity.stats.failed ?? null
+      default:
+        return null
+    }
+  }
 
   return (
     <PageShell>
@@ -523,12 +532,6 @@ export function RunsView(): React.ReactElement {
             </p>
           </div>
           <div className="runs-head-meta">
-            {activity.loaded ? (
-              <span className="runs-watermark tnum" data-testid="runs-watermark">
-                {t('{n} 个进行中', { n: activity.stats.active })} ·{' '}
-                {t('{m} 个待输入', { m: activity.stats.awaiting })}
-              </span>
-            ) : null}
             {/* 调度「昨晚没跑」在运行页原本毫无痕迹（没有 run 行可显示）——页头给一条水位，
                 点回首页（卡片的「上次没起来」标签带详情深链） */}
             {activity.loaded && activity.stats.scheduleIssues > 0 ? (

@@ -265,18 +265,40 @@ export async function getRunHistoryRow(runId: string): Promise<RunHistoryRow | n
  * 运行页角标的水位（2026-11 全局运行页）：进行中（pending/running）与待输入的
  * 数量。口径同正式历史——排除试运行。
  */
-export async function countRunActivity(): Promise<{ active: number; awaiting: number }> {
-  const { records } = await runQuery<{ active: string; awaiting: string }>(
+export async function countRunActivity(): Promise<RunActivityCounts> {
+  const { records } = await runQuery<{
+    active: string
+    awaiting: string
+    completed: string
+    failed: string
+  }>(
     `SELECT
        COUNT(*) FILTER (WHERE r.status IN ('pending', 'running'))::text AS active,
-       COUNT(*) FILTER (WHERE r.status = 'awaiting_input')::text AS awaiting
+       COUNT(*) FILTER (WHERE r.status = 'awaiting_input')::text AS awaiting,
+       COUNT(*) FILTER (WHERE r.status = 'completed')::text AS completed,
+       COUNT(*) FILTER (WHERE r.status IN ('failed', 'partial_success', 'budget_exceeded',
+                                           'stopped', 'cancelled'))::text AS failed
      FROM runs r
      WHERE r.source IS DISTINCT FROM 'trial' OR r.source IS NULL`,
   )
   return {
     active: Number(records[0]?.active ?? 0),
     awaiting: Number(records[0]?.awaiting ?? 0),
+    completed: Number(records[0]?.completed ?? 0),
+    failed: Number(records[0]?.failed ?? 0),
   }
+}
+
+/**
+ * 运行页四档分组的水位（排除试运行，口径同正式历史）。`failed` 与控制台「失败」组同一
+ * 词表——未达成的终态都算（failed / partial_success / budget_exceeded / stopped / 存量
+ * cancelled）。此前只有进行中 / 待输入两档有数，页头又把这两个数重复了一遍（挑刺客户第 5 轮）。
+ */
+export interface RunActivityCounts {
+  active: number
+  awaiting: number
+  completed: number
+  failed: number
 }
 
 export interface RunFlowSummaryRow {

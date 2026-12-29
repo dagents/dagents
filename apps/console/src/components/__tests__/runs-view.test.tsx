@@ -3,7 +3,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { RunsView } from '@/components/runs-view'
 import { ToastProvider } from '@/components/toast'
-import type { RunItem } from '@/lib/runs'
+import type { RunItem, RunStats } from '@/lib/runs'
 
 /**
  * RunsView（全局运行页）组件测试 —— 不能靠肉眼验收时的行为护栏：
@@ -24,7 +24,13 @@ import type { RunItem } from '@/lib/runs'
 
 const mocks = vi.hoisted(() => ({
   push: vi.fn(),
-  activity: { stats: { active: 0, awaiting: 0 }, loaded: false, tick: 0, connected: true },
+  activity: {
+    // 测试替身按需给字段（旧网关形状 / 新网关形状都合法）
+    stats: { active: 0, awaiting: 0 } as Partial<RunStats>,
+    loaded: false,
+    tick: 0,
+    connected: true,
+  },
 }))
 
 vi.mock('next/navigation', () => ({
@@ -290,15 +296,29 @@ describe('RunsView — §1 行渲染', () => {
     expect(screen.getByText('已加载 12 条')).toBeInTheDocument()
   })
 
-  it('水位已加载时页头显示进行中 / 待输入，分组 tab 带计数', async () => {
-    mocks.activity = { stats: { active: 3, awaiting: 1 }, loaded: true, tick: 0, connected: true }
+  it('水位已加载时四个分组 tab 都带计数；页头不再把进行中 / 待输入重复一遍（挑刺客户第 5 轮）', async () => {
+    mocks.activity = {
+      stats: { active: 3, awaiting: 1, completed: 430, failed: 12 },
+      loaded: true,
+      tick: 0,
+      connected: true,
+    }
     installFetch()
     render(<RunsView />)
     await screen.findByText('已加载 12 条')
-    expect(screen.getByTestId('runs-watermark')).toHaveTextContent('3 个进行中 · 1 个待输入')
+    expect(screen.queryByTestId('runs-watermark')).toBeNull()
     expect(screen.getByRole('tab', { name: /进行中/ })).toHaveTextContent('3')
     expect(screen.getByRole('tab', { name: /待输入/ })).toHaveTextContent('1')
     expect(screen.getByRole('tab', { name: '全部' })).not.toHaveTextContent(/\d/)
+  })
+
+  it('旧网关只回 active / awaiting：已完成 / 失败两个 tab 不显示计数，不崩', async () => {
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 0, connected: true }
+    installFetch()
+    render(<RunsView />)
+    await screen.findByText('已加载 12 条')
+    expect(screen.getByRole('tab', { name: /已完成/ })).not.toHaveTextContent(/\d/)
+    expect(screen.getByRole('tab', { name: /^失败/ })).not.toHaveTextContent(/\d/)
   })
 })
 

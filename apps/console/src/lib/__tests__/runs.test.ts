@@ -725,6 +725,28 @@ describe('stats / 单 run 动作', () => {
     expect(await fetchRunStats()).toEqual({ active: 1, awaiting: 0, scheduleIssues: 0 })
   })
 
+  it('fetchRunStats：新网关的 completed / failed 原样带过（运行页四档计数）；旧网关缺席就不补 0', async () => {
+    stubFetch({
+      '/api/runs/stats': () =>
+        jsonResponse({
+          success: true,
+          data: { active: 0, awaiting: 1, completed: 430.9, failed: 12, scheduleIssues: 0 },
+        }),
+    })
+    expect(await fetchRunStats()).toEqual({
+      active: 0,
+      awaiting: 1,
+      completed: 430,
+      failed: 12,
+      scheduleIssues: 0,
+    })
+    stubFetch({
+      '/api/runs/stats': () =>
+        jsonResponse({ success: true, data: { active: 0, awaiting: 0, completed: null } }),
+    })
+    expect(await fetchRunStats()).toEqual({ active: 0, awaiting: 0, scheduleIssues: 0 })
+  })
+
   it('fetchRunCheckpoint：404 → null（不可续跑，不是错误）；成功归一；其它非 2xx 抛错', async () => {
     stubFetch({
       '/checkpoint': () => jsonResponse({ success: false, error: 'no checkpoint for run' }, 404),
