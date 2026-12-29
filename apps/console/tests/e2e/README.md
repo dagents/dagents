@@ -174,7 +174,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`15-flows-ui-journey.spec.ts`](15-flows-ui-journey.spec.ts) | 浏览器 UI 旅程（Tier C） | UI-01/02/05 | 3 | 0 | 0 |
 | [`16-agent-library.spec.ts`](16-agent-library.spec.ts) | Agent 人格库（浏览/启用/漂移） | — | 4 | 0 | 0 |
 | [`17-flow-templates.spec.ts`](17-flow-templates.spec.ts) | 流程模板中心（模板库含团队分类 / 我的） | — | 6 | 0 | 0 |
-| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新 / 行内看产出 / 删除运行记录 / 清除已删流程的记录；2026-11 后台工作流，编号复用） | RN-01~07 | 7 | 0 | 0 |
+| [`18-runs-page.spec.ts`](18-runs-page.spec.ts) | 全局运行页 `/runs`（行渲染 / 分组与来源筛选 / 侧栏高亮与进行中角标 / 通配帧实时刷新 / 行内看产出 / 删除运行记录 / 清除已删流程的记录 / 「加载更多」翻页；2026-11 后台工作流，编号复用） | RN-01~08 | 8 | 0 | 0 |
 | [`19-workflow-first-ia.spec.ts`](19-workflow-first-ia.spec.ts) | Workflow-First IA 冒烟（含零 Flow Hero 四入口接线） | IA-01/03/05 | 3 | 0 | 0 |
 | [`20-canvas-layout-autosave.spec.ts`](20-canvas-layout-autosave.spec.ts) | 画布布局自动保存（CDP 真实拖拽） | CV-LAY-01~03 | 2 | 0 | 0 |
 | [`21-canvas-direct-url.spec.ts`](21-canvas-direct-url.spec.ts) | 画布直链 / 旁观渲染 | CV-01~02 | 2 | 0 | 0 |
@@ -187,11 +187,12 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`26-run-deliverables.spec.ts`](26-run-deliverables.spec.ts) | 渐进产物与失败抢救（R6） | DL-01~04 | 4 | 0 | 0 |
 | [`27-agent-factory.spec.ts`](27-agent-factory.spec.ts) | 智能体工厂 UI 外壳（`/factory`：侧栏可达 / 名单池 / 点选 / 阵容记忆 / 生成闸门） | AF-01~05 | 5 | 0 | 0 |
 | [`28-permission-guard.spec.ts`](28-permission-guard.spec.ts) | 声明式权限闭环（R4） | PG-01~03 | 3 | 0 | 0 |
-| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除 / 交付策略真库往返与清单行标签；2026-11 后台工作流） | SC-01~03 | 3 | 0 | 0 |
-| [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409） | WB-01~02 | 2 | 0 | 0 |
+| [`29-schedule.spec.ts`](29-schedule.spec.ts) | 画布「定时」对话框（cron 内联校验与预览 / 新建 → 停用清游标 → 删除 / 交付策略真库往返与清单行标签 / cron 机器码人话 / 卡片「上次没起来」深链开对话框 / 手机视口两个对话框可用；2026-11 后台工作流） | SC-01~06 | 6 | 0 | 0 |
+| [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409 / 幂等重放 / `?dialog=webhook` 深链直接打开） | WB-01~04 | 4 | 0 | 0 |
 | [`31-say-and-get-result.spec.ts`](31-say-and-get-result.spec.ts) | 说需求 → 直接出结果（一句话生成 → 自动起跑 → 运行现场页 `/runs/:runId`；起跑被拒回画布并说明原因；只生成不跑；运行中 / 失败 / 找不到三种形态；再跑一次。生成这一步走路由桩，落库 / 起跑 / 现场页全是真的）；对结果提意见走**真实**的网关修改管线（模型由 Mock LLM 脚本顶替，请求经 `route.continue` 注入 `selectedChatModel` 绕开本机 CLI）：版本快照可回滚 + 暖缓存重跑 + 新运行页头交代）；首页卡片以结果为中心（上次产出预览点进现场页；定时标签挂上 / 摘下）；页头的项目目录名 + 打开目录菜单（路由桩，只传目录 id；目录登记已注销时如实说明）；运行期间改动的文件（真临时目录 + 真网关：时段内写入的 md 列出并渲染，时段外的读不到）；挂起等输入在现场页直接应答（真网关：零模型流程挂起 → 问题与选项在本页 → 续跑到已完成；2026-12-28） | SR-01~11 | 11 | 0 | 0 |
+| [`32-canvas-viewport-fit.spec.ts`](32-canvas-viewport-fit.spec.ts) | 画布视口自愈（保存的视口里一个节点都看不到 → 首屏 fitView；有节点 → 原样还原且不回写） | VF-01~02 | 2 | 0 | 0 |
 | [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
-| **Total** | | | **153 + 99\* = 252** | **15** | **2** |
+| **Total** | | | **176 + 99\* = 275** | **15** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 
