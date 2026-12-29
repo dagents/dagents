@@ -40,6 +40,7 @@ import { StickyNoteView } from './kit/StickyNoteView'
 import { EMPTY_RUN_STATE, RunStateProvider, type NodeRunStatus, type RunState } from './kit/run-state'
 import { INPUT_HANDLE_ID, type CanvasDocument, type FlowNodeData, type StickyNoteData } from './model/flow-document'
 import { normalizeDocument, serializeDocument } from './model/normalize'
+import { anyNodeCenterVisible } from './model/viewport-fit'
 import { getSpec, knownNodeTypeLabel, nodeTypeLabel, type NodeSpec } from './registry/node-spec'
 import { useI18n } from '@/i18n'
 import { connectionAllowed } from './kit/connection-rules'
@@ -54,6 +55,9 @@ type Snapshot = { nodes: FlowRFNode[]; edges: Edge[] }
 
 /** 历史栈上限（再多也没人往回翻 100 步）。 */
 const HISTORY_LIMIT = 100
+/** 视口自愈判定前等布局稳定的时长（容器最后一次变尺寸后）。 */
+const VIEWPORT_FIT_SETTLE_MS = 300
+
 /** 检查器里同一节点连续改字段的合并窗口（毫秒）。 */
 const EDIT_COALESCE_MS = 1000
 
@@ -395,21 +399,34 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
     if (fittedRef.current || !initialDoc.viewport || nodes.length === 0) return
     if (!nodes.every((n) => n.measured != null)) return
     const root = bodyRef.current
-    if (!root) return
-    fittedRef.current = true
-    const { width, height } = root.getBoundingClientRect()
-    if (width === 0 || height === 0) return
-    const vp = initialDoc.viewport
-    const left = -vp.x / vp.zoom
-    const top = -vp.y / vp.zoom
-    const right = left + width / vp.zoom
-    const bottom = top + height / vp.zoom
-    const anyVisible = nodesRef.current.some((n) => {
-      const cx = n.position.x + (n.measured?.width ?? 220) / 2
-      const cy = n.position.y + (n.measured?.height ?? 60) / 2
-      return cx >= left && cx <= right && cy >= top && cy <= bottom
-    })
-    if (!anyVisible) fitView({ padding: 0.25, maxZoom: 1, duration: 0 })
+    const savedViewport = initialDoc.viewport
+    if (!root || !savedViewport) return
+    // 等布局稳定再判：挂载瞬间容器还没撑开（侧栏 / 面板过渡中），拿那一刻的尺寸去判会把
+    // 明明有节点的视口当成「全在视口外」——多 fit 一次还把改过的视口自动存回去，用户
+    // 保存的缩放 / 平移就丢了（挑刺客户第 5 轮补 e2e 时撞见）。容器每变一次尺寸就重新
+    // 计时，最后一次变化 300ms 后才判。
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const check = (): void => {
+      if (fittedRef.current) return
+      const { width, height } = root.getBoundingClientRect()
+      if (width === 0 || height === 0) return
+      fittedRef.current = true
+      // 判定在 model/viewport-fit（纯函数，有单测钉住几何）
+      if (!anyNodeCenterVisible(savedViewport, { width, height }, nodesRef.current)) {
+        fitView({ padding: 0.25, maxZoom: 1, duration: 0 })
+      }
+    }
+    const arm = (): void => {
+      clearTimeout(timer)
+      timer = setTimeout(check, VIEWPORT_FIT_SETTLE_MS)
+    }
+    arm()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(arm)
+    ro?.observe(root)
+    return () => {
+      clearTimeout(timer)
+      ro?.disconnect()
+    }
   }, [nodes, initialDoc.viewport, fitView])
 
   const store = useStoreApi()
