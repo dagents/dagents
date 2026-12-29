@@ -4,6 +4,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   describeCronError,
+  validateCron,
   isValidTimezone,
   nextCronRun,
   nextCronRuns,
@@ -74,5 +75,73 @@ describe('isValidTimezone', () => {
     expect(isValidTimezone('Asia/Shanghai')).toBe(true)
     expect(isValidTimezone('UTC')).toBe(true)
     expect(isValidTimezone('Not/AZone')).toBe(false)
+  })
+})
+
+/** 校验结果带 code + reason + params + 中文人话（挑刺客户第 3 轮：此前对话框直出 croner 的英文异常）。 */
+describe('validateCron', () => {
+  it('合法表达式 / 合法时区 → null', () => {
+    expect(validateCron('*/5 * * * *')).toBeNull()
+    expect(validateCron('0 9 * * mon-fri', 'Asia/Shanghai')).toBeNull()
+  })
+
+  it('坏时区先报时区（不被 croner 的异常带偏成表达式问题），带上时区名', () => {
+    const issue = validateCron('0 9 * * *', 'Mars/Olympus_Mons')
+    expect(issue?.code).toBe('invalid_timezone')
+    expect(issue?.params).toEqual({ timezone: 'Mars/Olympus_Mons' })
+    expect(issue?.message).toContain('Asia/Shanghai')
+    expect(issue?.message).toContain('Mars/Olympus_Mons')
+    // 时区错误不带库的原文（没走到 croner）
+    expect(issue?.detail).toBeUndefined()
+  })
+
+  it('croner 的每类报错各归一种 reason（译文按 reason 出，不反解中文）', () => {
+    expect(validateCron('every tuesday')).toMatchObject({
+      code: 'invalid_cron',
+      reason: 'parts_count',
+      params: { count: 2 },
+    })
+    expect(validateCron('61 * * * *')).toMatchObject({
+      reason: 'field_range',
+      params: { field: 'minute' },
+    })
+    expect(validateCron('* 25 * * *')?.params).toEqual({ field: 'hour' })
+    expect(validateCron('0 9 32 * *')?.params).toEqual({ field: 'day' })
+    expect(validateCron('0 9 * 13 *')?.params).toEqual({ field: 'month' })
+    // croner 对星期字段有 day of week / dayOfWeek / weekday 三种拼法
+    expect(validateCron('0 9 * * 8')?.params).toEqual({ field: 'weekday' })
+    expect(validateCron('0 9 * * * foo')).toMatchObject({
+      reason: 'illegal_chars',
+      params: { index: 6, text: 'foo' },
+    })
+    expect(validateCron('*/x * * * *')?.params).toEqual({ index: 1, text: '*/x' })
+    expect(validateCron('0 9 * * *,')?.reason).toBe('empty_entry')
+    expect(validateCron('5-1 * * * *')).toMatchObject({
+      reason: 'range_order',
+      params: { text: '5-1' },
+    })
+    expect(validateCron('60/5 * * * *')).toMatchObject({
+      reason: 'bad_step',
+      params: { text: '60/5' },
+    })
+    expect(validateCron('0 9 * * * #')?.reason).toBe('unsupported_syntax')
+    expect(validateCron('-1 * * * *')?.reason).toBe('unsupported_syntax')
+  })
+
+  it('人话是中文且点名出错处；库的英文原文只在 detail 里', () => {
+    const cases: Array<[string, RegExp]> = [
+      ['every tuesday', /5 段.*现在是 2 段/],
+      ['61 * * * *', /分钟.*0–59/],
+      ['* 25 * * *', /小时.*0–23/],
+      ['0 9 * * * foo', /第 6 段「foo」/],
+      ['0 9 * * *,', /空的/],
+      ['5-1 * * * *', /「5-1」/],
+    ]
+    for (const [expr, re] of cases) {
+      const issue = validateCron(expr)
+      expect(issue?.message, expr).toMatch(re)
+      expect(/[A-Za-z]{4,}\s[A-Za-z]{4,}/.test(issue?.message ?? ''), expr).toBe(false)
+      expect(issue?.detail, expr).toMatch(/CronPattern/)
+    }
   })
 })

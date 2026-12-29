@@ -16,7 +16,7 @@
  *   - 起跑结果（lastRunAt / lastStatus / lastError）回写在同一行，控制台据此
  *     展示「上次触发」。
  */
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import { createLogger } from '@dagents/shared'
 import { getFlowById } from '../repositories/workflows.repo.js'
@@ -31,10 +31,10 @@ import {
   type ScheduleOverlap,
 } from '../repositories/flow-triggers.repo.js'
 import {
-  describeCronError,
-  isValidTimezone,
   nextCronRun,
   nextCronRuns,
+  validateCron,
+  type CronIssueParams,
 } from '../lib/cron-schedule.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 
@@ -144,19 +144,53 @@ async function flowExists(flowId: string): Promise<boolean> {
  * 字段校验 + 游标重算（新建与更新共用）。返回 `{ ok: false }` 时带 HTTP 状态
  * 与错误文案。`prev` 是合并基准（PATCH 只改提供的字段）。
  */
-function resolveSchedule(
-  body: ScheduleFields,
-):
+/**
+ * 校验失败 → 400 信封：error 是短标签，detail 是人话 / 原文；code + reason + params
+ * 供控制台出本地化译文（不必反解中文）。
+ */
+function failScheduleCheck(
+  c: Context,
+  r: {
+    status: 400
+    error: string
+    detail?: string
+    code?: string
+    reason?: string
+    params?: CronIssueParams
+  },
+): Response {
+  return fail(c, r.status, r.error, {
+    ...(r.detail ? { detail: r.detail } : {}),
+    ...(r.code ? { code: r.code } : {}),
+    ...(r.reason ? { reason: r.reason } : {}),
+    ...(r.params ? { params: r.params } : {}),
+  })
+}
+
+function resolveSchedule(body: ScheduleFields):
   | { ok: true; nextRunAt: Date | null }
-  | { ok: false; status: 400; error: string; detail?: string } {
-  const cronError = describeCronError(body.cron, body.timezone)
-  if (cronError) return { ok: false, status: 400, error: 'cron 表达式非法', detail: cronError }
-  if (!isValidTimezone(body.timezone)) {
+  | {
+      ok: false
+      status: 400
+      error: string
+      detail?: string
+      code?: string
+      reason?: string
+      params?: CronIssueParams
+    } {
+  // 先验时区、再验表达式（此前坏时区被 croner 的异常带偏，标成「cron 表达式非法」）；
+  // 带 code 供控制台按码出译文，croner 原文降为 detail。
+  const issue = validateCron(body.cron, body.timezone)
+  if (issue) {
     return {
       ok: false,
       status: 400,
-      error: '时区名非法',
-      detail: '需为 IANA 名称，如 Asia/Shanghai；留空 = 网关本地时区',
+      error: issue.code === 'invalid_timezone' ? '时区名非法' : 'cron 表达式非法',
+      // detail 一律是中文人话（库的英文原文只在预览回包的 detail 里，供折叠 / 悬停）
+      detail: issue.message,
+      code: issue.code,
+      reason: issue.reason,
+      params: issue.params,
     }
   }
   const inputChars = JSON.stringify(body.input ?? null)?.length ?? 0
@@ -175,6 +209,7 @@ function resolveSchedule(
       status: 400,
       error: '该 cron 表达式不会触发',
       detail: '请检查日期/星期字段的组合',
+      code: 'never_triggers',
     }
   return { ok: true, nextRunAt: next }
 }
@@ -214,13 +249,7 @@ flowScheduleRoutes.post('/:id/schedules', async (c) => {
     overlap: parsed.data.overlap,
   }
   const resolved = resolveSchedule(body)
-  if (!resolved.ok)
-    return fail(
-      c,
-      resolved.status,
-      resolved.error,
-      resolved.detail ? { detail: resolved.detail } : undefined,
-    )
+  if (!resolved.ok) return failScheduleCheck(c, resolved)
 
   try {
     const existing = await listSchedules(flowId)
@@ -257,13 +286,16 @@ scheduleRoutes.post('/preview', async (c) => {
   const parsed = previewBody.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return fail(c, 400, 'invalid preview body')
   const { cron, timezone } = parsed.data
-  const cronError = describeCronError(cron, timezone)
-  if (cronError) return ok(c, { valid: false, next: [], error: cronError })
-  if (!isValidTimezone(timezone)) {
+  const issue = validateCron(cron, timezone)
+  if (issue) {
     return ok(c, {
       valid: false,
       next: [],
-      error: '时区名非法（需为 IANA 名称，如 Asia/Shanghai）',
+      code: issue.code,
+      reason: issue.reason,
+      params: issue.params,
+      error: issue.message,
+      ...(issue.detail ? { detail: issue.detail } : {}),
     })
   }
   try {
@@ -271,13 +303,17 @@ scheduleRoutes.post('/preview', async (c) => {
     return ok(c, {
       valid: next.length > 0,
       next,
-      error: next.length > 0 ? null : '该表达式不会触发',
+      ...(next.length > 0 ? {} : { code: 'never_triggers', error: '该表达式不会触发' }),
     })
   } catch (err) {
     return ok(c, {
       valid: false,
       next: [],
-      error: err instanceof Error ? err.message : String(err),
+      code: 'invalid_cron',
+      reason: 'unparseable',
+      params: {},
+      error: '表达式解析不了——请按「分 时 日 月 周」五段写',
+      detail: err instanceof Error ? err.message : String(err),
     })
   }
 })
@@ -309,13 +345,7 @@ scheduleRoutes.patch('/:id', async (c) => {
       overlap: patch.overlap ?? current.overlap,
     }
     const resolved = resolveSchedule(merged)
-    if (!resolved.ok)
-      return fail(
-        c,
-        resolved.status,
-        resolved.error,
-        resolved.detail ? { detail: resolved.detail } : undefined,
-      )
+    if (!resolved.ok) return failScheduleCheck(c, resolved)
 
     // 游标一律重算：改了 cron / 输入 / 目录，下一次触发就应按新定义来。
     const row = await updateSchedule(id, {

@@ -106,6 +106,11 @@ describe('schedules API', () => {
     expect(res.status).toBe(400)
     const body = await json(res)
     expect(body.error).toContain('cron')
+    expect(body.code).toBe('invalid_cron')
+    // 译文按 reason + params 出（控制台不必反解中文）
+    expect(body.reason).toBe('parts_count')
+    expect(body.params).toEqual({ count: 2 })
+    expect(/[一-鿿]/.test(String(body.detail))).toBe(true)
     expect(await listSchedules(flowId)).toEqual([])
   })
 
@@ -115,6 +120,11 @@ describe('schedules API', () => {
       timezone: 'Mars/Olympus_Mons',
     })
     expect(res.status).toBe(400)
+    // 时区的锅别扣在表达式头上（挑刺客户第 3 轮）
+    const body = await json(res)
+    expect(body.error).toContain('时区')
+    expect(body.code).toBe('invalid_timezone')
+    expect(body.params).toEqual({ timezone: 'Mars/Olympus_Mons' })
   })
 
   it('404s for an unknown flow', async () => {
