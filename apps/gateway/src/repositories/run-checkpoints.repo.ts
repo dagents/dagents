@@ -127,3 +127,40 @@ export async function convergeExpiredAwaitingRun(runId: string): Promise<void> {
     // 标注失败不影响收敛本身（上面的状态已落库）
   })
 }
+
+/**
+ * 悬空的挂起运行由用户显式收尾（cancel 路由在「本进程没有句柄」时调用，
+ * 2026-12-28）：runs → stopped + stop_reason='user'（是用户的决定，不是失败、
+ * 也不是「中断」）；awaiting checkpoint → resumable（「续跑」入口照常出现，
+ * 续跑会从断点重新走到人工输入节点再问一次）；挂起节点的 span → stopped。
+ * 只动库里仍是 awaiting_input 的行（返回 false = 状态已经变了，调用方如实回 409）。
+ */
+export async function stopDetachedAwaitingRun(runId: string): Promise<boolean> {
+  const { affected } = await runQuery(
+    `UPDATE runs
+        SET status = 'stopped', stop_reason = 'user', finished_at = NOW()
+      WHERE id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
+  )
+  if (!affected) return false
+  await runQuery(
+    `UPDATE run_checkpoints SET status = 'resumable', updated_at = NOW()
+      WHERE run_id = $1::uuid AND status = 'awaiting_input'`,
+    [runId],
+  )
+  await runQuery(
+    `UPDATE run_node_spans s
+        SET status = 'stopped',
+            finished_at = COALESCE(finished_at, NOW()),
+            error = COALESCE(error, '用户取消了这次等待（挂起等输入时取消）')
+       FROM run_checkpoints c
+      WHERE c.run_id = s.run_id
+        AND s.run_id = $1::uuid
+        AND s.node_id = COALESCE(c.awaiting->>'nodeId', '')
+        AND s.status IN ('running', 'paused', 'stopped')`,
+    [runId],
+  ).catch(() => {
+    // 标注不影响收敛本身（上面的状态已落库）
+  })
+  return true
+}

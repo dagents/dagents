@@ -305,7 +305,10 @@ runsRoutes.delete('/:runId', async (c) => {
     const row = await getRunRowStatus(runId)
     if (!row) return fail(c, 404, 'run not found', { runId })
     if (isRunInFlight(row.status, runId)) {
-      return fail(c, 409, '运行仍在进行（或正在等待输入）——先取消，收尾后再删除', { runId })
+      return fail(c, 409, '运行仍在进行（或正在等待输入）——先取消，收尾后再删除', {
+        runId,
+        code: 'run_in_flight',
+      })
     }
     const deleted = await deleteRunsByIds([runId])
     if (deleted === 0) return fail(c, 404, 'run not found', { runId })

@@ -157,7 +157,10 @@ describe('限流：每个钩子每分钟至多 N 次起跑', () => {
     const blocked = await post({ 'idempotency-key': 'rate-2' })
     expect(blocked.status).toBe(429)
     expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThanOrEqual(1)
-    expect(((await blocked.json()) as { error: string }).error).toContain('频繁')
+    const blockedBody = (await blocked.json()) as { error: string; code?: string }
+    expect(blockedBody.error).toContain('频繁')
+    // 机器可读码（挑刺客户第 3 轮：402 有 code、429 没有，契约不对称）
+    expect(blockedBody.code).toBe('rate_limited')
   })
 })
 

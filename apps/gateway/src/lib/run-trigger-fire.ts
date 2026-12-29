@@ -12,7 +12,9 @@ import { gatewayApiKey } from '../auth.js'
 import { internalTriggerHeaders, type TriggerSource } from './run-triggers.js'
 
 export type TriggerRunResult =
-  { ok: true; runId: string } | { ok: false; status: number; error: string }
+  | { ok: true; runId: string }
+  /** `code` = 运行门的机器可读码（budget_exceeded 等），没有则缺席。 */
+  | { ok: false; status: number; error: string; code?: string }
 
 export async function triggerRun(req: {
   flowId: string
@@ -39,9 +41,15 @@ export async function triggerRun(req: {
   const json = (await res.json().catch(() => ({}))) as {
     data?: { runId?: string }
     error?: string
+    code?: string
   }
   if (res.status !== 200 || !json.data?.runId) {
-    return { ok: false, status: res.status, error: json.error ?? `HTTP ${res.status}` }
+    return {
+      ok: false,
+      status: res.status,
+      error: json.error ?? `HTTP ${res.status}`,
+      ...(json.code ? { code: json.code } : {}),
+    }
   }
   return { ok: true, runId: json.data.runId }
 }

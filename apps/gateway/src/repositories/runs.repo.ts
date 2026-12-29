@@ -578,7 +578,7 @@ export async function listOrphanTerminalRunIds(): Promise<string[]> {
     `SELECT r.id FROM runs r
       WHERE r.status = ANY($1::text[])
         AND NOT EXISTS (SELECT 1 FROM flows f WHERE f.id::text = r.pipeline_id)`,
-    [[...TERMINAL_RUN_STATUSES]],
+    [[...ORPHAN_COLLECTABLE_RUN_STATUSES]],
   )
   return records.map((r) => r.id)
 }
@@ -589,7 +589,18 @@ export async function countOrphanTerminalRuns(): Promise<number> {
     `SELECT COUNT(*)::int AS n FROM runs r
       WHERE r.status = ANY($1::text[])
         AND NOT EXISTS (SELECT 1 FROM flows f WHERE f.id::text = r.pipeline_id)`,
-    [[...TERMINAL_RUN_STATUSES]],
+    [[...ORPHAN_COLLECTABLE_RUN_STATUSES]],
   )
   return records[0]?.n ?? 0
 }
+
+/**
+ * 孤儿清理可收走的状态：终态 + **挂起等输入**。流程删了以后挂起的运行谁也应答
+ * 不了（answer 要读流程），此前它既不在孤儿计数里、也删不掉（DELETE 对非终态 409），
+ * 只能等 24h 应答窗超时——挑刺客户第 3 轮实测的「三路全堵」之一。
+ * running / pending 的孤儿不动：执行还在跑，收尾后自然变成可收的终态。
+ */
+const ORPHAN_COLLECTABLE_RUN_STATUSES: ReadonlySet<string> = new Set([
+  ...TERMINAL_RUN_STATUSES,
+  'awaiting_input',
+])

@@ -444,7 +444,9 @@ describe('webhooks', () => {
       body: JSON.stringify({ enabled: true }),
     })
 
-    expect((await fire(token, 'x'.repeat(WEBHOOK_MAX_BODY_BYTES + 1))).status).toBe(413)
+    const tooBig = await fire(token, 'x'.repeat(WEBHOOK_MAX_BODY_BYTES + 1))
+    expect(tooBig.status).toBe(413)
+    expect(((await tooBig.json()) as { code?: string }).code).toBe('payload_too_large')
   })
 
   it('rotating invalidates the old token', async () => {

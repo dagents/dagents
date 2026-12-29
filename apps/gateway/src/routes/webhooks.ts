@@ -164,6 +164,8 @@ class WebhookRejected extends Error {
     readonly status: ContentfulStatusCode,
     message: string,
     readonly headers: Record<string, string> = {},
+    /** 机器可读码（rate_limited / payload_too_large / 运行门的 code）：集成方不用解析中文文案。 */
+    readonly code?: string,
   ) {
     super(message)
     this.name = 'WebhookRejected'
@@ -205,7 +207,10 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
 
     const declared = Number(c.req.header('content-length') ?? '0')
     if (Number.isFinite(declared) && declared > WEBHOOK_MAX_BODY_BYTES) {
-      return finish(413, { error: `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）` })
+      return finish(413, {
+        code: 'payload_too_large',
+        error: `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）`,
+      })
     }
 
     // 起跑前护栏（案例盈利轮 R6）：限流 → 读体 → 起跑。整段作为幂等任务——
@@ -218,11 +223,17 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
           429,
           `触发过于频繁（该 Webhook 每分钟至多 ${webhookRatePerMinute()} 次），请 ${gate.retryAfterSec} 秒后重试`,
           { 'retry-after': String(gate.retryAfterSec) },
+          'rate_limited',
         )
       }
       const raw = await c.req.text()
       if (raw.length > WEBHOOK_MAX_BODY_BYTES) {
-        throw new WebhookRejected(413, `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）`)
+        throw new WebhookRejected(
+          413,
+          `请求体过大（上限 ${WEBHOOK_MAX_BODY_BYTES} 字节）`,
+          {},
+          'payload_too_large',
+        )
       }
       const result = await triggerRun({
         flowId: hook.flow_id,
@@ -238,7 +249,12 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
           status: result.status,
           error: result.error,
         })
-        throw new WebhookRejected(result.status as ContentfulStatusCode, result.error)
+        throw new WebhookRejected(
+          result.status as ContentfulStatusCode,
+          result.error,
+          {},
+          result.code ?? undefined,
+        )
       }
       log.info('webhook run started', { flowId: hook.flow_id, runId: result.runId })
       return result.runId
@@ -257,7 +273,7 @@ webhookIngestRoutes.post('/hooks/:token', async (c) => {
   } catch (err) {
     if (err instanceof WebhookRejected) {
       for (const [name, value] of Object.entries(err.headers)) c.header(name, value)
-      return finish(err.status, { error: err.message })
+      return finish(err.status, { error: err.message, ...(err.code ? { code: err.code } : {}) })
     }
     log.error('webhook trigger failed', { error: String(err) })
     return finish(502, { error: 'webhook trigger failed' })
