@@ -580,13 +580,16 @@ export interface RunCheckpointInfo {
   status: string
   completedNodeCount: number
   /** 挂起载荷（仅 awaiting_input 时非空）。options = 选择型问题的候选项（非选择型为空）；
-   *  deadlineAt = 应答窗关闭时刻（网关在挂起载荷里带着；过期自动收敛为失败）。 */
+   *  deadlineAt = 应答窗关闭时刻（网关在挂起载荷里带着；过期自动收敛为失败）；
+   *  suggestions = 没有options 时按需生成的推荐回答（2026-12-29；生成过一次网关就存下来，
+   *  旧网关 / 还没生成 → 空）。 */
   awaiting: {
     nodeId: string
     prompt: string
     inputType: string
     options: string[]
     deadlineAt: string | null
+    suggestions: string[]
   } | null
 }
 
@@ -610,9 +613,53 @@ export function normalizeRunCheckpoint(runId: string, raw: unknown): RunCheckpoi
             ? awaiting.options.filter((o): o is string => typeof o === 'string')
             : [],
           deadlineAt: str(awaiting.deadlineAt) ?? null,
+          suggestions: Array.isArray(awaiting.suggestions)
+            ? awaiting.suggestions.filter((x): x is string => typeof x === 'string' && !!x.trim())
+            : [],
         }
       : null,
   }
+}
+
+/** 推荐回答的来源：options = 节点自带的选项（界面摆成卡片，不生成）；cached / generated =
+ *  没有选项时按需生成的推荐（网关存进 checkpoint，之后走缓存）。 */
+export type AnswerSuggestionSource = 'options' | 'cached' | 'generated'
+
+export interface AnswerSuggestionsResult {
+  suggestions: string[]
+  source: AnswerSuggestionSource
+}
+
+/**
+ * 挂起应答的推荐回答（2026-12-29）。`null` = 没有推荐可用（run 不在等输入 / 网关生成
+ * 失败 / 旧网关没有这个端点）——调用方只是不摆卡片，文本框照常。
+ */
+export async function fetchAnswerSuggestions(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<AnswerSuggestionsResult | null> {
+  let res: Response
+  try {
+    res = await fetch(`/api/workflows/runs/${encodeURIComponent(runId)}/answer-suggestions`, {
+      cache: 'no-store',
+      signal,
+    })
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err
+    return null
+  }
+  if (!res.ok) return null
+  const body = (await res.json().catch(() => null)) as {
+    success?: boolean
+    data?: { suggestions?: unknown; source?: unknown }
+  } | null
+  const data = body?.success ? body.data : null
+  const list = data?.suggestions
+  if (!Array.isArray(list)) return null
+  const suggestions = list.filter((x): x is string => typeof x === 'string' && !!x.trim())
+  const source: AnswerSuggestionSource =
+    data?.source === 'options' || data?.source === 'cached' ? data.source : 'generated'
+  return { suggestions, source }
 }
 
 /**

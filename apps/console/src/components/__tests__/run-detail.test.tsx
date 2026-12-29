@@ -133,6 +133,8 @@ describe('RunDetail（运行现场页）', () => {
   let openReply: Reply
   // 挂起应答（2026-12-28）：缺省没桩到；用例里显式给
   let answerReply: Reply
+  /** 推荐回答端点（2026-12-29）：缺省 404 = 没有推荐（旧网关 / 生成失败），输入框照常。 */
+  let suggestionsReply: Reply
 
   beforeEach(() => {
     resetDirectoryOpenersCacheForTests()
@@ -158,6 +160,7 @@ describe('RunDetail（运行现场页）', () => {
     openersReply = { status: 404, body: { success: false, error: 'not stubbed' } }
     openReply = { status: 200, body: { success: true, data: { opened: true } } }
     answerReply = { status: 200, body: { success: true } }
+    suggestionsReply = { status: 404, body: { success: false, error: 'not stubbed' } }
     window.confirm = vi.fn(() => true)
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -172,6 +175,9 @@ describe('RunDetail（运行现场页）', () => {
       if (url.endsWith('/node-spans')) return json(spansReply.status, spansReply.body)
       if (url === `/api/runs/${RUN_ID}/result`) return json(resultReply.status, resultReply.body)
       if (url.endsWith('/checkpoint')) return json(checkpointReply.status, checkpointReply.body)
+      if (url.endsWith('/answer-suggestions')) {
+        return json(suggestionsReply.status, suggestionsReply.body)
+      }
       if (url.endsWith('/live')) return json(404, { success: false, error: 'not live' })
       if (url.endsWith('/cancel')) {
         return json(200, { success: true, data: { runId: RUN_ID, cancelled: true } })
@@ -543,7 +549,8 @@ describe('RunDetail（运行现场页）', () => {
     )
   })
 
-  it('挂起等输入（选择型）：候选项来自 checkpoint 的 options；读不到挂起载荷就退回车票', async () => {
+  it('挂起等输入（选择型）：options 摆成可点的卡片 + 输入框始终在场；读不到挂起载荷就退回车票', async () => {
+    const user = userEvent.setup()
     checkpointReply = {
       status: 200,
       body: {
@@ -566,12 +573,23 @@ describe('RunDetail（运行现场页）', () => {
       body: spansEnvelope('awaiting_input', [span('gate', 'running')]),
     }
     const first = render(<RunDetail runId={RUN_ID} />)
-    const select = await screen.findByRole('combobox', { name: '放行吗？' })
-    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual([
-      '（待选择）',
-      '放行',
-      '驳回',
-    ])
+    // 2026-12-29：不再是下拉——卡片点一下就填进输入框（可改），不点也能自己写
+    const chips = await screen.findAllByTestId('answer-suggestion')
+    expect(chips.map((c) => c.textContent)).toEqual(['放行', '驳回'])
+    expect(screen.getByTestId('answer-suggestions')).toHaveAttribute('data-source', 'options')
+    expect(screen.queryByRole('combobox')).toBeNull()
+    // 自带选项 → 不去调推荐端点
+    expect(callsTo('/answer-suggestions', 'GET')).toHaveLength(0)
+    const box = screen.getByRole('textbox', { name: '放行吗？' }) as HTMLTextAreaElement
+    expect(box.placeholder).toBe('其他（自己写）…')
+    await user.click(chips[0]!)
+    expect(box.value).toBe('放行')
+    expect(chips[0]).toHaveAttribute('aria-pressed', 'true')
+    // 点完还能改
+    await user.clear(box)
+    await user.type(box, '放行，但先看第二版')
+    expect(box.value).toBe('放行，但先看第二版')
+    expect(chips[0]).toHaveAttribute('aria-pressed', 'false')
     first.unmount()
 
     // 旧网关 / 端点出错：checkpoint 不是 awaiting_input → 车票
@@ -586,6 +604,97 @@ describe('RunDetail（运行现场页）', () => {
     const ticket = await screen.findByTestId('run-detail-awaiting')
     await waitFor(() => expect(ticket).toHaveTextContent('流程在等你的输入'))
     expect(screen.queryByTestId('run-awaiting-answer')).toBeNull()
+  })
+
+  it('挂起等输入（自由文本、节点没给选项）：按需拉推荐回答 → 点一条填进输入框（可改）→ 继续运行', async () => {
+    const user = userEvent.setup()
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('awaiting_input', [span('gate', 'running')]),
+    }
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          runId: RUN_ID,
+          status: 'awaiting_input',
+          completedNodeCount: 1,
+          awaiting: {
+            nodeId: 'gate',
+            prompt: '请提供姓名、职业与风格偏好',
+            inputType: 'text',
+            options: [],
+          },
+        },
+      },
+    }
+    suggestionsReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          source: 'generated',
+          suggestions: [
+            '姓名：李明；职业：前端工程师；风格：简约',
+            '姓名：王芳；职业：设计师；风格：活泼',
+          ],
+        },
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    await screen.findByTestId('run-awaiting-answer')
+    // 先是「正在准备」的占位，推荐回来后摆成卡片
+    const chips = await screen.findAllByTestId('answer-suggestion')
+    expect(chips.map((c) => c.textContent)).toEqual([
+      '姓名：李明；职业：前端工程师；风格：简约',
+      '姓名：王芳；职业：设计师；风格：活泼',
+    ])
+    expect(screen.getByTestId('answer-suggestions')).toHaveAttribute('data-source', 'generated')
+    expect(callsTo('/answer-suggestions', 'GET')).toHaveLength(1)
+    // 没点之前输入框是空的、按钮禁用
+    const box = screen.getByRole('textbox', {
+      name: '请提供姓名、职业与风格偏好',
+    }) as HTMLTextAreaElement
+    expect(box.value).toBe('')
+    expect(screen.getByRole('button', { name: '继续运行' })).toBeDisabled()
+    await user.click(chips[0]!)
+    expect(box.value).toBe('姓名：李明；职业：前端工程师；风格：简约')
+    await user.type(box, '，博客也要')
+    await user.click(screen.getByRole('button', { name: '继续运行' }))
+    await waitFor(() => expect(callsTo('/answer', 'POST')).toHaveLength(1))
+    expect(callsTo('/answer', 'POST')[0]!.body).toEqual({
+      answer: '姓名：李明；职业：前端工程师；风格：简约，博客也要',
+    })
+  })
+
+  it('推荐回答没准备出来（端点 502 / 旧网关 404）：不摆卡片，输入框照常能答', async () => {
+    const user = userEvent.setup()
+    spansReply = {
+      status: 200,
+      body: spansEnvelope('awaiting_input', [span('gate', 'running')]),
+    }
+    checkpointReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: {
+          runId: RUN_ID,
+          status: 'awaiting_input',
+          completedNodeCount: 1,
+          awaiting: { nodeId: 'gate', prompt: '说说你的想法', inputType: 'text', options: [] },
+        },
+      },
+    }
+    suggestionsReply = { status: 502, body: { success: false, code: 'suggestion_failed' } }
+    render(<RunDetail runId={RUN_ID} />)
+    await screen.findByTestId('run-awaiting-answer')
+    await waitFor(() => expect(callsTo('/answer-suggestions', 'GET')).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('answer-suggestions')).toBeNull())
+    const box = screen.getByRole('textbox', { name: '说说你的想法' })
+    await user.type(box, '自己写')
+    await user.click(screen.getByRole('button', { name: '继续运行' }))
+    await waitFor(() => expect(callsTo('/answer', 'POST')).toHaveLength(1))
   })
 
   it('「按意见修改并重跑」跳过来：页头有交代（改了什么，几个节点），点「知道了」收起；结果下有意见框', async () => {

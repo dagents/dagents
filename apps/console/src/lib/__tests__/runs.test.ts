@@ -10,6 +10,7 @@ import {
   buildRunsQueryString,
   canCancelRun,
   cancelRun,
+  fetchAnswerSuggestions,
   fetchRunCheckpoint,
   fetchRunItem,
   fetchRunStats,
@@ -436,15 +437,24 @@ describe('normalizeRunItem / normalizeRunCheckpoint（边界归一）', () => {
       runId: 'r1',
       status: 'awaiting_input',
       completedNodeCount: 2,
-      // 选择型问题的候选项只留字符串（现场页应答框的下拉用）；deadlineAt = 应答窗关闭时刻
+      // 选择型问题的候选项只留字符串（现场页摆成可点的卡片）；deadlineAt = 应答窗关闭时刻；
+      // suggestions = 按需生成的推荐回答（没有 → 空）
       awaiting: {
         nodeId: 'n1',
         prompt: 'ok?',
         inputType: 'confirm',
         options: ['yes', 'no'],
         deadlineAt: '2026-12-29T06:00:00.000Z',
+        suggestions: [],
       },
     })
+    // 已生成过的推荐回答跟着载荷回来（只留非空字符串）
+    expect(
+      normalizeRunCheckpoint('r1', {
+        status: 'awaiting_input',
+        awaiting: { prompt: 'ok?', suggestions: ['先做一版看看', 42, ' '] },
+      }).awaiting?.suggestions,
+    ).toEqual(['先做一版看看'])
     expect(normalizeRunCheckpoint('r1', { status: 'resumable' })).toEqual({
       runId: 'r1',
       status: 'resumable',
@@ -767,6 +777,37 @@ describe('stats / 单 run 动作', () => {
     })
     stubFetch({ '/checkpoint': () => jsonResponse({ success: false, error: 'db down' }, 502) })
     await expect(fetchRunCheckpoint('r1')).rejects.toMatchObject({ status: 502 })
+  })
+
+  it('fetchAnswerSuggestions：GET answer-suggestions；非 2xx / 形状不对 → null（没有推荐而已）', async () => {
+    const calls = stubFetch({
+      '/answer-suggestions': () =>
+        jsonResponse({
+          success: true,
+          data: { source: 'generated', suggestions: ['一', '二', 3] },
+        }),
+    })
+    expect(await fetchAnswerSuggestions('r1')).toEqual({
+      suggestions: ['一', '二'],
+      source: 'generated',
+    })
+    expect(calls[0]).toBe('/api/workflows/runs/r1/answer-suggestions')
+    // 节点自带选项 → 空清单 + options
+    stubFetch({
+      '/answer-suggestions': () =>
+        jsonResponse({ success: true, data: { suggestions: [], source: 'options' } }),
+    })
+    expect(await fetchAnswerSuggestions('r1')).toEqual({ suggestions: [], source: 'options' })
+    // 生成失败 502 / 旧网关 404 / 不在等输入 409 → null
+    for (const status of [502, 404, 409]) {
+      stubFetch({
+        '/answer-suggestions': () =>
+          jsonResponse({ success: false, error: 'x', code: 'suggestion_failed' }, status),
+      })
+      expect(await fetchAnswerSuggestions('r1')).toBeNull()
+    }
+    stubFetch({ '/answer-suggestions': () => jsonResponse({ success: true, data: { nope: 1 } }) })
+    expect(await fetchAnswerSuggestions('r1')).toBeNull()
   })
 
   it('cancelRun：POST 到既有 cancel 路由；网关 409（无活执行）原样抛 ApiError', async () => {

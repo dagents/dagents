@@ -418,6 +418,14 @@
   overflow-wrap: anywhere;
 }
 .canvas-awaiting-input { flex: 1; min-width: 160px; }
+/* 可点的选项 / 推荐回答（2026-12-29）：独占一行，长的推荐回答在面板里最多露两行
+   （悬停看全文；点一下填进输入框）。应答条要紧凑，不铺开成现场页那样的大卡片。 */
+.canvas-awaiting-suggestions { flex: 1 1 100%; }
+.canvas-awaiting-suggestions .ans-chip {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.canvas-awaiting-suggestions .ans-chip-dot { margin-top: 4px; }
 
 /* 终端视图（2026-09-22 去框运动终局 + 密度重构，面板作用域覆盖 ——
  * run-terminal.css 全局皮肤被 chat ProcessFold 共用，不动它避免跨面

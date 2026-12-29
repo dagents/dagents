@@ -242,8 +242,14 @@ export const runs: Record<string, string> = {
     'The run is waiting for your input, but its workflow has been deleted — it cannot be answered here.',
   '已提交，等待流程继续…': 'Submitted — waiting for the run to continue…',
   '已提交，流程接着跑…': 'Submitted — the run continues.',
-  '选一个，流程会从这里接着跑。': 'Pick one and the run continues from here.',
   '回答后流程会从这里接着跑。': 'Answer and the run continues from here.',
+  // 可点的选项 / 推荐回答（answer-suggestions.tsx，2026-12-29）
+  '选项': 'Options',
+  '推荐回答': 'Suggested answers',
+  '正在准备几个推荐回答…': 'Preparing a few suggested answers…',
+  '点一个填入，也可在下面自己写': 'Click one to fill it in, or write your own below',
+  '点一条填入，可再改': 'Click one to fill it in — you can still edit it',
+  '其他（自己写）…': 'Other (write your own)…',
   '流程在等你的输入——到画布里应答，它会接着跑。':
     'The workflow is waiting for your input — answer in the canvas and it continues.',
   '这次运行读不出来——网关可能暂时不可用。':

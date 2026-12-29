@@ -36,6 +36,7 @@ import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
 import { dualBasisTokens, runFreshCost } from '@/lib/run-tokens'
 import { formatUsdPrecise } from '@/lib/usage-summary'
+import { AnswerSuggestionChips, useAnswerSuggestions } from '@/components/answer-suggestions'
 import './canvas-results.css'
 
 /** 页面 runState 的共享联合（页面 useState 与本组件 props 同一形状）。
@@ -607,6 +608,10 @@ export function CanvasResultsPanel({
   // 挂起应答输入态（awaiting bar 受控）：提交回执 true 才清空
   const [answerText, setAnswerText] = useState('')
   const [answerBusy, setAnswerBusy] = useState(false)
+  // 可点的选项 / 推荐回答（2026-12-29）：节点自带 options 立刻给，没有就按需生成
+  // （网关存进 checkpoint；现场页先打开过的话这里就是缓存）
+  const { suggestions: answerSuggestions, loading: suggestionsLoading, source: suggestionsSource } =
+    useAnswerSuggestions(runId, runState === 'awaiting' ? awaitingInfo : null)
   const submitAnswer = useCallback(async (): Promise<void> => {
     const answer = answerText.trim()
     if (!answer || answerBusy) return
@@ -665,30 +670,27 @@ export function CanvasResultsPanel({
       {runState === 'awaiting' && awaitingInfo ? (
         <div className='canvas-awaiting-bar'>
           <span className='canvas-awaiting-prompt'>{awaitingInfo.prompt}</span>
-          {awaitingInfo.options.length > 0 ? (
-            <select
-              className='input canvas-awaiting-input'
-              value={answerText}
-              onChange={(e) => setAnswerText(e.target.value)}
-              aria-label={awaitingInfo.prompt}
-            >
-              <option value=''>{t('（待选择）')}</option>
-              {awaitingInfo.options.map((o) => (
-                <option key={o} value={o}>{o}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              className='input canvas-awaiting-input'
-              type='text'
-              value={answerText}
-              placeholder={t('输入答案后继续')}
-              onChange={(e) => setAnswerText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void submitAnswer()
-              }}
+          <div className='canvas-awaiting-suggestions'>
+            <AnswerSuggestionChips
+              suggestions={answerSuggestions}
+              active={answerText.trim()}
+              onPick={setAnswerText}
+              disabled={answerBusy}
+              loading={suggestionsLoading}
+              source={suggestionsSource}
             />
-          )}
+          </div>
+          <input
+            className='input canvas-awaiting-input'
+            type='text'
+            value={answerText}
+            placeholder={answerSuggestions.length > 0 ? t('其他（自己写）…') : t('输入答案后继续')}
+            aria-label={awaitingInfo.prompt}
+            onChange={(e) => setAnswerText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitAnswer()
+            }}
+          />
           <button
             type='button'
             className='btn btn-primary btn-compact'

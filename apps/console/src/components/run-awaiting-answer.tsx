@@ -8,6 +8,10 @@
  * 这里直接应答：读 checkpoint 的 awaiting 载荷（问题 / 输入类型 / 选项）→ 填 →
  * POST answer → 同 runId 原地续跑，页面自己的轮询与直播接着走。
  *
+ * 选项是可点的卡片，不是下拉（2026-12-29，用户反馈「用户很懒的尽量提供选项，再提供
+ * 其他可输入的输入框」）：节点自带 options → 摆成卡片；没有 options → 按需生成几条
+ * 推荐回答（useAnswerSuggestions）。输入框始终在场：点一条填进去可改，不点就自己写。
+ *
  * 读不到载荷（旧网关 / checkpoint 端点出错）→ `unavailable`，调用方退回车票。
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -16,6 +20,7 @@ import { useI18n } from '@/i18n'
 import { fetchRunCheckpoint, type RunCheckpointInfo } from '@/lib/runs'
 import { formatDateTime } from '@/lib/format'
 import { explainGatewayRejection } from '@/lib/gateway-error-explain'
+import { AnswerSuggestionChips, useAnswerSuggestions } from '@/components/answer-suggestions'
 import './run-awaiting-answer.css'
 
 type Awaiting = NonNullable<RunCheckpointInfo['awaiting']>
@@ -40,6 +45,12 @@ export function RunAwaitingAnswer({
   const [busy, setBusy] = useState(false)
   /** 已提交：状态还是 awaiting_input 的那几秒里不把输入框再摆出来。 */
   const [sent, setSent] = useState(false)
+  // 可点的选项 / 推荐回答（节点自带 options 立刻给；没有就按需生成）
+  const {
+    suggestions,
+    loading: suggestionsLoading,
+    source: suggestionsSource,
+  } = useAnswerSuggestions(runId, awaiting)
 
   // 回调用 ref 转一手：调用方每次渲染给新函数也不至于重读 checkpoint
   const onUnavailableRef = useRef(onUnavailable)
@@ -111,7 +122,7 @@ export function RunAwaitingAnswer({
   }
 
   const options = awaiting.options ?? []
-  const placeholder = t('输入答案后继续')
+  const placeholder = options.length > 0 ? t('其他（自己写）…') : t('输入答案后继续')
   return (
     <div className="rd-awaiting" data-testid="run-awaiting-answer">
       <div className="rd-awaiting-head">
@@ -125,36 +136,27 @@ export function RunAwaitingAnswer({
         )}
       </div>
       <div className="rd-awaiting-prompt">{awaiting.prompt}</div>
-      {options.length > 0 ? (
-        <select
-          className="input rd-awaiting-input"
-          value={answer}
-          onChange={(e) => setAnswer(e.target.value)}
-          aria-label={awaiting.prompt}
-          disabled={busy}
-        >
-          <option value="">{t('（待选择）')}</option>
-          {options.map((o) => (
-            <option key={o} value={o}>
-              {o}
-            </option>
-          ))}
-        </select>
-      ) : (
-        <textarea
-          className="input rd-awaiting-input"
-          value={answer}
-          placeholder={placeholder}
-          rows={3}
-          onChange={(e) => setAnswer(e.target.value)}
-          onKeyDown={(e) => {
-            // Ctrl/⌘+Enter 提交：纯 Enter 留给多行回答
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit()
-          }}
-          aria-label={awaiting.prompt}
-          disabled={busy}
-        />
-      )}
+      <AnswerSuggestionChips
+        suggestions={suggestions}
+        active={answer.trim()}
+        onPick={(text) => setAnswer(text)}
+        disabled={busy}
+        loading={suggestionsLoading}
+        source={suggestionsSource}
+      />
+      <textarea
+        className="input rd-awaiting-input"
+        value={answer}
+        placeholder={placeholder}
+        rows={options.length > 0 ? 2 : 3}
+        onChange={(e) => setAnswer(e.target.value)}
+        onKeyDown={(e) => {
+          // Ctrl/⌘+Enter 提交：纯 Enter 留给多行回答
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit()
+        }}
+        aria-label={awaiting.prompt}
+        disabled={busy}
+      />
       <div className="rd-awaiting-actions">
         <button
           type="button"
@@ -164,9 +166,7 @@ export function RunAwaitingAnswer({
         >
           {t('继续运行')}
         </button>
-        <span className="rd-awaiting-hint muted">
-          {options.length > 0 ? t('选一个，流程会从这里接着跑。') : t('回答后流程会从这里接着跑。')}
-        </span>
+        <span className="rd-awaiting-hint muted">{t('回答后流程会从这里接着跑。')}</span>
       </div>
     </div>
   )
