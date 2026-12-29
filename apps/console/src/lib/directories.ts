@@ -27,15 +27,33 @@ export async function fetchDirectories(signal?: AbortSignal): Promise<Directory[
   return data.items
 }
 
+/** 选择框调用的结果：两种「没拿到路径」要分开——取消是用户的本意，不可用得给别的路。 */
+export interface DirectoryPickResult {
+  path: string | null
+  /** 网关所在的机器上没有选择框程序（容器 / 无显示器）：点了也弹不出框，界面应转手动输入。 */
+  unavailable: boolean
+}
+
 /**
  * Open the OS-native directory picker (gateway spawns osascript / zenity /
  * PowerShell) and resolve with the chosen absolute path, or null if the
  * user cancelled. The browser cannot read absolute paths itself, so this
  * proxies to the locally-running gateway which has filesystem access.
+ *
+ * `unavailable` 只在网关明确说「没有选择框程序」时为 true（旧网关不回这个字段 → false）。
  */
+export async function pickDirectoryDetailed(): Promise<DirectoryPickResult> {
+  const data = await apiFetch<{ path: string | null; unavailable?: unknown }>(
+    '/api/directories/pick',
+    undefined,
+    'directory pick',
+  )
+  return { path: data.path, unavailable: data.unavailable === true }
+}
+
+/** 只要路径的简写（取消 / 不可用都是 null）。 */
 export async function pickDirectory(): Promise<string | null> {
-  const data = await apiFetch<{ path: string | null }>('/api/directories/pick', undefined, 'directory pick')
-  return data.path
+  return (await pickDirectoryDetailed()).path
 }
 
 export async function createDirectory(body: {

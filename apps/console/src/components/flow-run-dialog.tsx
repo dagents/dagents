@@ -14,7 +14,8 @@
  */
 import { useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
-import { type Directory, directoryOptionLabel } from '@/lib/directories'
+import { DirectorySelect } from '@/components/directory-select'
+import { type Directory } from '@/lib/directories'
 import { extractHumanInputPrompts, buildHumanInputsState, type HumanInputSpec } from '@/lib/flow-human-inputs'
 import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
 import { useI18n } from '@/i18n'
@@ -34,6 +35,8 @@ export interface FlowRunDialogProps {
   directories: Directory[]
   dirId: string
   onDirChange: (id: string) => void
+  /** 对话框里就地添加了目录：父组件并进清单并选中新目录（清单与记忆键归父组件）。 */
+  onDirAdded: (dir: Directory) => void
   onCancel: () => void
   /** 提交（输入文本 + HumanInput 预供答案表）—— 父组件负责发起异步运行
    *  并关闭本对话框。answers 键为节点 id（buildHumanInputsState 转键控）。 */
@@ -51,6 +54,7 @@ export function FlowRunDialog({
   directories,
   dirId,
   onDirChange,
+  onDirAdded,
   onCancel,
   onSubmit,
   inputHint,
@@ -160,16 +164,16 @@ export function FlowRunDialog({
           <div className="form-section">
             <div className="form-section-label">{t('项目目录')}</div>
             <div className="field">
-              <select className="input" value={dirId} onChange={(e) => onDirChange(e.target.value)}>
-                {directories.length === 0 ? (
-                  <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
-                ) : null}
-                {directories.map((d) => (
-                  <option key={d.id} value={d.id} title={d.path}>
-                    {directoryOptionLabel(d)}
-                  </option>
-                ))}
-              </select>
+              <DirectorySelect
+                className="input"
+                ariaLabel={t('项目目录')}
+                directories={directories}
+                value={dirId}
+                onChange={onDirChange}
+                onAdded={onDirAdded}
+                emptyOption={t('（无目录 — Agent 在网关目录运行）')}
+                testId="run-dialog-directory"
+              />
               <div className="modal-hint" style={{ fontSize: 'var(--text-xs)', color: 'var(--meta)' }}>
                 {t('Agent 将在所选项目目录中读写文件、执行命令')}
               </div>

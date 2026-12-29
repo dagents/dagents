@@ -239,6 +239,13 @@ export const settings: Record<string, string> = {
   '添加中…': 'Adding…',
   '已添加目录「{name}」': 'Added directory “{name}”',
   '添加项目目录失败：{error}': 'Failed to add project directory: {error}',
+  // 就地添加目录（DirectorySelect，2026-12-29）：选到已登记的目录直接选中；选择框不可用转手动输入时的解释
+  '这个目录已经登记过了，已帮你选中': 'This directory is already registered — selected it for you',
+  '这台机器上没有可用的文件夹选择框，直接填路径登记。':
+    'This machine has no folder-picker dialog available — enter the path directly.',
+  'Dagents 运行在容器里，没有系统文件夹选择框——直接填路径。':
+    'Dagents is running in a container, where the system folder picker is unavailable — enter the path directly.',
+  '系统文件夹选择框没能打开：{error}': 'The system folder picker could not be opened: {error}',
   // 一键打开（DirectoryOpenButton，2026-12-26；运行现场页页头也用这组词）
   '打开目录': 'Open folder',
   '打开目录「{name}」': 'Open folder “{name}”',

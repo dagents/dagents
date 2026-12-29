@@ -192,6 +192,15 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   } | null>(null)
   const [runDirectories, setRunDirectories] = useState<Directory[]>([])
   const [runDirId, setRunDirId] = useState('')
+  /** 运行目录的记忆键——与画布运行面板 / 一句话生成共用（同一个「运行目录」，设一次处处生效）。 */
+  const rememberRunDir = useCallback((id: string): void => {
+    setRunDirId(id)
+    try {
+      window.localStorage.setItem('dagents.canvas.runDir', id)
+    } catch {
+      /* 私隐模式等场景忽略 */
+    }
+  }, [])
   // Inline delete confirmation per card (danger-tinted row; its class name
   // .chat-nav-chat-delete-confirm is historical, styled in flows.css).
   const [deletingFlowId, setDeletingFlowId] = useState<string | null>(null)
@@ -854,13 +863,11 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
           dirId={runDirId}
           inputHint={runDialogFlow.inputHint}
           inputExample={runDialogFlow.inputExample}
-          onDirChange={(id) => {
-            setRunDirId(id)
-            try {
-              window.localStorage.setItem('dagents.canvas.runDir', id)
-            } catch {
-              /* 私隐模式等场景忽略 */
-            }
+          onDirChange={rememberRunDir}
+          onDirAdded={(dir) => {
+            // 运行对话框里就地添加：并进清单、选中、记住（与下拉选择同一条记忆）
+            setRunDirectories((prev) => [dir, ...prev.filter((d) => d.id !== dir.id)])
+            rememberRunDir(dir.id)
           }}
           onCancel={() => setRunDialogFlow(null)}
           onSubmit={(input, humanAnswers) => {

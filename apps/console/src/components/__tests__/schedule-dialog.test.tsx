@@ -29,7 +29,13 @@ const DIRS = [
 ]
 
 vi.mock('@/components/use-directories', () => ({
-  useDirectories: () => ({ directories: DIRS, loading: false, error: null, reload: vi.fn() }),
+  useDirectories: () => ({
+    directories: DIRS,
+    loading: false,
+    error: null,
+    reload: vi.fn(),
+    upsert: vi.fn(),
+  }),
 }))
 
 interface Call {

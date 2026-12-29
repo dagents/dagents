@@ -3,7 +3,8 @@
  *
  * 钉住的是从 Chat 会话树回迁时必须保持的行为契约：
  *   §1 列表来自 GET /api/directories；零目录时给出空态引导
- *   §2 添加：/api/directories/pick → 拿到路径才 POST；用户取消（path=null）不发 POST
+ *   §2 添加：/api/directories/pick → 拿到路径才 POST；用户取消（path=null）不发 POST；
+ *      网关说没有选择框程序（unavailable，2026-12-29）→ 同一个按钮转手动输入弹窗并解释
  *   §3 改名：行内输入，Enter → PATCH { name }；Esc 取消不发请求；失焦即确认
  *   §4 删除必须二次确认：先出 alertdialog（初始焦点在「取消」）、此前零 DELETE；
  *      「取消」不发请求；「确认删除」才发 DELETE 并移除该行
@@ -69,6 +70,8 @@ let originalFetch: typeof globalThis.fetch
 const calls: Call[] = []
 /** /api/directories/pick 的返回路径；null = 用户在系统选择框里取消。 */
 let pickedPath: string | null = '/Users/dev/gamma'
+/** 网关所在机器没有选择框程序（容器 / 无显示器）：/pick 回 unavailable: true。 */
+let pickUnavailable = false
 let listPayload: DirDTO[] = DIRS
 /** 网关的部署形态（/api/cli-runtimes 的 deployment 字段）。 */
 let deployment: 'native' | 'docker' = 'native'
@@ -78,6 +81,7 @@ let openersPayload: unknown = null
 beforeEach(() => {
   calls.length = 0
   pickedPath = '/Users/dev/gamma'
+  pickUnavailable = false
   listPayload = DIRS
   deployment = 'native'
   openersPayload = null
@@ -101,7 +105,10 @@ beforeEach(() => {
       return jsonResponse({ success: true, data: { opened: true, opener: 'vscode' } })
     }
     if (path === '/api/directories/pick' && method === 'GET') {
-      return jsonResponse({ success: true, data: { path: pickedPath } })
+      return jsonResponse({
+        success: true,
+        data: pickUnavailable ? { path: null, unavailable: true } : { path: pickedPath },
+      })
     }
     if (path === '/api/cli-runtimes' && method === 'GET') {
       return jsonResponse({
@@ -195,6 +202,24 @@ describe('DirectoriesTab — §2 添加', () => {
       expect(screen.getByRole('button', { name: '+ 添加目录' })).not.toBeDisabled()
     })
     expect(calls.some((c) => c.method === 'POST')).toBe(false)
+  })
+
+  it('这台机器没有选择框程序（unavailable）→ 「添加目录」转手动输入弹窗并解释；填路径后登记', async () => {
+    pickUnavailable = true
+    await renderTab()
+    expect(await screen.findByText('Alpha 项目')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+ 添加目录' }))
+    const modal = await screen.findByTestId('dir-manual-modal')
+    expect(
+      within(modal).getByText('这台机器上没有可用的文件夹选择框，直接填路径登记。'),
+    ).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST')).toBe(false)
+    fireEvent.change(screen.getByTestId('dir-manual-input'), {
+      target: { value: '/Users/dev/gamma' },
+    })
+    fireEvent.click(screen.getByTestId('dir-manual-submit'))
+    expect(await screen.findByText('gamma')).toBeInTheDocument()
+    expect(screen.queryByTestId('dir-manual-modal')).not.toBeInTheDocument()
   })
 })
 

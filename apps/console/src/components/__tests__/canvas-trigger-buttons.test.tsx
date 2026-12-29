@@ -14,7 +14,13 @@ import { CanvasTriggerButtons } from '@/components/canvas/canvas-trigger-buttons
 const FLOW = '11111111-1111-4111-8111-111111111111'
 
 vi.mock('@/components/use-directories', () => ({
-  useDirectories: () => ({ directories: [], loading: false, error: null, reload: vi.fn() }),
+  useDirectories: () => ({
+    directories: [],
+    loading: false,
+    error: null,
+    reload: vi.fn(),
+    upsert: vi.fn(),
+  }),
 }))
 
 function json(body: unknown, status = 200): Response {

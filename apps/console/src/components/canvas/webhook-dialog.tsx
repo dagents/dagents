@@ -19,6 +19,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useDirectories } from '@/components/use-directories'
+import { DirectorySelect } from '@/components/directory-select'
 import { useI18n } from '@/i18n'
 import { timeAgo, timeTitle } from '@/lib/format'
 import {
@@ -31,7 +32,6 @@ import {
   putWebhook,
   type FlowWebhook,
 } from '@/lib/flow-triggers'
-import { directoryOptionLabel } from '@/lib/directories'
 import './webhook-dialog.css'
 
 export interface WebhookDialogProps {
@@ -77,7 +77,7 @@ function WebhookDialogBody({
 }: Omit<WebhookDialogProps, 'open'>): React.ReactElement {
   const { t } = useI18n()
   const toast = useToast()
-  const { directories } = useDirectories()
+  const { directories, upsert: upsertDirectory } = useDirectories()
 
   /** undefined = 加载中；null = 未配置。 */
   const [webhook, setWebhook] = useState<FlowWebhook | null | undefined>(undefined)
@@ -197,7 +197,6 @@ function WebhookDialogBody({
   const configured = webhook != null
   const enabled = webhook?.enabled === true
   const dirDirty = configured && dirId !== (webhook?.directoryId ?? '')
-  const dirMissing = dirId !== '' && !directories.some((d) => d.id === dirId)
   const curl = minted ? buildWebhookCurl(minted.path) : ''
   // 已配置但未揭示（重开对话框）：地址里没有 token，示例用占位符——调用约定
   // （幂等 / 限流 / 请求体映射）不该只在「创建那一刻」的面板里出现（挑刺客户第 3 轮）
@@ -368,21 +367,20 @@ function WebhookDialogBody({
           <section className="form-section wh-section">
             <div className="field">
               <label htmlFor="wh-dir">{t('项目目录')}</label>
-              <select
+              <DirectorySelect
                 id="wh-dir"
                 className="select"
+                directories={directories}
                 value={dirId}
                 disabled={busy !== null || webhook === undefined}
-                onChange={(e) => setDirChoice(e.target.value)}
-              >
-                <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
-                {dirMissing ? <option value={dirId}>{t('（已删除的目录）')}</option> : null}
-                {directories.map((d) => (
-                  <option key={d.id} value={d.id} title={d.path}>
-                    {directoryOptionLabel(d)}
-                  </option>
-                ))}
-              </select>
+                onChange={setDirChoice}
+                onAdded={(dir) => {
+                  upsertDirectory(dir)
+                  setDirChoice(dir.id)
+                }}
+                emptyOption={t('（无目录 — Agent 在网关目录运行）')}
+                missingOption={t('（已删除的目录）')}
+              />
               <span className="field-hint">{t('Webhook 触发的运行在这个目录里执行。')}</span>
             </div>
             {dirDirty ? (

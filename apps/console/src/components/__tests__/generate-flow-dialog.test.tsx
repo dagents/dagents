@@ -61,6 +61,10 @@ describe('GenerateFlowDialog（说需求 → 直接出结果）', () => {
   let calls: Call[]
   let runReply: { status: number; body: unknown }
   let generatorReply: { status: number; body: unknown }
+  /** 项目目录清单；空数组 = 一个目录都没登记过的新用户 */
+  let dirItems: Array<{ id: string; path: string; name: string }>
+  /** 系统选择框选中的路径；null = 用户取消 */
+  let pickedPath: string | null
   const onClose = vi.fn()
   const onCreated = vi.fn()
 
@@ -68,6 +72,11 @@ describe('GenerateFlowDialog（说需求 → 直接出结果）', () => {
     originalFetch = globalThis.fetch
     calls = []
     runReply = { status: 200, body: { success: true, data: { runId: 'run-1', async: true } } }
+    dirItems = [
+      { id: 'd1', path: '/p/alpha', name: 'alpha' },
+      { id: 'd2', path: '/p/beta', name: 'beta' },
+    ]
+    pickedPath = '/p/gamma'
     generatorReply = {
       status: 200,
       body: { success: true, data: { flowData: GENERATED_FLOW, bindings: null } },
@@ -86,15 +95,17 @@ describe('GenerateFlowDialog（说需求 → 直接出结果）', () => {
         body: init?.body ? JSON.parse(String(init.body)) : null,
         headers: (init?.headers ?? {}) as Record<string, string>,
       })
-      if (url === '/api/directories') {
+      if (url === '/api/directories' && method === 'GET') {
+        return json(200, { success: true, data: { items: dirItems } })
+      }
+      if (url === '/api/directories/pick') {
+        return json(200, { success: true, data: { path: pickedPath } })
+      }
+      if (url === '/api/directories' && method === 'POST') {
+        const body = init?.body ? (JSON.parse(String(init.body)) as { path: string }) : null
         return json(200, {
           success: true,
-          data: {
-            items: [
-              { id: 'd1', path: '/p/alpha', name: 'alpha' },
-              { id: 'd2', path: '/p/beta', name: 'beta' },
-            ],
-          },
+          data: { directory: { id: 'd3', path: body?.path ?? '', name: 'gamma' } },
         })
       }
       if (url === '/api/flow-generator') return json(generatorReply.status, generatorReply.body)
@@ -186,5 +197,62 @@ describe('GenerateFlowDialog（说需求 → 直接出结果）', () => {
     expect(onCreated).not.toHaveBeenCalled()
     // 失败后按钮恢复可点（可以改了描述再试）
     expect(screen.getByRole('button', { name: '生成并运行' })).toBeEnabled()
+  })
+  describe('GenerateFlowDialog · 项目目录在对话框里就地添加（2026-12-29）', () => {
+    it('一个目录都没登记：目录区照样在场——下拉停在「无目录」，旁边就是「添加目录」', async () => {
+      dirItems = []
+      const user = userEvent.setup()
+      render(<GenerateFlowDialog open onClose={onClose} onCreated={onCreated} />)
+      const select = (await screen.findByTestId('genflow-directory')) as HTMLSelectElement
+      // 此前零目录时整段不渲染：新用户不知道有「项目目录」这回事
+      expect(Array.from(select.options).map((o) => o.textContent)).toEqual([
+        '（无目录 — Agent 在网关目录运行）',
+      ])
+      expect(screen.getByTestId('dir-select-add')).toBeInTheDocument()
+      expect(screen.getByText('项目目录')).toBeInTheDocument()
+      // 不点添加直接跑：不带目录
+      await user.type(
+        screen.getByPlaceholderText('例如：调研三个竞品的定价策略，给我一份对比报告'),
+        SENTENCE,
+      )
+      await user.click(screen.getByRole('button', { name: '生成并运行' }))
+      await waitFor(() => expect(runCalls()).toHaveLength(1))
+      // 请求体里没有 directoryId 键
+      expect((runCalls()[0]!.body as { directoryId?: string }).directoryId).toBeUndefined()
+    })
+
+    it('点「添加目录」→ 系统选择框 → 登记：下拉选中新目录、记住它，随后起跑就带着它', async () => {
+      const user = userEvent.setup()
+      render(<GenerateFlowDialog open onClose={onClose} onCreated={onCreated} />)
+      const select = (await screen.findByTestId('genflow-directory')) as HTMLSelectElement
+      expect(select.value).toBe('d1')
+      await user.click(screen.getByTestId('dir-select-add'))
+      await waitFor(() => expect(select.value).toBe('d3'))
+      const post = calls.find((c) => c.url === '/api/directories' && c.method === 'POST')
+      expect(post?.body).toEqual({ path: '/p/gamma' })
+      expect(window.localStorage.getItem('dagents.canvas.runDir')).toBe('d3')
+      // 新目录出现在下拉里
+      // 第一项是「（无目录…）」占位
+      expect(Array.from(select.options).map((o) => o.value)).toEqual(['', 'd3', 'd1', 'd2'])
+      await user.type(
+        screen.getByPlaceholderText('例如：调研三个竞品的定价策略，给我一份对比报告'),
+        SENTENCE,
+      )
+      await user.click(screen.getByRole('button', { name: '生成并运行' }))
+      await waitFor(() => expect(runCalls()).toHaveLength(1))
+      expect((runCalls()[0]!.body as { directoryId: string }).directoryId).toBe('d3')
+    })
+
+    it('系统选择框里取消：什么都不发生（不登记、选择不变）', async () => {
+      pickedPath = null
+      const user = userEvent.setup()
+      render(<GenerateFlowDialog open onClose={onClose} onCreated={onCreated} />)
+      const select = (await screen.findByTestId('genflow-directory')) as HTMLSelectElement
+      await user.click(screen.getByTestId('dir-select-add'))
+      await waitFor(() => expect(calls.some((c) => c.url === '/api/directories/pick')).toBe(true))
+      await waitFor(() => expect(screen.getByTestId('dir-select-add')).toBeEnabled())
+      expect(calls.some((c) => c.url === '/api/directories' && c.method === 'POST')).toBe(false)
+      expect(select.value).toBe('d1')
+    })
   })
 })

@@ -9,7 +9,10 @@
  * 在运行对话框与画布运行面板（各自的 <select>），本 tab 只管登记表的维护。
  *
  * 行为与会话树时期保持一致：
- *   - 添加：`pickDirectory()`（网关拉起系统原生目录选择框）→ `createDirectory`
+ *   - 添加：`pickDirectoryDetailed()`（网关拉起系统原生目录选择框）→ `createDirectory`；
+ *     网关所在机器没有选择框程序（容器 / 无显示器）时转「手动输入路径」弹窗
+ *     （ManualDirectoryModal，与运行 / 一句话生成 / 定时 / Webhook 对话框里的
+ *     「添加目录」共用——目录在用的地方就能加，不必来设置页，2026-12-29）
  *   - 手动输入路径（2026-12-26 产品走查）：弹窗里直接填绝对路径。容器里没有
  *     zenity / osascript，选择框点了没反应——网关跑在 Docker 里时
  *     （/api/cli-runtimes 的 deployment = docker）「添加目录」直接走这条路，
@@ -27,6 +30,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from '@/components/icon'
 import { DirectoryOpenButton } from '@/components/directory-open-button'
+import { ManualDirectoryModal } from '@/components/manual-directory-modal'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { formatDateTime } from '@/lib/format'
@@ -35,7 +39,7 @@ import {
   createDirectory,
   deleteDirectory,
   fetchDirectories,
-  pickDirectory,
+  pickDirectoryDetailed,
   updateDirectory,
   type Directory,
 } from '@/lib/directories'
@@ -64,6 +68,8 @@ export function DirectoriesTab(): React.ReactElement {
   const [manualPath, setManualPath] = useState('')
   const [manualPending, setManualPending] = useState(false)
   const [manualError, setManualError] = useState<string | null>(null)
+  // 为什么弹出这个弹窗的一句解释（选择框不可用时自动转过来才需要）
+  const [manualNotice, setManualNotice] = useState<string | null>(null)
   // 网关的部署形态：容器里没有系统选择框，「添加目录」改走手动输入
   const [deployment, setDeployment] = useState<DeploymentKind>('native')
 
@@ -86,9 +92,10 @@ export function DirectoriesTab(): React.ReactElement {
     return () => controller.abort()
   }, [load])
 
-  function openManual(): void {
+  function openManual(notice: string | null = null): void {
     setManualPath('')
     setManualError(null)
+    setManualNotice(notice)
     setManualOpen(true)
   }
 
@@ -126,9 +133,14 @@ export function DirectoriesTab(): React.ReactElement {
     if (adding) return
     setAdding(true)
     try {
-      const path = await pickDirectory()
-      if (!path) return // 用户在系统选择框里取消了
-      const created = await createDirectory({ path })
+      const picked = await pickDirectoryDetailed()
+      // 这台机器上没有选择框程序：同一个按钮转手动输入，不给点了没反应的按钮
+      if (picked.unavailable) {
+        openManual(t('这台机器上没有可用的文件夹选择框，直接填路径登记。'))
+        return
+      }
+      if (!picked.path) return // 用户在系统选择框里取消了
+      const created = await createDirectory({ path: picked.path })
       setDirectories((prev) => [created, ...prev])
       toast.success(t('已添加目录「{name}」', { name: created.name }))
     } catch (err) {
@@ -201,7 +213,7 @@ export function DirectoriesTab(): React.ReactElement {
         <div className="row-between settings-row-gap">
           {deployment === 'docker' ? (
             /* 容器里没有系统选择框：同一个入口改走手动输入，不给点了没反应的按钮 */
-            <button type="button" className="btn btn-primary btn-sm" onClick={openManual}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => openManual()}>
               <Icon name="plus" className="ic-14" />
               {t('添加目录')}
             </button>
@@ -210,7 +222,7 @@ export function DirectoriesTab(): React.ReactElement {
               <button
                 type="button"
                 className="btn btn-secondary btn-sm"
-                onClick={openManual}
+                onClick={() => openManual()}
                 data-testid="dir-add-manual"
               >
                 {t('手动输入路径')}
@@ -380,6 +392,7 @@ export function DirectoriesTab(): React.ReactElement {
           error={manualError}
           busy={manualPending}
           docker={deployment === 'docker'}
+          notice={manualNotice}
           onChange={(v) => {
             setManualPath(v)
             if (manualError) setManualError(null)
@@ -389,102 +402,6 @@ export function DirectoriesTab(): React.ReactElement {
         />
       ) : null}
     </section>
-  )
-}
-
-/**
- * 手动输入目录路径的弹窗。失败时保持打开、原因显示在输入框下方（用户改了
- * 再试）；「取消」autoFocus 与删除确认弹窗同一个理由——回车不会穿透到提交。
- */
-function ManualDirectoryModal(props: {
-  value: string
-  error: string | null
-  busy: boolean
-  docker: boolean
-  onChange: (value: string) => void
-  onCancel: () => void
-  onSubmit: () => void
-}): React.ReactElement {
-  const { t } = useI18n()
-  const { value, error, busy, docker, onChange, onCancel, onSubmit } = props
-  return createPortal(
-    <div
-      className="modal-backdrop open"
-      onClick={(e) => e.target === e.currentTarget && !busy && onCancel()}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && !busy) {
-          e.stopPropagation()
-          onCancel()
-        }
-      }}
-    >
-      <div
-        className="modal settings-del-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="dir-manual-title"
-        data-testid="dir-manual-modal"
-      >
-        <div className="modal-head">
-          <div className="title" id="dir-manual-title">
-            {t('输入目录路径')}
-          </div>
-        </div>
-        <div className="modal-body">
-          <p className="settings-del-body">
-            {docker
-              ? t(
-                  '填容器内的绝对路径，例如 /projects/我的项目（对应 docker-compose.yml 里挂载进来的目录）。',
-                )
-              : t('填网关所在这台机器上的绝对路径，例如 /Users/me/code/my-project。')}
-          </p>
-          <input
-            type="text"
-            className="input mono settings-manual-input"
-            value={value}
-            maxLength={1024}
-            autoFocus
-            spellCheck={false}
-            placeholder="/path/to/project"
-            aria-label={t('目录路径')}
-            data-testid="dir-manual-input"
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !busy) {
-                e.preventDefault()
-                onSubmit()
-              }
-            }}
-          />
-          {error ? (
-            <p className="settings-manual-error" role="alert" data-testid="dir-manual-error">
-              {error}
-            </p>
-          ) : null}
-        </div>
-        <div className="modal-foot">
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            autoFocus
-            disabled={busy}
-            onClick={onCancel}
-          >
-            {t('取消')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={busy || !value.trim()}
-            onClick={onSubmit}
-            data-testid="dir-manual-submit"
-          >
-            {busy ? t('添加中…') : t('添加目录')}
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
   )
 }
 

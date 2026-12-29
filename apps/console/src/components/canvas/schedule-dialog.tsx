@@ -33,8 +33,9 @@ import Link from 'next/link'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useDirectories } from '@/components/use-directories'
+import { DirectorySelect } from '@/components/directory-select'
+import type { Directory } from '@/lib/directories'
 import { useI18n } from '@/i18n'
-import { directoryOptionLabel } from '@/lib/directories'
 import { timeAgo, timeTitle } from '@/lib/format'
 import {
   SCHEDULE_CRON_MAX_CHARS,
@@ -116,7 +117,7 @@ function ScheduleDialogBody({
 }: Omit<ScheduleDialogProps, 'open'>): React.ReactElement {
   const { t } = useI18n()
   const toast = useToast()
-  const { directories } = useDirectories()
+  const { directories, upsert: upsertDirectory } = useDirectories()
 
   const [schedules, setSchedules] = useState<FlowSchedule[] | null>(null)
   const [banner, setBanner] = useState<Reason | null>(null)
@@ -369,6 +370,7 @@ function ScheduleDialogBody({
               flowId={flowId}
               schedule={editing === 'new' ? null : editing}
               directories={directories}
+              onDirAdded={upsertDirectory}
               onCancel={() => setEditing(null)}
               onSaved={onSaved}
             />
@@ -406,7 +408,9 @@ interface ScheduleFormProps {
   flowId: string
   /** null = 新建。 */
   schedule: FlowSchedule | null
-  directories: Array<{ id: string; path: string; name?: string }>
+  directories: Directory[]
+  /** 表单里就地添加了目录：父组件并进清单（选中新目录由表单自己做）。 */
+  onDirAdded: (dir: Directory) => void
   onCancel: () => void
   onSaved: (saved: FlowSchedule, created: boolean) => void
 }
@@ -466,6 +470,7 @@ function ScheduleForm({
   flowId,
   schedule,
   directories,
+  onDirAdded,
   onCancel,
   onSaved,
 }: ScheduleFormProps): React.ReactElement {
@@ -540,7 +545,6 @@ function ScheduleForm({
   const inputError = scheduleInputError(input)
   const inputErrorText = inputError ? t(inputError.key, inputError.params) : null
   const zone = timezone.trim()
-  const dirMissing = dirId !== '' && !directories.some((d) => d.id === dirId)
   const cronInvalid = preview.kind === 'invalid'
   const hasCron = Boolean(cron.trim())
 
@@ -816,20 +820,19 @@ function ScheduleForm({
 
       <div className="field">
         <label htmlFor="sched-dir">{t('项目目录')}</label>
-        <select
+        <DirectorySelect
           id="sched-dir"
           className="select"
+          directories={directories}
           value={dirId}
-          onChange={(e) => setDirChoice(e.target.value)}
-        >
-          <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
-          {dirMissing ? <option value={dirId}>{t('（已删除的目录）')}</option> : null}
-          {directories.map((d) => (
-            <option key={d.id} value={d.id} title={d.path}>
-              {directoryOptionLabel(d)}
-            </option>
-          ))}
-        </select>
+          onChange={setDirChoice}
+          onAdded={(dir) => {
+            onDirAdded(dir)
+            setDirChoice(dir.id)
+          }}
+          emptyOption={t('（无目录 — Agent 在网关目录运行）')}
+          missingOption={t('（已删除的目录）')}
+        />
         <span className="field-hint">{t('Agent 将在所选项目目录中读写文件、执行命令')}</span>
       </div>
 

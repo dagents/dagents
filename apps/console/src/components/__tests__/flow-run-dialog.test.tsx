@@ -49,6 +49,7 @@ function open(
       directories={[]}
       dirId=""
       onDirChange={() => {}}
+      onDirAdded={() => {}}
       onCancel={() => {}}
       onSubmit={onSubmit}
       {...extra}
