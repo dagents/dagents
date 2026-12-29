@@ -38,6 +38,8 @@ import { directReplyNode, humanInputNode, linearFlow } from './helpers/flow-buil
  *          动作都走路由桩——CI 的 ubuntu 上没有桌面，不能真去开窗口
  *   SR-10  运行期间改动的文件（2026-12-26）：真临时目录里、运行时段内写入的 md
  *          被真网关列出，点开按渲染读；时段外的文件不列、也读不到
+ *   SR-12  节点没给选项 → 按需生成推荐回答（2026-12-29）：引擎钉在 Mock Provider，
+ *          真网关生成、存 checkpoint；点一条填入可改 → 继续运行
  *   SR-11  挂起等输入 → 现场页直接应答（2026-12-28）：问题 + 选项就在本页，选一个
  *          「继续运行」→ 同 runId 原地续跑到已完成、终稿出现（零模型流程，真网关）
  *
@@ -650,11 +652,25 @@ test.describe('说需求 → 直接出结果（SR）', () => {
     const box = page.getByTestId('run-awaiting-answer')
     await expect(box).toBeVisible({ timeout: 30_000 })
     await expect(page.getByTestId('run-detail-status')).toHaveText('等待输入')
-    // 问题是挂起节点的那句话；选择型的候选项来自 checkpoint
+    // 问题是挂起节点的那句话；选择型的候选项来自 checkpoint——2026-12-29 起摆成可点的
+    // 卡片（不再是下拉），输入框始终在场（「其他」自己写）
     await expect(box).toContainText('终稿用哪种语气？')
-    const select = box.getByRole('combobox')
-    await expect(select).toBeVisible()
-    expect(await select.locator('option').allTextContents()).toEqual(['（待选择）', '正式', '轻松'])
+    const chips = box.getByTestId('answer-suggestion')
+    await expect(chips).toHaveText(['正式', '轻松'])
+    await expect(page.getByTestId('answer-suggestions')).toHaveAttribute('data-source', 'options')
+    await expect(box.getByRole('combobox')).toHaveCount(0)
+    expect(await box.getByRole('textbox').getAttribute('placeholder')).toBe('其他（自己写）…')
+    // 自带选项 → 不去调推荐端点
+    await expect
+      .poll(async () => {
+        const cp = (await (
+          await request.get(`/api/workflows/runs/${runId}/checkpoint`)
+        ).json()) as {
+          data?: { awaiting?: { suggestions?: unknown } }
+        }
+        return cp.data?.awaiting?.suggestions ?? null
+      })
+      .toBeNull()
     // 没选之前「继续运行」按不动；「去画布」退为一行备用入口，不再是唯一出路
     const continueBtn = box.getByRole('button', { name: '继续运行' })
     await expect(continueBtn).toBeDisabled()
@@ -664,7 +680,9 @@ test.describe('说需求 → 直接出结果（SR）', () => {
       new RegExp(`/workflows/${UUID}/canvas\\?run=${runId}$`),
     )
 
-    await select.selectOption('轻松')
+    await chips.filter({ hasText: '轻松' }).click()
+    await expect(chips.filter({ hasText: '轻松' })).toHaveAttribute('aria-pressed', 'true')
+    expect(await box.getByRole('textbox').inputValue()).toBe('轻松')
     const answered = page.waitForRequest(
       (r) => r.method() === 'POST' && r.url().endsWith(`/workflows/runs/${runId}/answer`),
     )
@@ -677,5 +695,102 @@ test.describe('说需求 → 直接出结果（SR）', () => {
       data: { status: string }
     }
     expect(meta.data.status).toBe('completed')
+  })
+
+  test('SR-12: 节点没给选项 → 按需生成推荐回答，点一条填入（可改）→ 继续运行；再打开走缓存', async ({
+    page,
+    request,
+  }) => {
+    // 本机若有 claude CLI，网关会真去调模型（慢、花钱、不确定）——推荐端点的请求经浏览器
+    // 出去时带上 ?model=<Mock Provider>，引擎钉在 Mock 上；管线其余部分全是真的
+    const providerId = await seedMockLlmProvider(ctx)
+    await setMockLlmScript({
+      rules: [
+        {
+          match: { systemContains: '推荐回答' },
+          respond: {
+            text: JSON.stringify({
+              suggestions: [
+                '姓名：李明；职业：前端工程师；风格：简约',
+                '姓名：王芳；职业：设计师；风格：活泼',
+              ],
+            }),
+          },
+        },
+      ],
+    })
+    await page.route(/\/answer-suggestions(\?.*)?$/, async (route) => {
+      const url = new URL(route.request().url())
+      url.searchParams.set('model', `${providerId}::e2e-mock`)
+      await route.continue({ url: url.toString() })
+    })
+    // 零模型流程：start → humanInput（自由文本、无 options）→ directReply
+    const flowId = await seedFlow(ctx, request, {
+      name: `e2e-say-suggest-${Date.now().toString(36)}`,
+      flowData: linearFlow([
+        humanInputNode('brief', { prompt: '请提供姓名、职业与风格偏好', inputType: 'text' }),
+        directReplyNode('reply', { text: '{{brief.output}}' }),
+      ]),
+    })
+    const started = await request.post(`/api/workflows/${flowId}/run?async=1`, {
+      data: { input: '做一个个人网站吧' },
+    })
+    const runId = ((await started.json()) as { data: { runId: string } }).data.runId
+    ctx.runIds.push(runId)
+    await expect
+      .poll(
+        async () =>
+          (
+            (await (await request.get(`/api/workflows/runs/${runId}/checkpoint`)).json()) as {
+              data?: { status?: string }
+            }
+          ).data?.status ?? '',
+        { timeout: 30_000 },
+      )
+      .toBe('awaiting_input')
+
+    await page.goto(`/runs/${runId}`)
+    const box = page.getByTestId('run-awaiting-answer')
+    await expect(box).toBeVisible({ timeout: 30_000 })
+    // 推荐回来后摆成卡片（source: generated）；输入框先是空的、按钮按不动
+    const chips = box.getByTestId('answer-suggestion')
+    await expect(chips).toHaveCount(2, { timeout: 30_000 })
+    expect(await chips.allInnerTexts()).toEqual([
+      '姓名：李明；职业：前端工程师；风格：简约',
+      '姓名：王芳；职业：设计师；风格：活泼',
+    ])
+    await expect(page.getByTestId('answer-suggestions')).toHaveAttribute('data-source', 'generated')
+    const textarea = box.getByRole('textbox')
+    await expect(textarea).toHaveValue('')
+    const continueBtn = box.getByRole('button', { name: '继续运行' })
+    await expect(continueBtn).toBeDisabled()
+    // 网关把推荐存进了 checkpoint（之后再打开不重算）
+    const cp = (await (await request.get(`/api/workflows/runs/${runId}/checkpoint`)).json()) as {
+      data?: { awaiting?: { suggestions?: string[] } }
+    }
+    expect(cp.data?.awaiting?.suggestions).toHaveLength(2)
+
+    // 点一条 → 填入 → 还能改 → 继续运行：应答就是改过的那条
+    await chips.first().click()
+    await expect(textarea).toHaveValue('姓名：李明；职业：前端工程师；风格：简约')
+    await textarea.fill('姓名：李明；职业：前端工程师；风格：简约；再加一个博客')
+    await expect(chips.first()).toHaveAttribute('aria-pressed', 'false')
+    const answered = page.waitForRequest(
+      (r) => r.method() === 'POST' && r.url().endsWith(`/workflows/runs/${runId}/answer`),
+    )
+    await continueBtn.click()
+    expect((await answered).postDataJSON()).toEqual({
+      answer: '姓名：李明；职业：前端工程师；风格：简约；再加一个博客',
+    })
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toContainText('再加一个博客')
+    // 这次生成的用量记了账（usage_events 永不删；按 runId 反查）
+    // timeout 15s：全量负载下 /api/usage/summary 偶发超 5s 默认窗（见 07-settings 同款注释）
+    const usage = (await (
+      await request.get(`/api/usage/summary?days=1`, { timeout: 15_000 })
+    ).json()) as {
+      data?: { byFlow?: Array<{ flowId: string; events: number }> }
+    }
+    expect(usage.data?.byFlow?.find((f) => f.flowId === flowId)?.events ?? 0).toBeGreaterThan(0)
   })
 })
