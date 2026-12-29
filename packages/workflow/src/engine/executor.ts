@@ -212,6 +212,8 @@ interface RunContext {
   /** finalOutput = 拓扑最深的已执行节点输出。 */
   finalOutput: Record<string, unknown> | null
   finalOutputIndex: number
+  /** start 节点的透传输出（= 运行输入）：不进隐式终稿判定，只有 start 的流程才拿它当终稿。 */
+  startPassthrough: Record<string, unknown> | null
   /** 迭代游标（断点续跑）：runIterationBody 增量维护。 */
   iterationProgress: Map<string, IterationProgress>
   /** 根图 outputs 引用（区分根调度与迭代体克隆，checkpoint 只拍根）。 */
@@ -317,6 +319,7 @@ export class DagExecutor {
         toolRegistry: { ...(opts.toolRegistry ?? {}) },
         finalOutput: null,
         finalOutputIndex: -1,
+        startPassthrough: null,
         iterationProgress: new Map(
           Object.entries(resume?.iterationProgress ?? {}).map(([k, v]) => [
             k,
@@ -333,7 +336,9 @@ export class DagExecutor {
       // 种子节点计入 finalOutput 判定（续跑后无新节点执行时最终产出仍正确）
       if (resume) {
         for (const id of Object.keys(resume.seedOutputs)) {
-          if (nodeById.has(id)) this.recordExecution(ctx, id, nodeOutputs.get(id) ?? {})
+          if (nodeById.has(id)) {
+            this.recordExecution(ctx, id, nodeOutputs.get(id) ?? {}, nodeById.get(id))
+          }
         }
       }
 
@@ -373,7 +378,7 @@ export class DagExecutor {
           return {
             status: 'budget_exceeded',
             executedNodes,
-            finalOutput: ctx.finalOutput,
+            finalOutput: this.resolveFinalOutput(ctx),
             error: result.error,
             state: runtime.snapshot(),
           }
@@ -399,7 +404,7 @@ export class DagExecutor {
         return {
           status: 'partial_success',
           executedNodes,
-          finalOutput: ctx.finalOutput,
+          finalOutput: this.resolveFinalOutput(ctx),
           state: runtime.snapshot(),
         }
       }
@@ -408,7 +413,7 @@ export class DagExecutor {
       return {
         status: 'success',
         executedNodes,
-        finalOutput: ctx.finalOutput,
+        finalOutput: this.resolveFinalOutput(ctx),
         state: runtime.snapshot(),
       }
     } catch (err) {
@@ -453,12 +458,31 @@ export class DagExecutor {
   ): void {
     const idx = ctx.topoIndex.get(nodeId) ?? -1
     const explicit = flowNode ? mergedNodeFlag(flowNode, 'finalOutput') === true : false
+    // start 的产出只是运行输入的透传（产出清单也不算它）：不参与「拓扑最深」的隐式终稿
+    // 判定——否则工作节点全被拒绝 / 跳过时，输入回声会被端出来当交付物（挑刺客户第 4 轮
+    // P1：被守卫拒绝的运行在三处界面上被包装成「已完成 + 产出」）。显式声明的 start 照旧。
+    if (!explicit && flowNode?.data.name === 'startAgentflow') {
+      ctx.startPassthrough = output
+      return
+    }
     // 显式位与大数偏移合成：显式恒胜隐式，显式之间仍按拓扑序分胜负。
     const rank = explicit ? 1_000_000_000 + idx : idx
     if (rank >= ctx.finalOutputIndex) {
       ctx.finalOutputIndex = rank
       ctx.finalOutput = output
     }
+  }
+
+  /**
+   * 终稿 = 最深的成功节点；一个工作节点都没成时为空（拒绝 / 失败 / 预算停机不该端出输入
+   * 回声）。只有 start 的流程保持既有契约（空流程照常起跑，终稿 = 输入回显）。
+   */
+  private resolveFinalOutput(ctx: RunContext): Record<string, unknown> | null {
+    if (ctx.finalOutput) return ctx.finalOutput
+    const hasWorkNode = [...ctx.nodeById.values()].some(
+      (n) => n.data.name !== 'startAgentflow',
+    )
+    return hasWorkNode ? null : ctx.startPassthrough
   }
 
   /** Build the IExecutionContext handed to one node run. */

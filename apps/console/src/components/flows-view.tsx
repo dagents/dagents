@@ -76,6 +76,7 @@ import { truncateMiddle } from '@/lib/format'
 import { usePolling } from '@/lib/use-polling'
 import { useRunActivity } from '@/lib/use-run-activity'
 import { useI18n } from '@/i18n'
+import { runStatusBadge } from '@/lib/runs'
 import '@/styles/flows.css'
 
 /** The three scope tabs (agentflows.html:157-161). */
@@ -689,17 +690,19 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                             )
                           }
                           const st = s.latestStatus
-                          const badge =
-                            st === 'running'
-                              ? { cls: 'running', label: t('运行中') }
-                              : st === 'failed'
-                                ? { cls: 'failed', label: t('失败') }
-                                : st === 'cancelled'
-                                  ? { cls: 'offline', label: t('已取消') }
-                                  : { cls: 'done', label: t('已完成') }
+                          // 与运行页同一张状态词表（lib/runs 的 runStatusBadge）：此前 partial_success /
+                          // stopped / 待输入 / 预算停机全落进「已完成」绿点（挑刺客户第 4 轮）
+                          const badge = runStatusBadge(st)
                           return (
                             <>
-                              <span className={`status ${badge.cls}`}><span className="dot" />{badge.label}</span>
+                              <span
+                                className={`status ${badge.cls}`}
+                                data-status={st ?? undefined}
+                                data-testid="flow-card-status"
+                              >
+                                <span className="dot" />
+                                {t(badge.label)}
+                              </span>
                               {runsText ? <span>{runsText}</span> : null}
                               {f.latestRunId ? (
                                 <span className="chip chip-outline mono" title={f.latestRunId}>

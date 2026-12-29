@@ -18,7 +18,12 @@ import { MarkdownView } from '@/components/markdown-view'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
 import { looksLikeMarkdown } from '@/lib/markdown-detect'
-import { runCanvasHref, type RunResult, type RunResultItem } from '@/lib/runs'
+import {
+  runCanvasHref,
+  runStatusLabel,
+  type RunResult,
+  type RunResultItem,
+} from '@/lib/runs'
 
 /** 折叠标题里的一行预览长度。 */
 const PREVIEW_CHARS = 120
@@ -129,7 +134,20 @@ export function RunResultDetail(props: {
 
       {result.final ? (
         <section className="runs-result-final" aria-label={t('终稿')}>
-          <div className="runs-result-label">{t('终稿')}</div>
+          <div className="runs-result-label">
+            {t('终稿')}
+            {result.finalNote === 'partial' ? (
+              <span
+                className="chip chip-outline runs-result-partial"
+                data-testid="runs-final-partial"
+                title={t('这次运行没有全部完成——终稿来自已跑完的节点，没跑成的部分看过程')}
+              >
+                {t('没有全部完成 · {status}', {
+                  status: t(runStatusLabel(result.status)),
+                })}
+              </span>
+            ) : null}
+          </div>
           <ResultViewer title={flowName ?? t('终稿')} text={result.final.text} markdown={markdown}>
             {markdown ? (
               <div data-testid="runs-final-text">

@@ -32,6 +32,7 @@ import {
   runSourceLabel,
   runStatusGroup,
   runStatusLabel,
+  runStatusBadge,
   runStatusTone,
   saveReviseNote,
   sourceQueryValues,
@@ -681,6 +682,28 @@ describe('fetchRunsTop（重拉已加载范围）', () => {
     const top = await fetchRunsTop({ statuses: [], source: 'resumed', flowId: null }, 3)
     expect(top.rows.map((r) => r.runId)).toEqual(['a2', 'r2', 'a1'])
     expect(top.hasMore).toBe(true)
+  })
+})
+
+describe('runStatusBadge（首页卡片徽章，挑刺客户第 4 轮）', () => {
+  it('九态各归各的点色与词，不再一律「已完成」；词都过得了词典', () => {
+    const expected: Array<[string, string, string]> = [
+      ['pending', 'running', '排队中'],
+      ['running', 'running', '运行中'],
+      ['awaiting_input', 'paused', '等待输入'],
+      ['completed', 'done', '已完成'],
+      ['partial_success', 'draining', '部分成功'],
+      ['budget_exceeded', 'draining', '预算停机'],
+      ['failed', 'failed', '失败'],
+      ['stopped', 'offline', '已停止'],
+      ['cancelled', 'offline', '已取消'],
+    ]
+    for (const [status, cls, label] of expected) {
+      expect(runStatusBadge(status), status).toEqual({ cls, label })
+      expect(en[label], `${status} 的词条`).toBeTruthy()
+    }
+    // 未知 / 缺席：按已完成（摘要里的 latestStatus 为 null 时卡片走「未触发」分支）
+    expect(runStatusBadge(null)).toEqual({ cls: 'done', label: '已完成' })
   })
 })
 

@@ -193,6 +193,15 @@ runsRoutes.get('/', async (c) => {
 /** 一段产出正文的上限（字符）：运行页行内是「看一眼、复制走」，全文在画布。 */
 const RESULT_TEXT_CAP = 60_000
 /** 产出清单最多带多少项（防御：病态迭代体不让单次响应无限膨胀）。 */
+/** 有终稿但不算「全部完成」的终态——结果面的 finalNote 记 `partial`。 */
+const FINAL_PARTIAL_STATUSES: ReadonlySet<string> = new Set([
+  'partial_success',
+  'budget_exceeded',
+  'stopped',
+  'cancelled',
+  'failed',
+])
+
 const RESULT_ITEMS_CAP = 200
 
 export interface ResultText {
@@ -250,7 +259,9 @@ runsRoutes.get('/:runId/result', async (c) => {
       final,
       // running = 运行还没结束（终稿要等收尾）；none = 已结束但没有终稿
       //（流程没有标 finalOutput 的节点，或零产出）；null = 有终稿
-      finalNote: live ? 'running' : final ? null : 'none',
+      // partial = 有终稿但运行没全部完成（部分成功 / 预算停机 / 中止）：终稿来自已完成的
+      // 节点，界面要戴着状态帽展示，不能和「已完成」的终稿长得一样（挑刺客户第 4 轮）
+      finalNote: live ? 'running' : !final ? 'none' : FINAL_PARTIAL_STATUSES.has(source.status) ? 'partial' : null,
       deliverables: deliverables.slice(0, RESULT_ITEMS_CAP).map((item) => ({
         nodeId: item.nodeId,
         nodeLabel: item.nodeLabel,

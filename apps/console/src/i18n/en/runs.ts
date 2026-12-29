@@ -324,6 +324,11 @@ export const runs: Record<string, string> = {
     'The last scheduled fire was blocked by the spend limit and never started; change the limit under Settings → Usage & cost',
   '上一次定时触发没能起跑': 'The last scheduled trigger did not start a run',
   '{n} 条定时上次没起来': 'Schedules that did not start last time: {n}',
+  // 首页卡片状态徽章走运行页词表（lib/runs 的 runStatusBadge；「排队中」词条在 flows 词典）+ 终稿的状态帽（挑刺客户第 4 轮）
+  '没有全部完成 · {status}': 'Not fully completed · {status}',
+  '这次运行没有全部完成——终稿来自已跑完的节点，没跑成的部分看过程':
+    'This run did not finish completely — the final output comes from the nodes that did; see the process for what did not',
+
   // cron / 时区校验的人话（lib/flow-triggers 的 cronIssueText，按网关 code + reason 出）
   '时区名不认识：「{zone}」——要填 IANA 名称（如 Asia/Shanghai），留空 = 网关本地时区':
     'Unrecognized timezone “{zone}” — use an IANA name such as Asia/Shanghai, or leave it empty for the gateway’s local time',

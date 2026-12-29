@@ -43,7 +43,17 @@ const RUN_ORPHAN = randomUUID()
 const RUN_B_DONE = randomUUID()
 const RUN_B_LIVE = randomUUID()
 const RUN_C_DONE = randomUUID()
-const ALL_RUNS = [RUN_DONE, RUN_FAILED, RUN_LIVE, RUN_ORPHAN, RUN_B_DONE, RUN_B_LIVE, RUN_C_DONE]
+const RUN_PARTIAL = randomUUID() // 部分成功、带一份已完成节点的产出
+const ALL_RUNS = [
+  RUN_DONE,
+  RUN_FAILED,
+  RUN_LIVE,
+  RUN_ORPHAN,
+  RUN_B_DONE,
+  RUN_B_LIVE,
+  RUN_C_DONE,
+  RUN_PARTIAL,
+]
 
 /** 本文件打的路由成功时都是 `{ success, data }` 信封；出错分支另读顶层 error。 */
 const json = async (res: Response) =>
@@ -108,6 +118,7 @@ beforeAll(async () => {
   await insertRun(RUN_B_DONE, FLOW_B, 'completed', { content: 'B 的终稿' })
   await insertRun(RUN_B_LIVE, FLOW_B, 'running')
   await insertRun(RUN_C_DONE, FLOW_C, 'completed')
+  await insertRun(RUN_PARTIAL, FLOW_A, 'partial_success', { text: '成功分支的产出' })
   // 账单行：删运行记录后必须还在（成本历史不因删记录而改写）
   for (const id of [RUN_DONE, RUN_B_DONE]) {
     await runQuery(
@@ -176,6 +187,15 @@ describe('GET /runs/:runId/result', () => {
         text: { text: '节点产出：草稿', truncated: false, chars: 7 },
       },
     ])
+  })
+
+  it('有终稿但运行没全部完成：finalNote = partial（界面给终稿戴状态帽，挑刺客户第 4 轮）', async () => {
+    const body = await json(await call('GET', `/api/v1/runs/${RUN_PARTIAL}/result`))
+    expect(body.data.status).toBe('partial_success')
+    expect(body.data.final).toEqual({ text: '成功分支的产出', truncated: false, chars: 7 })
+    expect(body.data.finalNote).toBe('partial')
+    // 全部完成的照旧 null
+    expect((await json(await call('GET', `/api/v1/runs/${RUN_DONE}/result`))).data.finalNote).toBeNull()
   })
 
   it('运行未结束：不查产出清单，终稿标注「等收尾」', async () => {

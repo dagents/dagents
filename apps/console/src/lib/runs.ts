@@ -291,6 +291,29 @@ export function runStatusTone(status: string): RunStatusTone {
   }
 }
 
+/** 首页卡片 / 流程列表的状态徽章：点色沿用 shell.css 的 `.status.<cls>`，词走运行页同一张表
+ *  （此前只有 运行中 / 失败 / 已取消 三档，partial_success / stopped / 待输入 / 预算停机全落进
+ *  「已完成」——一次被守卫拒绝的运行在卡片上就是绿点，挑刺客户第 4 轮）。 */
+export function runStatusBadge(status: string | null | undefined): { cls: string; label: string } {
+  switch (status) {
+    case 'pending':
+    case 'running':
+      return { cls: 'running', label: STATUS_LABEL[status] }
+    case 'awaiting_input':
+      return { cls: 'paused', label: STATUS_LABEL.awaiting_input }
+    case 'failed':
+      return { cls: 'failed', label: STATUS_LABEL.failed }
+    case 'partial_success':
+    case 'budget_exceeded':
+      return { cls: 'draining', label: STATUS_LABEL[status] }
+    case 'stopped':
+    case 'cancelled':
+      return { cls: 'offline', label: STATUS_LABEL[status] }
+    default:
+      return { cls: 'done', label: STATUS_LABEL.completed }
+  }
+}
+
 /** 状态显示词（自然键 = i18n key）。stopped 行在中止来源有独立词时优先用它
  *  （「已中断」/「已被新执行取代」比基词「已停止」信息量大）；其余回落
  *  `STATUS_LABEL`，词表外原样返回。 */
@@ -634,8 +657,9 @@ export interface RunResult {
   status: string
   /** 终稿（流程 finalOutput 节点的产出，或最深处节点的产出）。 */
   final: RunResultText | null
-  /** running = 运行还没结束；none = 已结束但没有终稿；null = 有终稿。 */
-  finalNote: 'running' | 'none' | null
+  /** running = 运行还没结束；none = 已结束但没有终稿；partial = 有终稿但运行没全部
+   *  完成（终稿来自已完成的节点）；null = 有终稿。 */
+  finalNote: 'running' | 'none' | 'partial' | null
   deliverables: RunResultItem[]
   deliverablesTruncated: boolean
 }

@@ -235,6 +235,14 @@ table.data.runs-table tbody td.runs-detail-cell {
   font-weight: 500;
   color: var(--fg-2);
 }
+/* 终稿的状态帽（有终稿但运行没全部完成——部分成功 / 预算停机 / 中止）：琥珀描边，
+   与「已完成」的终稿一眼可分（挑刺客户第 4 轮） */
+.runs-result-partial {
+  margin-left: var(--space-2);
+  color: var(--warn-text);
+  border-color: var(--warn);
+  font-weight: 500;
+}
 /* 正文块：限高内滚（全屏查看走 ResultViewer 的放大角标） */
 .runs-result-pre {
   margin: 0;

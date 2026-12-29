@@ -17,6 +17,8 @@ const FLOWS = [
   { id: 'f-failed', name: '最新一次失败的流程' },
   { id: 'f-bare', name: '从没跑过' },
   { id: 'f-legacy', name: '旧网关的摘要' },
+  { id: 'f-partial', name: '最新一次部分成功的流程' },
+  { id: 'f-stopped', name: '最新一次被停止的流程' },
 ]
 
 const SUMMARIES = [
@@ -60,6 +62,33 @@ const SUMMARIES = [
     latestRunId: null,
     latestRunAt: null,
     runCount: 0,
+    latestOutputRunId: null,
+    latestOutputAt: null,
+    latestOutputPreview: null,
+    scheduleCount: 0,
+    nextRunAt: null,
+    webhookEnabled: false,
+  },
+  // 部分成功 / 已停止：此前都落进「已完成」绿点（挑刺客户第 4 轮 P1）
+  {
+    flowId: 'f-partial',
+    latestStatus: 'partial_success',
+    latestRunId: 'r-20',
+    latestRunAt: '2026-12-26T12:00:00.000Z',
+    runCount: 3,
+    latestOutputRunId: null,
+    latestOutputAt: null,
+    latestOutputPreview: null,
+    scheduleCount: 0,
+    nextRunAt: null,
+    webhookEnabled: false,
+  },
+  {
+    flowId: 'f-stopped',
+    latestStatus: 'stopped',
+    latestRunId: 'r-21',
+    latestRunAt: '2026-12-26T13:00:00.000Z',
+    runCount: 2,
     latestOutputRunId: null,
     latestOutputAt: null,
     latestOutputPreview: null,
@@ -145,6 +174,23 @@ describe('首页卡片：上次产出 + 下次触发', () => {
     expect(output).toHaveTextContent('验收完成')
     expect(within(failed).getByText('失败')).toBeTruthy()
     expect(within(failed).queryByTestId('flow-card-next-run')).toBeNull()
+  })
+
+  it('状态徽章走运行页词表：部分成功是琥珀点、已停止是灰点，不再一律「已完成」绿点', async () => {
+    const { FlowsView } = await import('@/components/flows-view')
+    render(<FlowsView />)
+    const partial = await found('最新一次部分成功的流程')
+    const badge = await within(partial).findByTestId('flow-card-status')
+    expect(badge).toHaveTextContent('部分成功')
+    expect(badge).toHaveClass('draining')
+    expect(badge).toHaveAttribute('data-status', 'partial_success')
+    expect(within(partial).queryByText('已完成')).toBeNull()
+    const stopped = await found('最新一次被停止的流程')
+    const stoppedBadge = await within(stopped).findByTestId('flow-card-status')
+    expect(stoppedBadge).toHaveTextContent('已停止')
+    expect(stoppedBadge).toHaveClass('offline')
+    // 成功的照旧绿点
+    expect(await within(card('竞品定价周报')).findByTestId('flow-card-status')).toHaveClass('done')
   })
 
   it('什么都没有的流程、或摘要没带新字段（旧网关）：卡片不加这一行，也不报错', async () => {

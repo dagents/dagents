@@ -131,6 +131,21 @@ describe('RunResultDetail（渲染）', () => {
     expect(screen.getByText(/只显示前 60,000 字（共 90,000 字）——全文在画布里/)).toBeInTheDocument()
   })
 
+  it('有终稿但运行没全部完成（finalNote = partial）：终稿戴状态帽，不冒充「已完成」', () => {
+    render(
+      <RunResultDetail
+        loaded={ready(result({ status: 'partial_success', finalNote: 'partial' }))}
+        flowId="f1"
+        flowName="Alpha"
+        runId="r1"
+      />,
+    )
+    const cap = screen.getByTestId('runs-final-partial')
+    expect(cap).toHaveTextContent('没有全部完成 · 部分成功')
+    expect(cap.getAttribute('title')).toMatch(/没有全部完成/)
+    expect(screen.getByTestId('runs-final-text')).toHaveTextContent('终稿正文')
+  })
+
   it('已结束但没有产出：直说，不留空白', () => {
     render(
       <RunResultDetail
