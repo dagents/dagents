@@ -14,6 +14,7 @@ import {
   type AgentRow,
 } from '../repositories/agents.repo.js'
 import { listFlowsContainingText } from '../repositories/workflows.repo.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { SUPPORTED_AGENT_KINDS } from '../lib/agent-kinds.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { recordAudit } from '../audit.js'
@@ -295,7 +296,7 @@ agentsRoutes.patch('/:id', async (c) => {
  * Returns `{ id }` on success.
  */
 const createAgentSchema = z.object({
-  name: z.string().min(1).max(128),
+  name: displayNameSchema({ max: 128 }),
   kind: z.enum(SUPPORTED_AGENT_KINDS as [AgentType, ...AgentType[]]),
   workspaceId: z.string().uuid().optional().default(DEFAULT_WORKSPACE_ID),
   ownerId: z.string().min(1).max(128).optional().default('local'),

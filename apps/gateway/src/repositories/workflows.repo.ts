@@ -7,6 +7,7 @@
  * （只动 position/viewport，不触碰节点配置）。
  */
 import { runQuery } from '@dagents/db'
+import { sanitizeDisplayName, sanitizeFlowJson } from '../lib/display-text.js'
 
 export interface FlowRow {
   id: string
@@ -106,7 +107,12 @@ export async function createFlow(input: {
     `INSERT INTO flows (name, description, flow_data, status)
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, description, flow_data, status, created_at, updated_at`,
-    [input.name, input.description ?? null, input.flowDataJson, input.status ?? 'draft'],
+    [
+      sanitizeDisplayName(input.name),
+      input.description ?? null,
+      sanitizeFlowJson(input.flowDataJson),
+      input.status ?? 'draft',
+    ],
   )
   return records[0] ?? null
 }
@@ -121,7 +127,7 @@ export async function insertDraftFlow(
     `INSERT INTO flows (name, description, flow_data, status)
      VALUES ($1, $2, $3, 'draft')
      RETURNING id`,
-    [name, description, flowDataJson],
+    [sanitizeDisplayName(name), description, sanitizeFlowJson(flowDataJson)],
   )
   return records[0].id
 }
@@ -140,8 +146,10 @@ export async function updateFlowFields(
   const sets: string[] = []
   const params: unknown[] = []
 
+  // 名字卫生（挑刺客户第 4 轮 #9）：这里是流程写盘的唯一收口——路由、生成器、模板实例化、
+  // 智能体工厂都经这里，控制符在此剥一次即可，不必每个调用方各记一遍
   if (patch.name !== undefined) {
-    params.push(patch.name)
+    params.push(sanitizeDisplayName(patch.name))
     sets.push(`name = $${params.length}`)
   }
   if (patch.description !== undefined) {
@@ -149,7 +157,7 @@ export async function updateFlowFields(
     sets.push(`description = $${params.length}`)
   }
   if (patch.flowDataJson !== undefined) {
-    params.push(patch.flowDataJson)
+    params.push(sanitizeFlowJson(patch.flowDataJson))
     sets.push(`flow_data = $${params.length}`)
   }
   if (patch.contextMd !== undefined) {

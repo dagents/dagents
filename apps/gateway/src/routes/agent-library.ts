@@ -22,6 +22,7 @@ import {
   type LibraryAgentRow,
 } from '../agent-library-instantiate.js'
 import { listLibraryAgentRows, updateAgentReimport } from '../repositories/agents.repo.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { SUPPORTED_AGENT_KINDS } from '../lib/agent-kinds.js'
 import {
   PERSONA_PROFILES,
@@ -150,7 +151,7 @@ const instantiateSchema = z.object({
   profile: z.enum(['full', 'slim', 'minimal']).optional(),
   kind: z.string().min(1).max(64).optional(),
   model: z.string().max(128).optional(),
-  name: z.string().min(1).max(128).optional(),
+  name: displayNameSchema({ max: 128 }).optional(),
   workspace_id: z.string().uuid().optional(),
   owner_id: z.string().min(1).max(128).optional(),
 })

@@ -36,6 +36,7 @@ import {
   validateCron,
   type CronIssueParams,
 } from '../lib/cron-schedule.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { recordAudit } from '../audit.js'
 
@@ -80,7 +81,7 @@ const catchUpSchema = z.enum(['skip', 'run_once'])
 const overlapSchema = z.enum(['skip', 'allow'])
 
 const createBody = z.object({
-  name: z.string().trim().max(80).optional().default(''),
+  name: displayNameSchema({ max: 80, trim: true, allowEmpty: true }).optional().default(''),
   cron: z.string().trim().min(1).max(120),
   timezone: z.string().trim().max(64).optional().default(''),
   input: z.unknown().optional(),
@@ -91,7 +92,7 @@ const createBody = z.object({
 })
 
 const patchBody = z.object({
-  name: z.string().trim().max(80).optional(),
+  name: displayNameSchema({ max: 80, trim: true, allowEmpty: true }).optional(),
   cron: z.string().trim().min(1).max(120).optional(),
   timezone: z.string().trim().max(64).optional(),
   input: z.unknown().optional(),

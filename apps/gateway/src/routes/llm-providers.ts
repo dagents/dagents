@@ -12,6 +12,7 @@ import {
   normalizeProvider,
   type LlmProviderRow,
 } from '../repositories/llm-providers.repo.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { ok, fail } from '../lib/http.js'
 import { UUID_RE } from '../lib/http.js'
 
@@ -37,7 +38,7 @@ const baseUrlSchema = z
   )
 
 const createBodySchema = z.object({
-  name: z.string().min(1),
+  name: displayNameSchema(),
   providerType: z.string().min(1).optional(),
   baseUrl: baseUrlSchema,
   apiKey: z.string().min(1),
@@ -48,7 +49,7 @@ const createBodySchema = z.object({
 })
 
 const updateBodySchema = z.object({
-  name: z.string().min(1).optional(),
+  name: displayNameSchema().optional(),
   providerType: z.string().min(1).optional(),
   baseUrl: baseUrlSchema.optional(),
   apiKey: z.string().min(1).optional(),

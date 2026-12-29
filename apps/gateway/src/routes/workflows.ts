@@ -14,6 +14,7 @@ import {
   validateFlowTopology,
   isExecutionFatalError,
 } from '@dagents/workflow'
+import { displayNameSchema } from '../lib/display-text.js'
 import { trustedRunSource } from '../lib/run-triggers.js'
 import { notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
 // R4 指标（metrics.ts 统一声明；warn 过渡期缺席放行计数）
@@ -94,14 +95,14 @@ export const workflowsRoutes = new Hono()
 const log = createLogger({ svc: 'gateway:workflows' })
 
 const createBodySchema = z.object({
-  name: z.string().min(1),
+  name: displayNameSchema(),
   description: z.string().optional(),
   flowData: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(['draft', 'published', 'archived']).optional(),
 })
 
 const updateBodySchema = z.object({
-  name: z.string().min(1).optional(),
+  name: displayNameSchema().optional(),
   description: z.string().optional(),
   flowData: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(['draft', 'published', 'archived']).optional(),

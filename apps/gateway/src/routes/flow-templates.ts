@@ -31,6 +31,7 @@ import { getFlowForTemplateExtract } from '../repositories/workflows.repo.js'
 import { findAgentNamesByLibrary } from '../repositories/agents.repo.js'
 import { insertDraftFlow } from '../repositories/workflows.repo.js'
 import { BUILTIN_FLOW_TEMPLATES } from '../flow-templates/builtin/index.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { ok, fail } from '../lib/http.js'
 
 export const flowTemplateRoutes = new Hono()
@@ -176,7 +177,7 @@ const USER_TEMPLATE_CATEGORIES = TEMPLATE_CATEGORIES.filter(
 )
 
 const fromFlowSchema = z.object({
-  name: z.string().min(1).max(128).optional(),
+  name: displayNameSchema({ max: 128 }).optional(),
   description: z.string().max(2000).optional(),
   icon: z.string().max(8).optional(),
   category: z.enum(USER_TEMPLATE_CATEGORIES).optional(),
@@ -273,9 +274,9 @@ flowTemplateRoutes.post('/from-flow/:flowId', async (c) => {
 const instantiateSchema = z
   .object({
     profile: z.enum(['full', 'slim', 'minimal']).optional(),
-    flow_name: z.string().min(1).max(128).optional(),
-    name: z.string().min(1).max(128).optional(),
-    flowName: z.string().min(1).max(128).optional(),
+    flow_name: displayNameSchema({ max: 128 }).optional(),
+    name: displayNameSchema({ max: 128 }).optional(),
+    flowName: displayNameSchema({ max: 128 }).optional(),
     /** 参数化（方案 G）：{{变量}} 表单答案；缺省回落 defaultValue/空串。 */
     answers: z.record(z.string(), z.string()).optional(),
   })
