@@ -16,14 +16,34 @@
 
 type TFn = (key: string, params?: Record<string, string | number>) => string
 
+/**
+ * 本地日期部分：同年内只给「月-日」（紧凑），**跨年才带年份**——保留期关掉
+ * （`DAGENTS_RETENTION_DAYS=0`）的实例里，去年 12 月的运行与今年 12 月的运行不能长得
+ * 一样（挑刺客户第 5 轮 P3-8）。
+ */
+function localDatePart(d: Date): string {
+  const sameYear = d.getFullYear() === new Date().getFullYear()
+  return d.toLocaleDateString(
+    [],
+    sameYear
+      ? { month: '2-digit', day: '2-digit' }
+      : { year: 'numeric', month: '2-digit', day: '2-digit' },
+  )
+}
+
+/** 本地时间部分（24 小时制）。 */
+function localTimePart(d: Date): string {
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+}
+
 /** Local date + HH:MM for run/log tables (date omitted same-day is NOT
- * desired here — run history spans days, keep the date). */
+ * desired here — run history spans days, keep the date; other years add the year). */
 export function formatDateTime(dateStr: string): string {
   const d = new Date(dateStr)
   if (Number.isNaN(d.getTime())) return dateStr
   // hourCycle h23（PRD FR-10）：空 locale 数组会回落浏览器默认，实测解析成
   // 12 小时制 —— 中文界面出现「09:04 PM」。统一 24 小时制。
-  return `${d.toLocaleDateString([], { month: '2-digit', day: '2-digit' })} ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}`
+  return `${localDatePart(d)} ${localTimePart(d)}`
 }
 
 /** Absolute ISO + local string for hover titles on relative times. */
@@ -34,7 +54,7 @@ export function timeTitle(iso: string): string {
 /**
  * Unified relative-time ladder: 刚刚 → n 分钟前 → n 小时前 → n 天前 (≤7d) →
  * absolute MM-DD HH:MM. Older-than-a-week falls back to an absolute stamp
- * because "30 天前" carries no actionable information.
+ * because "30 天前" carries no actionable information. 跨年的绝对时间带年份。
  */
 export function timeAgo(dateStr: string | null, t: TFn): string {
   if (!dateStr) return '—'
@@ -45,12 +65,7 @@ export function timeAgo(dateStr: string | null, t: TFn): string {
   if (diff < 3_600_000) return t('{n} 分钟前', { n: Math.floor(diff / 60_000) })
   if (diff < 86_400_000) return t('{n} 小时前', { n: Math.floor(diff / 3_600_000) })
   if (diff < 7 * 86_400_000) return t('{n} 天前', { n: Math.floor(diff / 86_400_000) })
-  return d.toLocaleString([], {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
+  return `${localDatePart(d)} ${localTimePart(d)}`
 }
 
 /**
