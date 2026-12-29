@@ -162,7 +162,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
 | [`01-flows-home.spec.ts`](01-flows-home.spec.ts) | Flows 工作台主页（Workflow-First IA；UC 编号沿用归档 gap-analysis 原编号） | UC-CHAT-01 / 01b | 2 | 0 | 0 |
-| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 设置页「项目目录」tab 的列表 / 添加（选择框 + 手动输入路径）/ 改名 / 删除确认；一键打开：`openers` 信封、`/:id/open` 的 404 / 415 / 410、每行的打开菜单——打开器清单与打开动作走路由桩，CI 上没有桌面） | UC-DIR-01~04、06（含 02b 手动输入路径） | 13 | 1 | 0 |
+| [`03-directories.spec.ts`](03-directories.spec.ts) | Directories（API 契约 + 设置页「项目目录」tab 的列表 / 添加（选择框 + 手动输入路径）/ 改名 / 删除确认；一键打开：`openers` 信封、`/:id/open` 的 404 / 415 / 410、每行的打开菜单——打开器清单与打开动作走路由桩，CI 上没有桌面；2026-12-29：一句话生成 / 运行对话框里的「添加目录」） | UC-DIR-01~04、06~07（含 02b 手动输入路径；07 = 对话框里就地添加目录：选择框路由桩 + unavailable 转手动输入） | 15 | 1 | 0 |
 | [`04-agents.spec.ts`](04-agents.spec.ts) | Agents (`/agents`, `/agents/{id}`；UC-AGT-02b = 存量旧 kind 行的中性「不支持的类型」chip) | UC-AGT-01~03 | 3 | 2 | 0 |
 | [`05-agentflows.spec.ts`](05-agentflows.spec.ts) | Flows 列表 + 画布错误态（`/flows` = `/` 别名） | UC-FLW-01~07 | 4 | 5 | 0 |
 | [`07-settings.spec.ts`](07-settings.spec.ts) | Settings (`/settings`；UC-SET-CLI = CLI 运行时表只剩 claude / openclaw 两行；UC-SET-BUDGET = 花费上限可读可存、超限横幅) | UC-SET-01~05 + CLI + BUDGET | 6 | 0 | 0 |
@@ -192,7 +192,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`31-say-and-get-result.spec.ts`](31-say-and-get-result.spec.ts) | 说需求 → 直接出结果（一句话生成 → 自动起跑 → 运行现场页 `/runs/:runId`；起跑被拒回画布并说明原因；只生成不跑；运行中 / 失败 / 找不到三种形态；再跑一次。生成这一步走路由桩，落库 / 起跑 / 现场页全是真的）；对结果提意见走**真实**的网关修改管线（模型由 Mock LLM 脚本顶替，请求经 `route.continue` 注入 `selectedChatModel` 绕开本机 CLI）：版本快照可回滚 + 暖缓存重跑 + 新运行页头交代）；首页卡片以结果为中心（上次产出预览点进现场页；定时标签挂上 / 摘下）；页头的项目目录名 + 打开目录菜单（路由桩，只传目录 id；目录登记已注销时如实说明）；运行期间改动的文件（真临时目录 + 真网关：时段内写入的 md 列出并渲染，时段外的读不到）；挂起等输入在现场页直接应答（真网关：零模型流程挂起 → 问题与选项在本页 → 续跑到已完成；2026-12-28） | SR-01~11 | 11 | 0 | 0 |
 | [`32-canvas-viewport-fit.spec.ts`](32-canvas-viewport-fit.spec.ts) | 画布视口自愈（保存的视口里一个节点都看不到 → 首屏 fitView；有节点 → 原样还原且不回写） | VF-01~02 | 2 | 0 | 0 |
 | [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
-| **Total** | | | **176 + 99\* = 275** | **15** | **2** |
+| **Total** | | | **178 + 99\* = 277** | **15** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 

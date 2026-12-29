@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { randomUUID } from 'node:crypto'
-import { createSeedContext, seedDirectory, type SeedContext } from './helpers/seed'
+import { createSeedContext, seedDirectory, seedFlow, type SeedContext } from './helpers/seed'
+import { startNode, directReplyNode, edge } from './helpers/flow-builder'
 
 /**
  * Directories module e2e — UC-DIR-01 ~ UC-DIR-04.
@@ -23,6 +24,10 @@ import { createSeedContext, seedDirectory, type SeedContext } from './helpers/se
  *   - UC-DIR-06  一键打开项目目录 ................. ✅ implemented（2026-12-26：
  *                `GET /api/directories/openers` + `POST /:id/open`；设置页每行一个
  *                打开钮。运行现场页页头的同一个按钮见 31-say-and-get-result SR-09）
+ *   - UC-DIR-07  在用目录的地方就能加 ............... ✅ implemented（2026-12-29 用户
+ *                反馈「项目目录不能放在设置中，用户使用路径太长了」：选目录的四个
+ *                对话框（一句话生成 / 运行 / 定时 / Webhook）下拉旁就是「添加目录」，
+ *                `DirectorySelect`；网关所在机器没有选择框程序时同一个按钮转手动输入）
  *
  * Each implemented case asserts BOTH visible DOM state (`page`) AND the HTTP
  * contract (`request` fixture against the console proxy, which forwards to the
@@ -153,7 +158,7 @@ async function openDirectoriesTab(page: Page): Promise<void> {
   await expect(page.getByText('加载中…')).toHaveCount(0, { timeout: 15_000 })
 }
 
-test.describe('Directories module (UC-DIR-01 ~ 06)', () => {
+test.describe('Directories module (UC-DIR-01 ~ 07)', () => {
   test.beforeAll(async () => {
     ctx = await createSeedContext()
 
@@ -510,5 +515,100 @@ test.describe('Directories module (UC-DIR-01 ~ 06)', () => {
     await page.waitForLoadState('networkidle')
     await expect(row(page, LIST_NAME)).toBeVisible()
     await expect(page.getByTestId('dir-open-trigger')).toHaveCount(0)
+  })
+
+  // ─── UC-DIR-07: 在用目录的地方就能加（2026-12-29）────────────────────────
+
+  test('UC-DIR-07 (UI): 一句话生成对话框里「添加目录」→ pick（拦截）→ POST → 下拉选中新目录并记住', async ({
+    page,
+    request,
+  }) => {
+    const pickedPath = `/e2e/gen-add-${SUITE_TAG}`
+    // 系统选择框无人可点 —— 拦成固定路径（见文件头说明）
+    await page.route(/\/api\/directories\/pick(\?.*)?$/, (route) =>
+      route.fulfill({ json: { success: true, data: { path: pickedPath } } }),
+    )
+    await page.goto('/')
+    await page.getByRole('button', { name: '一句话生成' }).first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    const select = dialog.getByTestId('genflow-directory')
+    await expect(select).toBeVisible()
+
+    await dialog.getByTestId('dir-select-add').click()
+    // 登记完自动选中（名称由网关按 basename 派生）
+    await expect(select.locator('option:checked')).toContainText(pickedPath, {
+      timeout: 15_000,
+    })
+    // 记住：与运行对话框 / 画布运行面板同一个记忆键
+    const remembered = await page.evaluate(() => localStorage.getItem('dagents.canvas.runDir'))
+    expect(remembered).toMatch(/[0-9a-f-]{36}/)
+
+    // 落库：真实 POST 已发生（经 API 反查，同时把 id 交给 dispose 清理）
+    const list = await request.get('/api/directories')
+    const items = ((await list.json()) as DirListEnvelope).data?.items ?? []
+    const registered = items.find((d) => d.path === pickedPath)
+    expect(registered, 'picked path should be registered via POST /api/directories').toBeTruthy()
+    expect(registered!.id).toBe(remembered)
+    ctx.directoryIds.push(registered!.id)
+
+    // 运行对话框（首页卡片「运行」）里同一个下拉 + 「添加目录」，且选中的是刚加的
+    await page.keyboard.press('Escape')
+    const flowId = await seedFlow(ctx, request, {
+      name: `e2e-dir07-${SUITE_TAG}`,
+      flowData: {
+        nodes: [startNode('start'), directReplyNode('reply', { text: 'ok' })],
+        edges: [edge('start', 'reply')],
+      },
+    })
+    // 流程是经 API 种的，首页列表得重载才看得到这张卡
+    await page.goto('/')
+    const card = page.locator(`.flow-card[data-flow-id="${flowId}"]`)
+    await card
+      .getByRole('button', { name: /^运行$/ })
+      .first()
+      .click()
+    const runDialog = page.getByRole('dialog', { name: '运行输入' })
+    await expect(runDialog).toBeVisible()
+    await expect(
+      runDialog.getByTestId('run-dialog-directory').locator('option:checked'),
+    ).toContainText(pickedPath, { timeout: 15_000 })
+    await expect(runDialog.getByTestId('dir-select-add')).toBeVisible()
+  })
+
+  test('UC-DIR-07b (UI): 网关没有选择框程序（unavailable）→ 同一个按钮转「输入目录路径」并解释；填路径后下拉选中', async ({
+    page,
+    request,
+  }) => {
+    const manualPath = `/e2e/gen-manual-${SUITE_TAG}`
+    // 容器 / 无显示器的服务器：网关明说没有选择框，与「用户取消」分开
+    await page.route(/\/api\/directories\/pick(\?.*)?$/, (route) =>
+      route.fulfill({
+        json: { success: true, data: { path: null, unavailable: true } },
+      }),
+    )
+    await page.goto('/')
+    await page.getByRole('button', { name: '一句话生成' }).first().click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toBeVisible()
+    await dialog.getByTestId('genflow-directory').waitFor()
+
+    await dialog.getByTestId('dir-select-add').click()
+    const modal = page.getByTestId('dir-manual-modal')
+    await expect(modal).toBeVisible()
+    await expect(modal.getByTestId('dir-manual-notice')).toContainText('没有可用的文件夹选择框')
+    await modal.getByTestId('dir-manual-input').fill(manualPath)
+    await modal.getByTestId('dir-manual-submit').click()
+    await expect(modal).toHaveCount(0)
+    await expect(dialog.getByTestId('genflow-directory').locator('option:checked')).toContainText(
+      manualPath,
+      { timeout: 15_000 },
+    )
+
+    const list = await request.get('/api/directories')
+    const items = ((await list.json()) as DirListEnvelope).data?.items ?? []
+    const registered = items.find((d) => d.path === manualPath)
+    expect(registered, 'manual path should be registered via POST /api/directories').toBeTruthy()
+    ctx.directoryIds.push(registered!.id)
   })
 })
