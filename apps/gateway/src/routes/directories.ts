@@ -47,10 +47,28 @@ const log = createLogger({ svc: 'gateway:directories' })
  *   - win32  : PowerShell + Windows.Forms.FolderBrowserDialog
  *
  * The picked path is validated to be absolute + exist on disk before return.
+ *
+ * 两种「没拿到路径」要分开（2026-12-29）：`unavailable: true` = 这台机器上根本
+ * 没有选择框程序（osascript / zenity / powershell 不在 PATH 上——容器、无显示器的
+ * 服务器都是这样），此前与用户取消混成同一个 `{ path: null }`，界面上点了「添加
+ * 目录」毫无反应；控制台据此转「手动输入路径」。
  */
-function pickDirectoryNative(): Promise<string | null> {
+interface PickResult {
+  path: string | null
+  unavailable: boolean
+}
+
+const PICK_CANCELLED: PickResult = { path: null, unavailable: false }
+
+function pickDirectoryNative(): Promise<PickResult> {
   const os = platform()
   return new Promise((resolve) => {
+    let settled = false
+    const settle = (r: PickResult): void => {
+      if (settled) return
+      settled = true
+      resolve(r)
+    }
     let cmd: string
     let args: string[]
     let parse: (stdout: string) => string | null
@@ -98,12 +116,13 @@ function pickDirectoryNative(): Promise<string | null> {
     child.stdout.on('data', (d) => { stdout += d.toString() })
     child.stderr.on('data', (d) => { stderr += d.toString() })
     child.on('error', (err) => {
+      // ENOENT：选择框程序不在 PATH 上（容器 / 无桌面环境）——不是用户取消
       log.warn('native directory picker spawn failed', {
         os,
         cmd,
         error: String(err),
       })
-      resolve(null)
+      settle({ path: null, unavailable: true })
     })
     child.on('close', (code) => {
       // Exit code 1 typically means user cancelled (osascript / zenity).
@@ -113,11 +132,10 @@ function pickDirectoryNative(): Promise<string | null> {
           code,
           stderr: stderr.slice(0, 200),
         })
-        resolve(null)
+        settle(PICK_CANCELLED)
         return
       }
-      const path = parse(stdout)
-      resolve(path)
+      settle({ path: parse(stdout), unavailable: false })
     })
   })
 }
@@ -176,28 +194,30 @@ directoryRoutes.get('/', async (c) => {
 
 /**
  * GET /pick — open the OS-native directory picker and return the chosen
- * absolute path. Resolves with `{ path: null }` when the user cancels.
+ * absolute path. Resolves with `{ path: null }` when the user cancels, and
+ * `{ path: null, unavailable: true }` when no picker program exists on this
+ * machine (the console then offers manual path entry instead of a dead button).
  *
  * This bypasses the browser's absolute-path restriction by running the
  * picker on the gateway (which is a local process on the user's machine,
- * not a remote server). The console's DirectorySelector calls this and
- * then POSTs the returned path to create a directory record.
+ * not a remote server). The console's directory pickers (the run / generate /
+ * schedule / webhook dialogs and settings → 项目目录) call this and then POST
+ * the returned path to create a directory record.
  *
  * No auth on this route beyond the gateway's standard session check — it
  * only returns a path string, never reads directory contents.
  */
 directoryRoutes.get('/pick', async (c) => {
-  let path: string | null
+  let picked: PickResult
   try {
-    path = await pickDirectoryNative()
+    picked = await pickDirectoryNative()
   } catch (err) {
     log.warn('native directory picker threw', { error: String(err) })
     return fail(c, 502, 'directory picker failed', { detail: String(err) })
   }
+  const { path } = picked
   if (!path) {
-    // User cancelled or picker unavailable. 200 with null path so the
-    // client can distinguish "cancelled" from "picker broken".
-    return ok(c, { path: null })
+    return ok(c, picked.unavailable ? { path: null, unavailable: true } : { path: null })
   }
   // Validate the path actually exists on disk before returning — guards
   // against any parser quirks across OS versions.
