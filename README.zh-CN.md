@@ -156,12 +156,37 @@ CLI 时，整个工作台零配置即可用 —— 这就是 CLI 第一性的含
 
 | 变量 | 用途 | 生成方式 |
 |---|---|---|
-| `GATEWAY_API_KEY` | API 路由鉴权 | `openssl rand -hex 32` |
-| `ENCRYPTION_KEY` | LLM API Key 加密（AES-256-GCM） | `openssl rand -hex 32` |
+| `GATEWAY_API_KEY` | API 路由鉴权——**至少 16 个字符** | `openssl rand -hex 32` |
+| `ENCRYPTION_KEY` | LLM API Key 与站外通知密钥的加密（AES-256-GCM） | `openssl rand -hex 32` |
+| `GATEWAY_ALLOWED_ORIGINS` | 允许调用网关的浏览器来源 / 主机，逗号分隔（见下） | `https://dagents.example.com` |
+
+**`GATEWAY_API_KEY` 不足 16 个字符时，网关拒绝启动。** 鉴权只对 16 字符以上的 key
+生效，所以以前一个短 key 的含义是「以为配置了、门却开着」，而且哪里都不吭声。现在进程
+直接退出，并告诉你换一个够长的 key、或者本机模式就把它删掉。只有网关确实只在本机可达
+时，才应该不设这个变量。
 
 不设 `ENCRYPTION_KEY` 时，LLM API Key 以 Base64 存储（可逆、不安全），
-gateway 会打印警告。配置了 API Key 时 Webhook 入口（`/api/v1/hooks/<token>`）
+gateway 会打印警告；控制台的**设置 → LLM Provider 管理**页（「密钥」组）在你贴 key 的表单旁边也会提示同一句话。
+之后再配 `ENCRYPTION_KEY` 只加密此后新建 / 更新的 Provider——想让存量也加密，重新保存一次。
+配置了 API Key 时 Webhook 入口（`/api/v1/hooks/<token>`）
 仍然可达 —— token 本身就是凭证；停用或删除钩子即吊销。
+
+**浏览器来源防线（跨站与 DNS rebinding）。** 网关拒绝 `Origin` 与请求自己的 host 不一致的
+请求；另外**单独**拒绝 `Host` 既不是环回（`127.0.0.1` / `localhost` / `::1`）、也不在
+`GATEWAY_ALLOWED_ORIGINS` 里的请求（403 `host rejected`）。Host 这条挡的是 DNS
+rebinding——攻击者的页面把自己的域名解析到 `127.0.0.1`，此时 Origin 与 Host 是一致的。两点
+需要知道：
+
+- 走反向代理、代理转发了公网 `Host` 时，要把那个 host 写进 `GATEWAY_ALLOWED_ORIGINS`，
+  否则所有请求都会被拒。
+- 缺省放行**环回地址任意端口**的来源，控制台（`:3000`）调网关（`:8080`）零配置就靠它。
+  这也意味着本机任何进程（或它托管的页面）都能调网关。要严格就设
+  `GATEWAY_STRICT_ORIGIN=1` 只认精确来源；只要网关不是严格的单用户本机工具，就配上
+  `GATEWAY_API_KEY`。
+- 网关绑在非环回地址时（`GATEWAY_HOST=0.0.0.0`，Docker 镜像就是这么设的），私网 IP
+  （`192.168.x.x`、`10.x.x.x`、`172.16–31.x.x`、`fe80::/10`、`fc00::/7`）也当合法 Host，
+  局域网设备零配置可用；**主机名**——`mybox.local`、反向代理的公网域名——仍要写进
+  `GATEWAY_ALLOWED_ORIGINS`，否则网关回 403 `host rejected`。
 
 ## 已知限制（诚实清单）
 

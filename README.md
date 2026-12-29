@@ -166,13 +166,47 @@ gateway behind a reverse proxy or on a network, configure authentication first:
 
 | Variable | Purpose | Generate with |
 |---|---|---|
-| `GATEWAY_API_KEY` | Bearer auth for API routes | `openssl rand -hex 32` |
-| `ENCRYPTION_KEY` | AES-256-GCM for stored LLM API keys | `openssl rand -hex 32` |
+| `GATEWAY_API_KEY` | Bearer auth for API routes — **at least 16 characters** | `openssl rand -hex 32` |
+| `ENCRYPTION_KEY` | AES-256-GCM for stored LLM API keys and notification secrets | `openssl rand -hex 32` |
+| `GATEWAY_ALLOWED_ORIGINS` | Comma-separated browser origins / hosts allowed to call the gateway (see below) | `https://dagents.example.com` |
+
+**A `GATEWAY_API_KEY` shorter than 16 characters refuses to start the gateway.**
+Auth only engages for keys of 16+ characters, so a short key used to mean
+"configured, but the door is open" with no warning anywhere. Now the process
+exits with a message telling you to generate a longer key or to remove the
+variable if you meant local mode. Leave the variable unset only when the
+gateway is reachable from localhost alone.
 
 Without `ENCRYPTION_KEY`, LLM API keys are stored Base64-reversible and the
-gateway logs a warning. Webhook ingest paths (`/api/v1/hooks/<token>`) stay
+gateway logs a warning; the console's **Settings → LLM Provider 管理** page
+(the 密钥 / Keys group) shows the same warning next to the form where you
+paste keys. Setting the key later only
+encrypts providers created or updated afterwards — re-save existing providers
+to re-encrypt them. Webhook ingest paths (`/api/v1/hooks/<token>`) stay
 reachable with the key configured — the token itself is the credential; disable
 or delete a hook to revoke it.
+
+**Browser-origin guards (cross-site and DNS rebinding).** The gateway rejects
+requests whose `Origin` is not the request's own host, and — independently —
+requests whose `Host` is neither loopback (`127.0.0.1` / `localhost` / `::1`)
+nor listed in `GATEWAY_ALLOWED_ORIGINS` (403 `host rejected`). The Host check
+is what stops DNS rebinding, where an attacker's page resolves its own domain
+to `127.0.0.1`, so Origin and Host agree. Two consequences worth knowing:
+
+- Behind a reverse proxy that forwards a public `Host`, list that host in
+  `GATEWAY_ALLOWED_ORIGINS`, otherwise every request is rejected.
+- By default any **loopback** origin on any port is accepted, which is what
+  lets the console (`:3000`) call the gateway (`:8080`) with zero
+  configuration. That also means any other local process (or a page served by
+  one) can call the gateway. Set `GATEWAY_STRICT_ORIGIN=1` to require the
+  exact origin instead, and `GATEWAY_API_KEY` whenever the gateway is not
+  strictly a single-user local tool.
+- When the gateway binds a non-loopback address (`GATEWAY_HOST=0.0.0.0`, which
+  the Docker image sets), private-range IPs (`192.168.x.x`, `10.x.x.x`,
+  `172.16–31.x.x`, `fe80::/10`, `fc00::/7`) are accepted as Host too, so LAN
+  devices work unconfigured. Host *names* — `mybox.local`, a reverse proxy's
+  public domain — must still be listed in `GATEWAY_ALLOWED_ORIGINS`; otherwise
+  the gateway answers 403 `host rejected`.
 
 ## Known limitations (honest list)
 

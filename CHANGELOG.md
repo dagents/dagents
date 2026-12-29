@@ -181,6 +181,51 @@ All notable changes to Dagents are documented here. The format follows
     改为 portal 到 body。②croner 对星期字段的报错有 `day of week / dayOfWeek / weekday` 三种拼法，
     第一版归类漏了后两种（会落到通用句）。
 
+- **挑刺客户评审 · 第 4 轮（2026-12-29，安全 / 数据 / 信任）** — 同一视角第四轮，9 条意见：8 条改掉、
+  1 条评审后有意保留并写进文档（原因见下）。
+  - **被守卫拒绝的运行不再被包装成「已完成 + 有产出」**（P1）：一个只有 start + 一个被 `[]` 空集声明
+    拒掉的节点的流程，run 是 `partial_success`，但引擎的终稿规则「没有节点声明 finalOutput 就取拓扑
+    最深节点的输出」退回到了 **start 的透传**——`run.output = "go"`，现场页顶着一篇「终稿」、首页卡片
+    「上次产出」预览着运行输入、状态徽章是绿的。引擎的 `resolveFinalOutput` 不再把 start 的透传当终稿
+    （只有 start 的流程除外——它确实没有别的产出）；结果信封多一个 `finalNote: 'partial' | 'none'`，
+    现场页对 `partial` 显示「没有全部完成」徽章并说明终稿来自已跑完的节点、对 `none` 如实说「这次运行
+    没有留下产出」；首页与运行页的徽章词表改到单源 `runStatusBadge`（`partial_success` / `budget_exceeded`
+    = 琥珀（`draining`）、`stopped` / `cancelled` = 灰（`offline`），不再一律落进「已完成」绿点；状态词沿用既有词表）。e2e PG-01 钉住。
+  - **审计日志配得上自己的广告词**：页面自称「全部写操作的安全审计轨迹」，实际只有流程 / Provider /
+    运行三类在写。补齐：Webhook 凭证的铸造 / 轮换 / 启停 / 删除（目标类型 `token`，明细永不含 token）、
+    定时的增删改、花费上限（`before / after`）、站外通知配置（`configured / urlHost / signed`，不含地址
+    与密钥）、项目目录的增删改、Agent 的增删改、运行的取消（两条路径）。审计目标类型白名单（数据库
+    CHECK + 实体 + 路由 zod + 页面筛选）新增 `app_settings` 与 `directory`；页面描述改为如实的清单。
+    `audit-coverage.test.ts` 对每一类写操作钉住 recordAudit 调用与「明细里没有密钥」。
+  - **跨源守卫补上 DNS rebinding 这一半**：此前只认 `Origin` 与请求 host 是否一致——rebinding 页面的
+    Origin 与 Host 同名，自洽放行；环回任意端口的 Origin 还一律放行。网关中间件新增 **Host 校验**
+    （先于 Origin）：Host 必须是环回名 / 私网 IP 字面量 / `GATEWAY_ALLOWED_ORIGINS` 里的主机，否则
+    403 `host rejected`；绑在环回（本机模式缺省）时连私网 IP 也不认。`GATEWAY_STRICT_ORIGIN=1` 关掉
+    「环回任意端口放行」。反向代理转发公网 Host 的部署要把 host 写进白名单（README / SECURITY 已写明）。
+  - **`GATEWAY_API_KEY` 设了但不足 16 字符 → 拒绝启动**：此前短 key 一律当「没配置」——用户以为上了锁，
+    门开着，无警告无日志。`lib/auth-config.ts` 在进程启动期判配置错误并退出，说清「换一个够长的 key
+    （openssl rand -hex 32）或删掉变量明确表示本机模式」。安全配置状态多了 `GET /api/v1/security/status`
+    （`encryptionConfigured` / `authRequired` 两个布尔，不带任何密钥信息）。
+  - **贴 key 的界面说清存储事实**：没配 `ENCRYPTION_KEY` 时，README 写了「Base64 可逆」，设置页里一字不提。
+    「LLM Provider 管理」页顶部多了存储提示（`SecretStorageNotice`）：没配 → 警示「现在保存的 API Key 以
+    可逆编码存库（能从数据库和备份里还原），不是加密」；鉴权未开启 → 说明「本机模式的缺省，只在本机访问
+    时够用」；两者都到位 / 状态读不到 → 什么都不说。
+  - **Webhook 体限按字节算，且是有界读**：此前「64KB」上限实为 64K **字符**（`content-length` 只在声明时
+    校验，chunked 请求体先 `await req.text()` 全读进内存再量长度）——90KB 的 CJK 请求体合法起跑。
+    `lib/bounded-body.ts` 按字节流式读、超限即停（不读完），CJK 超限如实 413 `payload_too_large`。
+  - **「空集声明」的拒绝文案不再自己戳自己**：「未在 allowedDomains 声明（已声明：）——」括号里是空的。
+    `describeDeclared` 单源：声明为空集时明说「——声明为空集（[] = 当前全部拒绝）；在节点配置里补充后重试」，
+    http 与 customFunction 两处同源。
+  - **名字字段剥掉 bidi 控制符**：名字里的 `evil` 可以显示成 `live`（U+202E，评审者实测）。`lib/display-text.ts`
+    在网关写入口剥掉 bidi 嵌入 / 覆盖 / 隔离 / 方向标记与 C0 / C1 控制字符（阿拉伯文 / 希伯来文、ZWJ
+    emoji 序列、ZWNJ 正字法原样保留），覆盖流程名 / 画布节点标签（仓库层收口：路由、生成器、模板实例化、
+    工厂都经这里）/ Agent / 定时 / 模板 / Provider / 目录 / 人格实例化名字；zod 模式先剥再验长度、剥完为空
+    按空名字拒绝。
+  - **有意保留（评审意见 #8）**：停用的 Webhook 对持旧 token 的调用方回 409「已停用」，与未知 token 的 404
+    形成存在性对照。能走到 409 的人已经拿着正确的 token——token 即凭证，他们本来就有权知道「钩子停用了」
+    而不是被当陌生人打回去排查配置；真要吊销用轮换（旧 token 立刻 404）。决定写进
+    `docs/background-workflows.md`「已知取舍」。
+
 ### Fixed
 
 - 历史运行的「查看过程」终端每段都是「（无产出）」（2026-12-28）：journal 回放只带结构帧、不带产出，
