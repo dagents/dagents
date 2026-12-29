@@ -309,6 +309,8 @@ describe('RunsView — §1 行渲染', () => {
     expect(screen.queryByTestId('runs-watermark')).toBeNull()
     expect(screen.getByRole('tab', { name: /进行中/ })).toHaveTextContent('3')
     expect(screen.getByRole('tab', { name: /待输入/ })).toHaveTextContent('1')
+    expect(screen.getByRole('tab', { name: /已完成/ })).toHaveTextContent('430')
+    expect(screen.getByRole('tab', { name: /^失败/ })).toHaveTextContent('12')
     expect(screen.getByRole('tab', { name: '全部' })).not.toHaveTextContent(/\d/)
   })
 
@@ -485,6 +487,61 @@ describe('RunsView — §4 加载更多', () => {
     expect(last.get('limit')).toBe('50')
     expect(screen.getByText('已加载全部')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '加载更多' })).not.toBeInTheDocument()
+  })
+
+  it('刷新在途时点「加载更多」：刷新回来按新长度重拉，不截掉刚加载的页（挑刺客户第 5 轮 P3-4：契约只在注释里）', async () => {
+    const many = Array.from({ length: 120 }, (_, i) =>
+      run({ runId: `x-${String(i).padStart(3, '0')}` }, 59 - Math.floor(i / 60) - (i % 2)),
+    )
+    const calls = installFetch({ rows: many })
+    // 刷新（offset=0 的重拉）在 flag 置位期间被扣住，直到放行——模拟「刷新在途」
+    const inner = globalThis.fetch
+    let deferTop = false
+    let gate: Promise<void> | null = null
+    let release: (() => void) | null = null
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const res = await inner(input, init)
+        const url = new URL(typeof input === 'string' ? input : String(input), 'http://localhost')
+        if (deferTop && url.pathname === '/api/runs' && url.searchParams.get('offset') === '0') {
+          gate ??= new Promise<void>((r) => {
+            release = r
+          })
+          await gate
+        }
+        return res
+      }),
+    )
+    const user = userEvent.setup()
+    const { rerender } = render(<RunsView />)
+    await screen.findByText('已加载 50 条')
+    await user.click(screen.getByRole('button', { name: '加载更多' }))
+    await screen.findByText('已加载 100 条')
+
+    // live 帧 tick → 刷新在途（limit=100 的重拉被扣住）
+    deferTop = true
+    mocks.activity = { stats: { active: 0, awaiting: 0 }, loaded: true, tick: 1, connected: true }
+    rerender(<RunsView />)
+    await waitFor(() => expect(release).not.toBeNull())
+
+    // 期间用户点「加载更多」→ 120 条
+    await user.click(screen.getByRole('button', { name: '加载更多' }))
+    await screen.findByText('已加载 120 条')
+
+    // 放行：刷新回来发现列表变长了 → 按新长度（120）重拉，而不是拿 100 条的结果覆盖
+    deferTop = false
+    release!()
+    await waitFor(() => {
+      const last = listCalls(calls).at(-1)!.url.searchParams
+      expect(last.get('limit')).toBe('120')
+      expect(last.get('offset')).toBe('0')
+    })
+    // 等重拉落地：行数不被截回 100
+    await waitFor(() => {
+      expect(document.querySelectorAll('tr[data-run-id]')).toHaveLength(120)
+    })
+    expect(screen.getByText('已加载全部')).toBeInTheDocument()
   })
 })
 

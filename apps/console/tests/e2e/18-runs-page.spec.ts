@@ -19,6 +19,8 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *          （2026-12-26 产品走查；在途 / 待输入的行没有展开钮）
  *   RN-06  删除运行记录：已收尾的行确认后删除、轨迹一并清掉；在途的行没有删除钮
  *   RN-07  清除已删除流程留下的运行记录（页首入口只在有孤儿时出现）
+ *   RN-08  「加载更多」翻页：120 条运行 → 50 → 100 → 120 → 「已加载全部」
+ *          （刷新在途时加长不丢行的语义由 runs-view 单测 §4 钉住）
  *
  * 种子：start → directReply 流程（零外部依赖）+ 直接插 runs 行模拟不同状态 /
  * 来源的运行（含一条 source=trial —— 试运行不在缺省视图里：缺省不带 source
@@ -512,5 +514,56 @@ test.describe('全局运行页 /runs（RN）', () => {
     await expect(row).toHaveCount(0)
     await expect(page.locator('.toast-container')).toContainText(/已清除 \d+ 条运行记录/)
     await expect(clean).toHaveCount(0)
+  })
+  test('RN-08: 加载更多 pages through 120 runs (50 → 100 → 120 → 已加载全部)', async ({
+    page,
+    request,
+  }) => {
+    // 独立流程 + 120 条已收尾的运行，按流程筛选后翻页不受共享库里其它运行的影响
+    const manyFlowId = await seedFlow(ctx, request, {
+      name: `${FLOW_NAME}-more`,
+      flowData: linearFlow([directReplyNode('reply', { text: 'RN-MORE' })]),
+    })
+    const ids: string[] = []
+    for (let i = 0; i < 120; i++) {
+      const id = randomUUID()
+      ids.push(id)
+      await ctx.db.runQuery(
+        `INSERT INTO runs (id, identifier, pipeline_id, status, input, output, started_at,
+                           finished_at, duration_ms, source, created_at)
+         VALUES ($1::uuid, $2, $3::uuid, 'completed', '{"input":"more"}'::jsonb,
+                 '{"content":"ok"}'::jsonb, NOW() - ($4 || ' seconds')::interval,
+                 NOW() - ($4 || ' seconds')::interval + INTERVAL '1 second', 1000, 'canvas',
+                 NOW() - ($4 || ' seconds')::interval)`,
+        [id, `e2e-runs-${id.slice(0, 8)}`, manyFlowId, String(1000 + i * 10)],
+      )
+      ctx.runIds.push(id)
+    }
+    try {
+      await page.goto('/runs')
+      await expect(page.locator('table.runs-table')).toBeVisible({ timeout: 30_000 })
+      const flowSelect = page.locator('.runs-filters select').last()
+      await flowSelect.selectOption(manyFlowId)
+      await expect(page.getByText('已加载 50 条')).toBeVisible({ timeout: 15_000 })
+      expect(await page.locator('tr[data-run-id]').count()).toBe(50)
+
+      const more = page.getByRole('button', { name: '加载更多' })
+      await more.click()
+      await expect(page.getByText('已加载 100 条')).toBeVisible({ timeout: 15_000 })
+      expect(await page.locator('tr[data-run-id]').count()).toBe(100)
+      await more.click()
+      await expect(page.getByText('已加载 120 条')).toBeVisible({ timeout: 15_000 })
+      expect(await page.locator('tr[data-run-id]').count()).toBe(120)
+      await expect(page.getByText('已加载全部')).toBeVisible()
+      await expect(more).toHaveCount(0)
+      // 翻上去的页没有丢：第一页的第一行还在（最新在前）
+      await expect(page.locator(`tr[data-run-id="${ids[0]}"]`)).toBeAttached()
+    } finally {
+      await ctx.db
+        .runQuery(`DELETE FROM run_node_spans WHERE run_id = ANY($1::uuid[])`, [ids])
+        .catch(() => {})
+      await ctx.db.runQuery(`DELETE FROM runs WHERE id = ANY($1::uuid[])`, [ids])
+      await request.delete(`/api/workflows/${manyFlowId}`)
+    }
   })
 })

@@ -9,6 +9,7 @@ import { directReplyNode, linearFlow } from './helpers/flow-builder'
  *          `E2E_GATEWAY_URL + path` → 202 → start→directReply 即时完成 →
  *          `/runs` 上出现来源为 Webhook 的运行
  *   WB-02  重新生成 token（旧地址 404）→ 停用 → 入口 409 → 重新启用 → 202
+ *   WB-04  `?dialog=webhook` 深链直接打开对话框（与定时的 `?dialog=schedule` 对称）
  *
  * 入站触发面不经 console：外部系统打的是**网关**（`GATEWAY_BASE`）。
  * token 明文只在铸造回包里出现一次 —— 所以 path 只能从揭示面板读（WB-01），
@@ -199,5 +200,19 @@ test.describe('画布「Webhook」对话框（WB）', () => {
       JSON.stringify(r.inputPreview).includes('webhook-e2e-idempotent'),
     )
     expect(delivered.map((r) => r.runId)).toEqual([firstBody.data.runId])
+  })
+  test('WB-04: ?dialog=webhook 深链直接打开 Webhook 对话框（挑刺客户第 5 轮 P3-7：两个对话框同一次 portal 改造，此前只钉了定时那半边）', async ({
+    page,
+  }) => {
+    await page.goto(`/workflows/${flowId}/canvas?dialog=webhook`)
+    const dialog = page.getByRole('dialog', { name: 'Webhook 触发' })
+    await expect(dialog).toBeVisible({ timeout: 60_000 })
+    // 对话框 portal 到 body：留在顶栏按钮组里会被裁成一条（第 3 轮）——它要有真实高度
+    const box = await dialog.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.height).toBeGreaterThan(120)
+    // Esc 关得掉（深链只在挂载那一刻生效）
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
   })
 })

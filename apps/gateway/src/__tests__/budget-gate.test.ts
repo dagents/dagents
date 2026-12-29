@@ -15,7 +15,12 @@ import { randomUUID } from 'node:crypto'
 import { AppDataSource, runQuery } from '@dagents/db'
 import { assertTestDatabase } from '../test-support/gw-test-db.js'
 import { app } from '../app.js'
-import { setBudgetStatusReaderForTest, type BudgetStatus } from '../lib/run-budget.js'
+import {
+  setBudgetStatusReaderForTest,
+  budgetWindowStart,
+  type BudgetStatus,
+} from '../lib/run-budget.js'
+import { getUsageCostInWindows } from '../repositories/usage-events.repo.js'
 
 const captured = vi.hoisted(() => ({ reqs: [] as Array<Record<string, unknown>> }))
 
@@ -84,6 +89,23 @@ const OVER: BudgetStatus = status({
   spentUsd: 5.32,
   resetsAt: new Date(Date.now() + 3_600_000).toISOString(),
 })
+/** 只撞月线（日窗口没超）：月窗口此前零测试——挑刺客户第 5 轮 P3-3。 */
+const OVER_MONTH: BudgetStatus = {
+  limits: { dailyUsd: 5, monthlyUsd: 50 },
+  todayUsd: 1.2,
+  monthUsd: 50.5,
+  exceeded: {
+    window: 'month',
+    limitUsd: 50,
+    spentUsd: 50.5,
+    resetsAt: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).toISOString(),
+  },
+  unpricedEvents: 0,
+  resetsAt: {
+    day: new Date(Date.now() + 3_600_000).toISOString(),
+    month: new Date(new Date().getFullYear(), new Date().getMonth() + 1, 1).toISOString(),
+  },
+}
 const UNDER: BudgetStatus = status(null)
 
 const runCount = async (): Promise<number> => {
@@ -186,6 +208,24 @@ describe('手动运行入口', () => {
     expect(await runCount()).toBe(before)
   })
 
+  it('只撞月线 → 402 + code budget_exceeded + window: month 的读数与「本月」文案；不起 run（挑刺客户第 5 轮）', async () => {
+    setBudgetStatusReaderForTest(async () => OVER_MONTH)
+    const before = await runCount()
+    const res = await post(`/api/v1/workflows/${FLOW_ID}/run?async=1`, { input: 'x' })
+    expect(res.status).toBe(402)
+    const body = await json(res)
+    expect(body.code).toBe('budget_exceeded')
+    expect(body.error).toContain('已达本月花费上限')
+    expect(body.error).not.toContain('今日')
+    expect(body.budget).toEqual({
+      window: 'month',
+      limitUsd: 50,
+      spentUsd: 50.5,
+      resetsAt: OVER_MONTH.exceeded!.resetsAt,
+    })
+    expect(await runCount()).toBe(before)
+  })
+
   it('没超限 → 照常起跑并跑完（刹车对正常路径零影响）', async () => {
     setBudgetStatusReaderForTest(async () => UNDER)
     const res = await post(`/api/v1/workflows/${FLOW_ID}/run?async=1`, { input: 'x' })
@@ -206,6 +246,45 @@ describe('手动运行入口', () => {
       await new Promise((r) => setTimeout(r, 25))
     }
     throw new Error('run did not settle')
+  })
+})
+
+describe('月窗口的账单口径（真库：usage_events 自本月 1 日零点起合计，挑刺客户第 5 轮 P3-3）', () => {
+  it('本月内的行计入 monthUsd、上月的不计；未计价的行只计数不进金额', async () => {
+    const now = new Date()
+    const dayStart = budgetWindowStart(now, 'day')
+    const monthStart = budgetWindowStart(now, 'month')
+    // 本月内、但尽量不是今天的一刻（今天是 1 号时就落在今天——断言按此分支算）
+    const inMonthNotToday = new Date(
+      Math.max(monthStart.getTime(), now.getTime() - 20 * 86_400_000),
+    )
+    const beforeMonth = new Date(monthStart.getTime() - 3_600_000)
+    const rows: Array<{ cost: number | null; priced: boolean; at: Date }> = [
+      { cost: 0.4, priced: true, at: new Date(now.getTime() - 3_600_000) },
+      { cost: 1.25, priced: true, at: inMonthNotToday },
+      { cost: 9.99, priced: true, at: beforeMonth },
+      { cost: null, priced: false, at: new Date(now.getTime() - 1_800_000) },
+    ]
+    const read = () => getUsageCostInWindows(dayStart, monthStart)
+    const ids = rows.map(() => randomUUID())
+    const before = await read()
+    try {
+      for (const [i, r] of rows.entries()) {
+        await runQuery(
+          `INSERT INTO usage_events (id, source, model, usage, cost, priced, created_at)
+           VALUES ($1::uuid, 'chat', 'budget-probe', '{}'::jsonb, $2, $3, $4)`,
+          [ids[i], r.cost, r.priced, r.at],
+        )
+      }
+      const after = await read()
+      // 共享测试库有并发写入：只看差值；上月那行不进任何窗口
+      expect(after.monthUsd - before.monthUsd).toBeCloseTo(1.65, 6)
+      const expectedToday = inMonthNotToday >= dayStart ? 1.65 : 0.4
+      expect(after.todayUsd - before.todayUsd).toBeCloseTo(expectedToday, 6)
+      expect(after.unpricedEvents - before.unpricedEvents).toBeGreaterThanOrEqual(1)
+    } finally {
+      await runQuery(`DELETE FROM usage_events WHERE id = ANY($1::uuid[])`, [ids])
+    }
   })
 })
 
@@ -248,6 +327,18 @@ describe('续跑与应答', () => {
       await import('../routes/resume-execution.js')
     expect(claimCheckpointRun(RUN_AWAITING)).toBe(true)
     releaseCheckpointRun(RUN_AWAITING)
+  })
+
+  it('续跑：只撞月线 → 同样 402（月窗口对手动 / 续跑 / 应答一视同仁）', async () => {
+    setBudgetStatusReaderForTest(async () => OVER_MONTH)
+    const res = await post(`/api/v1/workflows/runs/${RUN_RESUMABLE}/resume`, {})
+    expect(res.status).toBe(402)
+    expect((await json(res)).budget.window).toBe('month')
+    expect(captured.reqs).toHaveLength(0)
+    const { claimCheckpointRun, releaseCheckpointRun } =
+      await import('../routes/resume-execution.js')
+    expect(claimCheckpointRun(RUN_RESUMABLE)).toBe(true)
+    releaseCheckpointRun(RUN_RESUMABLE)
   })
 
   it('没超限 → 续跑照常进入执行', async () => {
