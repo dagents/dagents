@@ -9,6 +9,7 @@ import { settings } from './settings'
 import { chat } from './chat'
 import { agentFactory } from './agent-factory'
 import { runs } from './runs'
+import { canvas } from './canvas'
 
 export const en: Record<string, string> = {
   ...common,
@@ -18,4 +19,5 @@ export const en: Record<string, string> = {
   ...chat,
   ...agentFactory,
   ...runs,
+  ...canvas,
 }

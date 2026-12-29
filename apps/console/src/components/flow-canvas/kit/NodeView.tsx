@@ -54,7 +54,7 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
       <div className="fc-anchor-rows">
         {anchors.map((a) => (
           <div key={a.id} className="fc-anchor-row">
-            {anchors.length > 1 && <span className="fc-anchor-label">{a.label}</span>}
+            {anchors.length > 1 && <span className="fc-anchor-label">{t(a.label)}</span>}
             <Handle id={a.id} type="source" position={Position.Right} className="fc-handle" />
           </div>
         ))}

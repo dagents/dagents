@@ -9,6 +9,8 @@ import { settings } from '@/i18n/en/settings'
 import { chat } from '@/i18n/en/chat'
 import { agentFactory } from '@/i18n/en/agent-factory'
 import { runs } from '@/i18n/en/runs'
+import { canvas } from '@/i18n/en/canvas'
+import { CANVAS_NODES } from '@dagents/workflow'
 import { zh } from '@/i18n/zh'
 
 /**
@@ -37,6 +39,7 @@ const DICTIONARIES: Record<string, Record<string, string>> = {
   'en/chat.ts': chat,
   'en/agent-factory.ts': agentFactory,
   'en/runs.ts': runs,
+  'en/canvas.ts': canvas,
   'zh.ts': zh,
 }
 
@@ -69,6 +72,22 @@ const DYNAMIC_KEYS: string[] = [
   'Support',
   'Testing',
 ]
+
+/** 画布检查器的注册表键（@dagents/workflow CANVAS_NODES 里会显示给人看的字符串：参数
+ *  label / description / 静态选项名 / 出句柄锚点名）。它们是 workspace 包里的字面量，不在本
+ *  包源码里——§2 的字面量消费面找不到，按「数据键」豁免；§4 另行盯着每一条两个方向都有译名。 */
+const REGISTRY_KEYS: Set<string> = new Set()
+for (const node of CANVAS_NODES) {
+  for (const input of node.inputs ?? []) {
+    if (input.label) REGISTRY_KEYS.add(input.label)
+    if (input.description) REGISTRY_KEYS.add(input.description)
+    for (const o of input.options ?? []) {
+      const label = typeof o === 'string' ? o : o?.label
+      if (label) REGISTRY_KEYS.add(String(label))
+    }
+  }
+  for (const o of node.outputs ?? []) REGISTRY_KEYS.add(o.label)
+}
 
 /** 去掉纯注释行 —— 注释里引号包着的旧文案（如 format.ts 注释里的「"30 天前"」）
  *  不算消费面，否则死词条能借一句注释活下来。 */
@@ -133,7 +152,7 @@ describe('i18n 词典卫生', () => {
     const dead: string[] = []
     for (const [file, dict] of Object.entries(DICTIONARIES)) {
       for (const key of Object.keys(dict)) {
-        if (DYNAMIC_KEYS.includes(key)) continue
+        if (DYNAMIC_KEYS.includes(key) || REGISTRY_KEYS.has(key)) continue
         if (!new RegExp(`['"\`]${escapeRe(key)}['"\`]`).test(haystack))
           dead.push(`${file}: ${JSON.stringify(key)}`)
       }
@@ -178,5 +197,32 @@ describe('i18n 词典卫生', () => {
       missing,
       '部门标签是库目录数据、经 t(label) 渲染：中文写进 i18n/zh.ts、英文写进 en 词典；英文标签在 en 模式回退 key 本身，也要显式登记一条。\n',
     ).toEqual([])
+  })
+
+  it('§4 画布检查器的每个注册表文案在中英文界面都有译名（新增参数漏翻就红）', () => {
+    const enDict: Record<string, string> = Object.assign(
+      {},
+      ...Object.entries(DICTIONARIES)
+        .filter(([file]) => file.startsWith('en/'))
+        .map(([, dict]) => dict),
+    )
+    const missing: string[] = []
+    // 与 §3 同一口径：英文源串只需中文方向（zh.ts）、中文源串只需英文方向（en 词典）
+    for (const key of REGISTRY_KEYS) {
+      // CLI 档位名与 HTTP 动词是机器值，两个界面都原样显示
+      if (/^(low|medium|high|xhigh|max|GET|POST|PUT|DELETE)$/.test(key)) continue
+      const cjk = /[\u4e00-\u9fff]/.test(key)
+      if (!cjk && !zh[key]) missing.push(`zh: ${JSON.stringify(key)}`)
+      if (cjk && !enDict[key]) missing.push(`en: ${JSON.stringify(key)}`)
+    }
+    expect(
+      missing,
+      '注册表（packages/workflow CANVAS_NODES）里这些参数标签 / 说明 / 选项 / 锚点名缺译名 —— 英文源串补 i18n/zh.ts，中文源串补 i18n/en/canvas.ts。\n',
+    ).toEqual([])
+  })
+
+  it('§4b 注册表键的豁免不是空话：注册表文案至少占词典的一小部分（CANVAS_NODES 读得到）', () => {
+    expect(REGISTRY_KEYS.size).toBeGreaterThan(40)
+    expect(REGISTRY_KEYS.has('Prompt')).toBe(true)
   })
 })

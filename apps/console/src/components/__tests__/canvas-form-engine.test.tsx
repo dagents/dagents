@@ -1,7 +1,8 @@
-import { describe, it, expect, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { CANVAS_NODES, type INodeOptionsValue, type INodeParams } from '@dagents/workflow'
 import { FieldWidget } from '@/components/flow-canvas/inspector/form-engine'
+import { I18nProvider, LOCALE_STORAGE_KEY } from '@/i18n'
 
 /**
  * 画布检查器表单引擎 · options 控件对空值的显示（案例盈利轮 R9）。
@@ -86,7 +87,7 @@ describe('FieldWidget · number 控件', () => {
 
   it('有标签（与输入框关联）、有描述、范围落到 input', () => {
     render(<FieldWidget param={concurrency} value={3} variables={[]} onChange={() => {}} />)
-    const input = screen.getByRole('spinbutton', { name: 'Concurrency' })
+    const input = screen.getByRole('spinbutton', { name: '并行度' })
     expect(input).toHaveValue(3)
     expect(input).toHaveAttribute('min', '1')
     expect(input).toHaveAttribute('max', '8')
@@ -99,7 +100,7 @@ describe('FieldWidget · number 控件', () => {
   it('清空存 undefined、不存空串', () => {
     const onChange = vi.fn()
     render(<FieldWidget param={concurrency} value={3} variables={[]} onChange={onChange} />)
-    const input = screen.getByRole('spinbutton', { name: 'Concurrency' })
+    const input = screen.getByRole('spinbutton', { name: '并行度' })
     input.focus()
     fireEvent.change(input, { target: { value: '' } })
     expect(onChange).toHaveBeenCalledWith(undefined)
@@ -161,5 +162,62 @@ describe('FieldWidget · 变量菜单', () => {
     )
     fireEvent.click(screen.getByRole('button', { name: '插入变量' }))
     expect(screen.getByRole('button', { name: '{{$start.input}}' })).toBeTruthy()
+  })
+})
+
+/**
+ * 注册表文案经 t()（挑刺客户第 5 轮前收掉的已知残留）：此前英文键「Prompt / Max Iterations /
+ * Concurrency」在中文界面里是英文，中文键「思考档位」在英文界面里是中文。
+ */
+describe('FieldWidget · 注册表文案两个方向都有译名', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+  })
+
+  it('中文界面：英文源串的标签 / 描述 / 静态选项名显示中文', () => {
+    render(
+      <FieldWidget
+        param={{
+          label: 'Concurrency',
+          description: 'Per-item concurrency (default 1 = sequential)',
+          name: 'concurrency',
+          type: 'number',
+          min: 1,
+          max: 8,
+        }}
+        value={2}
+        variables={[]}
+        onChange={() => {}}
+      />,
+    )
+    expect(screen.getByText('并行度')).toBeInTheDocument()
+    expect(screen.getByText('Per-item concurrency (default 1 = sequential)')).toBeInTheDocument()
+    const method = CANVAS_NODES.find((n) => n.name === 'httpAgentflow')!.inputs.find(
+      (i) => i.name === 'method',
+    )!
+    render(<FieldWidget param={method} value="" variables={[]} onChange={() => {}} />)
+    // HTTP 动词是机器值，中文界面原样显示
+    expect(screen.getByRole('option', { name: 'GET' })).toBeInTheDocument()
+  })
+
+  it('英文界面：中文源串的标签 / 描述 / 默认选项名显示英文', async () => {
+    window.localStorage.setItem(LOCALE_STORAGE_KEY, 'en')
+    const thinking = CANVAS_NODES.find((n) => n.name === 'platformAgentAgentflow')!.inputs.find(
+      (i) => i.name === 'thinkingLevel',
+    )!
+    render(
+      <I18nProvider>
+        <FieldWidget param={thinking} value="" variables={[]} onChange={() => {}} />
+      </I18nProvider>,
+    )
+    // 首帧 zh，effect 后切 en
+    expect(await screen.findByText('Thinking level')).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        "Reasoning effort (the CLI's --effort). Defaults to the runtime default; mechanical tidy-up and rewrites are much faster and cheaper on low / medium — go higher for verification and reasoning work",
+      ),
+    ).toBeInTheDocument()
+    const select = screen.getByRole('combobox')
+    expect(within(select).getByRole('option', { name: 'Runtime default' })).toBeInTheDocument()
   })
 })

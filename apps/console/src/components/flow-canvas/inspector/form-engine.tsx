@@ -2,6 +2,11 @@
  * 表单引擎 —— 注册表 INodeParams schema → 控件派发。
  * 控件类型封闭枚举（D3）：string / number / options / code / json。
  * options 空数组视为动态源（agentId → 平台 agents，model → providers+agents）。
+ *
+ * 注册表里的 label / description / 选项名一律经 t() 渲染（英文键「Prompt / Max Iterations」
+ * 此前在中文界面里是英文，中文键「思考档位」在英文界面里是中文）。译文在 i18n/zh.ts
+ * （英文键 → 中文）与 i18n/en/canvas.ts（中文键 → 英文）；词典卫生测试 §4 盯着注册表
+ * 每一条都有两个方向的译名。
  */
 
 import { useEffect, useId, useState } from 'react'
@@ -51,16 +56,24 @@ function asString(value: unknown): string {
   return JSON.stringify(value)
 }
 
+/** 参数的显示名：注册表 label 优先，没有就回退字段名；两者都过 t()。 */
+function useParamText() {
+  const { t } = useI18n()
+  return (param: INodeParams): string => t(param.label ?? param.name)
+}
+
 function Label({ param, htmlFor }: { param: INodeParams; htmlFor?: string }) {
+  const paramText = useParamText()
   return (
     <label className="fc-field-label" htmlFor={htmlFor}>
-      {param.label ?? param.name}
+      {paramText(param)}
       {param.required ? <span className="fc-field-required">*</span> : null}
     </label>
   )
 }
 
 function StringWidget({ param, value, variables, onChange }: WidgetProps) {
+  const { t } = useI18n()
   const insert = (v: string) => {
     const cur = asString(value)
     onChange(cur ? `${cur} ${v}` : v)
@@ -73,12 +86,12 @@ function StringWidget({ param, value, variables, onChange }: WidgetProps) {
           className="fc-input"
           type="text"
           value={asString(value)}
-          placeholder={param.description ?? ''}
+          placeholder={param.description ? t(param.description) : ''}
           onChange={(e) => onChange(e.target.value)}
         />
         {param.acceptVariable && <VariableButton variables={variables} onInsert={insert} />}
       </div>
-      {param.description && <div className="fc-field-desc">{param.description}</div>}
+      {param.description && <div className="fc-field-desc">{t(param.description)}</div>}
     </div>
   )
 }
@@ -88,6 +101,8 @@ function StringWidget({ param, value, variables, onChange }: WidgetProps) {
  *  注册表的 min / max / step 落到 <input type="number"> 上（Concurrency 1–8 这种
  *  有界字段用箭头 / 步进就不会越界；手敲越界仍照存，执行侧各自钳制）。 */
 function NumberWidget({ param, value, onChange }: WidgetProps) {
+  const { t } = useI18n()
+  const paramText = useParamText()
   const [text, setText] = useState(asString(value))
   const id = useId()
   useEffect(() => setText(asString(value)), [value])
@@ -103,7 +118,7 @@ function NumberWidget({ param, value, onChange }: WidgetProps) {
           min={param.min}
           max={param.max}
           step={param.step}
-          aria-label={param.label ?? param.name}
+          aria-label={paramText(param)}
           onChange={(e) => {
             setText(e.target.value)
             // 清空存 undefined（而非 ''）—— 保持 number 字段类型不漂移
@@ -112,13 +127,14 @@ function NumberWidget({ param, value, onChange }: WidgetProps) {
           }}
         />
       </div>
-      {param.description && <div className="fc-field-desc">{param.description}</div>}
+      {param.description && <div className="fc-field-desc">{t(param.description)}</div>}
     </div>
   )
 }
 
 /** options：静态清单直出；空数组按字段名选动态源。 */
 function OptionsWidget({ param, value, onChange }: WidgetProps) {
+  const { t } = useI18n()
   const [dynamic, setDynamic] = useState<OptionItem[] | null>(null)
   const needsDynamic = !param.options || param.options.length === 0
 
@@ -147,7 +163,9 @@ function OptionsWidget({ param, value, onChange }: WidgetProps) {
         : current
           ? [{ value: current, label: current }]
           : []))
-    : param.options!.map((o) => ({ value: String(o.name), label: String(o.label ?? o.name) }))
+    : // 注册表的静态选项名过 t()；动态源（agentId / model）的 label 是用户起的 Agent 名、
+      // 模型 id——是数据不是文案，原样显示
+      param.options!.map((o) => ({ value: String(o.name), label: t(String(o.label ?? o.name)) }))
   // 清单里明确给出 `default` 项的（思考档位）：空值在语义上就是它——旧流程的节点
   // 没有这个键，下拉显示「运行时默认」，而不是像漏填一样的「请选择」。只管显示，
   // 不回写数据。
@@ -163,7 +181,7 @@ function OptionsWidget({ param, value, onChange }: WidgetProps) {
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="" disabled>
-          {needsDynamic && !dynamic ? '加载中…' : '请选择'}
+          {needsDynamic && !dynamic ? t('加载中…') : t('请选择')}
         </option>
         {items.map((i) => (
           <option key={i.value} value={i.value}>
@@ -185,15 +203,16 @@ function OptionsWidget({ param, value, onChange }: WidgetProps) {
           target="_blank"
           rel="noreferrer"
         >
-          从广场启用 Agent ↗
+          {t('从广场启用 Agent ↗')}
         </a>
       )}
-      {param.description && <div className="fc-field-desc">{param.description}</div>}
+      {param.description && <div className="fc-field-desc">{t(param.description)}</div>}
     </div>
   )
 }
 
 function CodeWidget({ param, value, variables, onChange }: WidgetProps) {
+  const { t } = useI18n()
   const rows = typeof param.rows === 'number' ? param.rows : 4
   return (
     <div className="fc-field">
@@ -202,7 +221,7 @@ function CodeWidget({ param, value, variables, onChange }: WidgetProps) {
         className="fc-textarea fc-mono"
         rows={rows}
         value={asString(value)}
-        placeholder={param.description ?? ''}
+        placeholder={param.description ? t(param.description) : ''}
         onChange={(e) => onChange(e.target.value)}
       />
       {param.acceptVariable && (
@@ -216,27 +235,28 @@ function CodeWidget({ param, value, variables, onChange }: WidgetProps) {
           />
         </div>
       )}
-      {param.description && <div className="fc-field-desc">{param.description}</div>}
+      {param.description && <div className="fc-field-desc">{t(param.description)}</div>}
     </div>
   )
 }
 
 /** json：编辑原文，合法时提交解析值，非法时保留原文并红框提示。 */
 function JsonWidget({ param, value, onChange }: WidgetProps) {
+  const { t } = useI18n()
   const [text, setText] = useState(() => asString(value))
   const [error, setError] = useState<string | null>(null)
   useEffect(() => setText(asString(value)), [value])
 
   const commit = (next: string) => {
     setText(next)
-    const t = next.trim()
-    if (t === '') {
+    const trimmed = next.trim()
+    if (trimmed === '') {
       setError(null)
       onChange(undefined)
       return
     }
     try {
-      onChange(JSON.parse(t))
+      onChange(JSON.parse(trimmed))
       setError(null)
     } catch (err) {
       // 保留原文（不丢用户输入），标错由保存时拓扑校验兜底
@@ -255,8 +275,8 @@ function JsonWidget({ param, value, onChange }: WidgetProps) {
         value={text}
         onChange={(e) => commit(e.target.value)}
       />
-      {error && <div className="fc-field-error">JSON 无效：{error}</div>}
-      {param.description && <div className="fc-field-desc">{param.description}</div>}
+      {error && <div className="fc-field-error">{t('JSON 无效：{error}', { error })}</div>}
+      {param.description && <div className="fc-field-desc">{t(param.description)}</div>}
     </div>
   )
 }

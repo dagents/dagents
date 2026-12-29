@@ -49,8 +49,9 @@ describe('FlowEditor', () => {
         }}
       />,
     )
-    expect(await screen.findByText('True')).toBeInTheDocument()
-    expect(screen.getByText('False')).toBeInTheDocument()
+    // 注册表的锚点名 True / False 经 t()：中文界面显示「是 / 否」（挑刺客户第 5 轮前的 i18n 残留）
+    expect(await screen.findByText('是')).toBeInTheDocument()
+    expect(screen.getByText('否')).toBeInTheDocument()
   })
 
   it('vendor 形状读入：嵌套 inputs 覆盖扁平，targetHandle=<nodeId> 约定被无视', async () => {
@@ -164,7 +165,7 @@ describe('FlowEditor', () => {
     fireEvent.doubleClick(screen.getByText('总结一下'))
     await waitFor(() => expect(document.querySelector('.fc-inspector')).toBeInTheDocument())
     expect(document.querySelector('.fc-select')).toBeTruthy()
-    expect(screen.getByText('Prompt')).toBeInTheDocument()
+    expect(screen.getByText('提示词')).toBeInTheDocument() // 注册表英文标签 Prompt 经 t()
 
     // 关闭检查器 → 工具条✎ 重新打开
     document.querySelector('.fc-inspector-close')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
