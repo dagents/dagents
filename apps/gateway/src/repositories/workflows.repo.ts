@@ -190,12 +190,15 @@ export async function updateFlowLayout(id: string, flowDataJson: string): Promis
   ])
 }
 
-export async function deleteFlow(id: string): Promise<string | null> {
-  const { records } = await runQuery<{ id: string }>(
-    `DELETE FROM flows WHERE id = $1 RETURNING id`,
+/** 删流程，带回被删的那一行（id + 名字）：审计日志要记「删了哪一个」——删完就查不到
+ *  名字了，此前 audit 里只剩一个 UUID（2026-12-31 产品经理走查第 2 轮 P3-1）。 */
+export async function deleteFlow(id: string): Promise<{ id: string; name: string } | null> {
+  const { records } = await runQuery<{ id: string; name: string }>(
+    `DELETE FROM flows WHERE id = $1 RETURNING id, name`,
     [id],
   )
-  return records[0]?.id ?? null
+  const row = records[0]
+  return row ? { id: row.id, name: row.name } : null
 }
 
 /**

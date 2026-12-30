@@ -315,7 +315,8 @@ describe('DELETE /runs/orphans 与删流程级联', () => {
       expect.objectContaining({
         action: 'workflow.delete',
         target: { type: 'workflow', id: FLOW_B },
-        detail: { deleteRuns: true, runsDeleted: 1, runsKept: 1 },
+        // 被删流程的名字进审计（2026-12-31 产品经理走查第 2 轮 P3-1）：删完就查不到名字了
+        detail: { name: 'run-page-probe', deleteRuns: true, runsDeleted: 1, runsKept: 1 },
       }),
     )
   })

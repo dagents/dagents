@@ -486,16 +486,17 @@ workflowsRoutes.delete('/:id', async (c) => {
     return fail(c, 400, 'invalid flow id', { id })
   }
 
-  let deletedId: string | null
+  let deleted: { id: string; name: string } | null
   try {
-    deletedId = await deleteFlow(id)
+    deleted = await deleteFlow(id)
   } catch (err) {
     log.error('workflow delete failed', { id, error: String(err) })
     return fail(c, 502, 'workflow delete failed')
   }
-  if (!deletedId) {
+  if (!deleted) {
     return fail(c, 404, 'flow not found', { id })
   }
+  const deletedId = deleted.id
 
   // 级联删除运行记录（2026-12-26）：`?deleteRuns=1` 时把这个流程下已收尾的
   // 运行一并删掉——runs.pipeline_id 没有外键，不删就永远留在运行页里顶着
@@ -520,7 +521,12 @@ workflowsRoutes.delete('/:id', async (c) => {
   await recordAudit(c, {
     action: 'workflow.delete',
     target: { type: 'workflow', id: deletedId },
-    detail: deleteRuns ? { deleteRuns: true, runsDeleted, runsKept } : {},
+    // 被删流程的名字进审计（2026-12-31 产品经理走查第 2 轮 P3-1）：删除是「最需要知道是哪一个」
+    // 的事件，此前详情里只有 runsDeleted / runsKept，目标列只有一个 UUID 前缀。
+    detail: {
+      name: deleted.name,
+      ...(deleteRuns ? { deleteRuns: true, runsDeleted, runsKept } : {}),
+    },
   })
 
   return ok(c, {

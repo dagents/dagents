@@ -32,6 +32,8 @@ const querySchema = z.object({
   actorType: z.enum(['user', 'system']).optional(),
   actorId: z.string().max(256).optional(),
   action: z.string().max(128).optional(),
+  // 动作动词（create / update / delete / other）：按 action 的动词归类筛，判据与控制台徽章同源
+  verb: z.enum(['create', 'update', 'delete', 'other']).optional(),
   // 与迁移 1720000130000 的 CHECK 对齐 —— 此前缺 workflow/agent/chat，
   // 写得进审计却查不出来（?targetType=workflow 直接 400）；run 是运行页
   // 删除运行记录的审计目标（2026-12-26）。
@@ -83,6 +85,7 @@ auditRoutes.get('/', async (c) => {
       actorType: q.actorType,
       actorId: q.actorId,
       action: q.action,
+      verb: q.verb,
       targetType: q.targetType,
       targetId: q.targetId,
       runId: q.runId,

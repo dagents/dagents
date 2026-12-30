@@ -308,3 +308,40 @@ describe('审计目标类型词表（与迁移 1720000130000 的 CHECK 对齐）
     )
   })
 })
+
+describe('audit verb 筛选（2026-12-31 产品经理走查第 2 轮 P3-5）', () => {
+  async function seedVerbs(): Promise<void> {
+    await AppDataSource.query(
+      `INSERT INTO audit_log (actor_type, actor_id, action, target_type, target_id)
+       VALUES
+       ('user', 'u', 'workflow.create', 'workflow', 'v-create'),
+       ('user', 'u', 'workflow.update', 'workflow', 'v-update'),
+       ('user', 'u', 'token.remove', 'token', 'v-delete'),
+       ('user', 'u', 'run.cancel', 'run', 'v-other')`,
+    )
+  }
+  const actionsFor = async (query: string): Promise<string[]> => {
+    const res = await app.request(`/api/v1/audit?limit=50${query}`)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { data: { entries?: Array<{ action: string }>; items?: Array<{ action: string }> } }
+    const list = body.data.entries ?? body.data.items ?? []
+    return list.map((e) => e.action).sort()
+  }
+
+  it('verb 按动作动词归类筛：create / update / delete / other 各回各的（与控制台徽章同一套判据与先后）', async () => {
+    await seedVerbs()
+    expect(await actionsFor('')).toEqual(['run.cancel', 'token.remove', 'workflow.create', 'workflow.update'])
+    expect(await actionsFor('&verb=create')).toEqual(['workflow.create'])
+    expect(await actionsFor('&verb=update')).toEqual(['workflow.update'])
+    expect(await actionsFor('&verb=delete')).toEqual(['token.remove'])
+    expect(await actionsFor('&verb=other')).toEqual(['run.cancel'])
+    // 与 targetType 叠加
+    expect(await actionsFor('&verb=delete&targetType=run')).toEqual([])
+    expect(await actionsFor('&verb=delete&targetType=token')).toEqual(['token.remove'])
+  })
+
+  it('verb 不在词表里 → 400（不静默当成不过滤）', async () => {
+    const res = await app.request('/api/v1/audit?verb=nonsense')
+    expect(res.status).toBe(400)
+  })
+})
