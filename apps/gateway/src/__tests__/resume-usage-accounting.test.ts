@@ -24,6 +24,8 @@ vi.mock('../routes/workflow-engine-service.js', async (importOriginal) => {
       executor: { execute: async () => scripted.result },
       live: { delta() {}, finish() {} },
       journal: { close() {} },
+      // 续跑路径收尾前会等 span 队列（span-writer.flush 的契约）
+      spanWriter: { flush: async () => {}, writtenNodes: new Set<string>() },
       baseOptions: {},
     }),
   }

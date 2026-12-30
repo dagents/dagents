@@ -879,7 +879,7 @@ export function scanGeneratedFlowRisks(flow: FlowData): TopologyWarning[] {
       }
     }
     if (name === 'httpAgentflow') {
-      // R4（2026-10-07）：域名清单风险扫描——① 未声明 → 过渡期提示；
+      // R4（2026-10-07）：域名清单风险扫描——① 未声明 → 运行门会拒（缺省 enforce）；
       // ② 已声明且 url 静态可解析 → 逐条比对 hostname ∈ 清单（不一致 =
       // 运行时必拒的提前可见）；模板变量 URL 跳过静态判定（`{{…}}` 能被
       // URL 构造器吃成字面 hostname，须显式排除），诚实留给运行时守卫。
@@ -887,7 +887,7 @@ export function scanGeneratedFlowRisks(flow: FlowData): TopologyWarning[] {
       const url = flat?.url
       if (domainPerm.kind === 'absent') {
         warnings.push({
-          message: `节点「${node.id}」未声明 allowedDomains —— 过渡期放行，网关 enforce 后将拒绝；请声明域名清单，如 ["api.github.com"]`,
+          message: `节点「${node.id}」未声明 allowedDomains —— 起跑会被运行门拒绝；请声明域名清单，如 ["api.github.com"]`,
         })
       } else if (
         domainPerm.kind === 'declared' &&

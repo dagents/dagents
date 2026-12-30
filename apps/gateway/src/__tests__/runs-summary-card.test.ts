@@ -23,7 +23,8 @@ const flowB = randomUUID() // 只有产出，没配触发源
 const flowC = randomUUID() // 跑过但没留下产出（SQL NULL 与 JSON null）
 const flowD = randomUUID() // 从没跑过
 const flowE = randomUUID() // 产出的正文超长（对象形状）
-const FLOWS = [flowA, flowB, flowC, flowD, flowE]
+const flowF = randomUUID() // 等人应答的运行不被「最新一次已收尾」盖掉（2026-12-29 产品走查 P1-3）
+const FLOWS = [flowA, flowB, flowC, flowD, flowE, flowF]
 const runIds: string[] = []
 
 const LONG_SENTENCE = '三个竞品里 A 最贵，B 次之，C 最便宜。'
@@ -149,6 +150,11 @@ beforeAll(async () => {
   })
   // E：对象形状、正文超长（保险丝的对象分支）
   await insertRun(flowE, 'completed', { output: { text: '长'.repeat(5000), json: { ok: true } } })
+  // F：一条早先挂起等输入的运行、之后又一次完成、再一条新的挂起——
+  //    最新一次是挂起；「有人在等你」两条
+  await insertRun(flowF, 'awaiting_input', { agoMs: 3 * 60_000 })
+  await insertRun(flowF, 'completed', { agoMs: 2 * 60_000, output: { text: '上一次的结果' } })
+  await insertRun(flowF, 'awaiting_input', { agoMs: 60_000 })
 })
 
 afterAll(async () => {
@@ -216,6 +222,21 @@ describe('POST /runs/summary：卡片面（真库）', () => {
     expect(a.latestOutputPreview!.startsWith('本周竞品定价对比 三个竞品里 A 最贵')).toBe(true)
     expect(a.latestOutputPreview).toHaveLength(OUTPUT_PREVIEW_MAX)
     expect(new Date(a.latestOutputAt).getTime()).toBeLessThan(Date.now())
+  })
+
+  it('等人应答的运行：awaitingRunId 指最近一条、awaitingCount 计全（最新一次收尾了也不盖掉）', async () => {
+    const f = (await summaryOf([flowF])).get(flowF)!
+    expect(f.awaitingCount).toBe(2)
+    expect(typeof f.awaitingRunId).toBe('string')
+    // 最新一次就是挂起 → 两者一致
+    expect(f.awaitingRunId).toBe(f.latestRunId)
+    expect(f.latestStatus).toBe('awaiting_input')
+    // 「上次产出」仍指向中间那次完成
+    expect(f.latestOutputPreview).toBe('上一次的结果')
+    // 没有挂起的流程：0 / null
+    const b = (await summaryOf([flowB])).get(flowB)!
+    expect(b.awaitingCount).toBe(0)
+    expect(b.awaitingRunId).toBeNull()
   })
 
   it('{ value } 形状的产出取得到正文；没配触发源的流程触发字段为空', async () => {

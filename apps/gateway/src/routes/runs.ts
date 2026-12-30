@@ -436,6 +436,9 @@ runsRoutes.post('/summary', async (c) => {
           latestOutputRunId: r.output_run_id,
           latestOutputAt: r.output_at,
           latestOutputPreview: buildOutputPreview(toResultText(r.output)?.text),
+          // 等人应答的运行（2026-12-29）：卡片徽章旁「N 条等待输入 · 去应答」直达那条运行
+          awaitingRunId: r.awaiting_run_id,
+          awaitingCount: Number(r.awaiting_count ?? 0),
           ...(economics.has(r.flow_id) ? { economics: economics.get(r.flow_id) } : {}),
           ...withTriggers(r.flow_id),
         },
@@ -453,6 +456,8 @@ runsRoutes.post('/summary', async (c) => {
             latestOutputRunId: null,
             latestOutputAt: null,
             latestOutputPreview: null,
+            awaitingRunId: null,
+            awaitingCount: 0,
             ...(economics.has(id) ? { economics: economics.get(id) } : {}),
             ...withTriggers(id),
           },

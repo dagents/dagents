@@ -828,6 +828,9 @@ workflowsRoutes.post('/:id/run', async (c) => {
       // journal 收口（R7）：flush delta 微批（write-behind 尾部落库）。
       journal.close()
     }
+    // 节点终态先于 run 终态落库（span-writer.flush 的契约）：通知点开的人
+    // 看到的 spans 必须与 runs 行同一刻——否则出错节点还亮着「运行中」
+    await spanWriter.flush()
     // 持久挂起（P2 §6.3）：不判失败 —— checkpoint awaiting + runs awaiting_input
     if (result.status === 'awaiting' && result.awaiting) {
       // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖。

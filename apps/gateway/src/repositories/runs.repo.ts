@@ -318,6 +318,13 @@ export interface RunFlowSummaryRow {
   output_at: Date | null
   /** 已在 SQL 侧截短（OUTPUT_PREVIEW_SQL）的产出；正文提取仍走 toResultText。 */
   output: unknown
+  /**
+   * 等人应答的运行（2026-12-29 产品走查第 1 轮 P1-3）：最近一条 awaiting_input 的 id 与
+   * 条数。最新一次已收尾不该把「有人在等你」盖掉——对无人值守主轴，漏应答 = 漏交付。
+   * 没有 → null / 0。
+   */
+  awaiting_run_id: string | null
+  awaiting_count: string | number
 }
 
 /**
@@ -351,13 +358,20 @@ export async function summarizeRunsByFlow(flowIds: string[]): Promise<RunFlowSum
             COUNT(r.id)::text AS run_count,
             produced.id AS output_run_id,
             produced.output_at,
-            produced.output
+            produced.output,
+            waiting.id AS awaiting_run_id,
+            COUNT(*) FILTER (WHERE r.status = 'awaiting_input')::text AS awaiting_count
        FROM runs r
        LEFT JOIN LATERAL (
          SELECT id, status, created_at FROM runs s
           WHERE s.pipeline_id = r.pipeline_id
           ORDER BY s.created_at DESC LIMIT 1
        ) latest ON true
+       LEFT JOIN LATERAL (
+         SELECT s.id FROM runs s
+          WHERE s.pipeline_id = r.pipeline_id AND s.status = 'awaiting_input'
+          ORDER BY s.created_at DESC LIMIT 1
+       ) waiting ON true
        LEFT JOIN LATERAL (
          SELECT s.id,
                 COALESCE(s.finished_at, s.created_at) AS output_at,
@@ -372,7 +386,7 @@ export async function summarizeRunsByFlow(flowIds: string[]): Promise<RunFlowSum
        ) produced ON true
       WHERE r.pipeline_id = ANY($1::text[])
       GROUP BY r.pipeline_id, latest.id, latest.status, latest.created_at,
-               produced.id, produced.output_at, produced.output`,
+               produced.id, produced.output_at, produced.output, waiting.id`,
     [flowIds, [...TERMINAL_RUN_STATUSES]],
   )
   return records

@@ -282,6 +282,8 @@ workflowTrialRoutes.post('/:id/trial', async (c) => {
       // 调用记录 TTL 清理（进程内证据，10 分钟后让位给 spans 投影）。
       scheduleTrialCallsCleanup(runId)
     }
+    // 节点终态先于 run 终态落库（span-writer.flush 的契约，直跑路径同款）
+    await spanWriter.flush()
 
     const runStatus =
       result.status === 'awaiting' ? 'awaiting_input' : toRunStatus(result.status).status

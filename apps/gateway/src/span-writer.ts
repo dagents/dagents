@@ -36,6 +36,13 @@ export interface IncrementalSpanWriter {
   onNodeDelta: (node: { nodeId: string; nodeName: string }, chunk: IStreamDelta) => void
   /** 已经由增量路径写过的节点 id（事后批量落库据此跳过）。 */
   writtenNodes: Set<string>
+  /**
+   * 等所有排队中的落库写完（节点终态 + 在途 delta）。**run 终态落库 / 完成通知之前调**：
+   * 写侧是 fire-and-forget 的按节点串行队列，此前 runs 行的终态可能先于最后一个节点的
+   * failed span 几毫秒可见——点开通知的人看到「运行失败」而出错节点还亮着「运行中」，
+   * 现场页据此找不到出错节点（2026-12-31 产品经理走查第 1 轮补 e2e 时撞见）。
+   */
+  flush: () => Promise<void>
 }
 
 /**
@@ -51,6 +58,9 @@ function spanEndStatus(engineStatus: string): NodeSpanStatus {
   return 'done'
 }
 
+/** flush() 的等待上限（毫秒）。 */
+const SPAN_FLUSH_MAX_WAIT_MS = 5000
+
 export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpanWriter {
   const { runId, flowId, nodeLabelById, nodeTypeById, log } = deps
   const writtenNodes = new Set<string>()
@@ -60,6 +70,8 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
   // running 可能覆盖 end 的终态（表现为节点永久卡「运行中」）。
   // promise 链保证同一节点的写入严格按回调发出顺序落库。
   const nodeQueues = new Map<string, Promise<void>>()
+  // 在途的 delta 落库（flushDelta 的 UPDATE）——flush() 要连它们一起等
+  const inflightDelta = new Set<Promise<unknown>>()
   const enqueue = (nodeId: string, write: () => Promise<void>): void => {
     const prev = nodeQueues.get(nodeId) ?? Promise.resolve()
     const next = prev.then(write, write)
@@ -176,7 +188,7 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
   const flushDelta = (nodeId: string, buf: DeltaBuffer, includeEvents: boolean): void => {
     deltaLastFlush.set(nodeId, Date.now())
     if (includeEvents) eventsLastFlush.set(nodeId, Date.now())
-    void runQuery(
+    const pending = runQuery(
       `UPDATE run_node_spans
          SET output = $1::jsonb
        WHERE run_id = $2::uuid AND node_id = $3 AND status = 'running'`,
@@ -193,6 +205,11 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
     ).catch((err: unknown) => {
       log.warn('delta span persist failed', { runId, nodeId, error: String(err) })
     })
+    inflightDelta.add(pending)
+    void pending.then(
+      () => inflightDelta.delete(pending),
+      () => inflightDelta.delete(pending),
+    )
   }
 
   return {
@@ -295,5 +312,18 @@ export function makeIncrementalSpanWriter(deps: SpanWriterDeps): IncrementalSpan
       flushDelta(n.nodeId, buf, includeEvents)
     },
     writtenNodes,
+    flush: async () => {
+      // allSettled：单条写失败只记日志（persist 里已 warn），不拖住 run 收尾；
+      // 再兜一个 5 秒上限——池子卡死时宁可少等一次写，也不能让 run 永远收不了尾
+      // （boot sweep 会把悬空 running span 收敛为 stopped）
+      const writes = Promise.allSettled([...nodeQueues.values(), ...inflightDelta])
+      await Promise.race([
+        writes,
+        new Promise<void>((resolve) => {
+          const t = setTimeout(resolve, SPAN_FLUSH_MAX_WAIT_MS)
+          t.unref?.()
+        }),
+      ])
+    },
   }
 }

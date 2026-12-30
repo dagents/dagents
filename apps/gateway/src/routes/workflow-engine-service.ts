@@ -231,6 +231,8 @@ export function assembleWorkflowEngine(
       isLastNode: true,
       signal: execOpts.signal,
     })
+    // 子引擎的节点终态先落库再交给父图（父 run 收尾时不与子写队列赛跑）
+    await sub.spanWriter.flush()
     sub.live.finish(toRunStatus(result.status).status)
     // 子引擎 journal 收口（同根路径 runAndPersist 的 journal.close() 语义：
     // flush delta 微批；fire-and-forget 不阻塞 settle）。

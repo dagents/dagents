@@ -283,7 +283,7 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
   const releaseRunSlot = tryAcquireRunSlot()
   if (!releaseRunSlot) throw new RunGateFullError()
 
-  const { executor, live, journal, baseOptions } = assembleWorkflowEngine({
+  const { executor, spanWriter, live, journal, baseOptions } = assembleWorkflowEngine({
     flowData: req.flowData as Parameters<typeof assembleWorkflowEngine>[0]['flowData'],
     runId: req.runId,
     flowId: req.flowId,
@@ -432,6 +432,8 @@ function startWorkflowExecutionInner(req: RunExecutionInput): RunExecutionHandle
           onCheckpoint: checkpointHook,
         },
       )
+      // 节点终态先于 run 终态落库（span-writer.flush 的契约，直跑路径同款）
+      await spanWriter.flush()
 
       /**
        * 本执行段的用量入账（对齐 workflows.ts AD-3 路径）。续跑 / 应答 / 再挂起

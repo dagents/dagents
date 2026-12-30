@@ -259,8 +259,10 @@ describe('月窗口的账单口径（真库：usage_events 自本月 1 日零点
       Math.max(monthStart.getTime(), now.getTime() - 20 * 86_400_000),
     )
     const beforeMonth = new Date(monthStart.getTime() - 3_600_000)
+    // 「今天内」的一行：不能直接写 now − 1h——零点到一点之间那是昨天（每天这个钟点必挂）
+    const todayAgo = new Date(Math.max(dayStart.getTime(), now.getTime() - 3_600_000))
     const rows: Array<{ cost: number | null; priced: boolean; at: Date }> = [
-      { cost: 0.4, priced: true, at: new Date(now.getTime() - 3_600_000) },
+      { cost: 0.4, priced: true, at: todayAgo },
       { cost: 1.25, priced: true, at: inMonthNotToday },
       { cost: 9.99, priced: true, at: beforeMonth },
       { cost: null, priced: false, at: new Date(now.getTime() - 1_800_000) },

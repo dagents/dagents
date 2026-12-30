@@ -322,3 +322,93 @@ describe('span-writer verdict 活动（2026-10-08 R5 三值裁决）', () => {
     expect(events.some((e) => e.kind === 'verdict' && e.label.includes('accept'))).toBe(true)
   })
 })
+
+describe('span-writer.flush —— run 终态之前等节点终态落库（2026-12-31 产品经理走查第 1 轮）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockRunQuery.mockResolvedValue({ records: [], affected: 1 })
+  })
+
+  it('排在后面的节点终态写没落库时 flush() 不返回；落库后返回——调用方据此先 flush 再写 runs 终态', async () => {
+    const w = makeWriter()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    w.onNodeStart(node)
+    // 失败节点的终态写卡在「数据库还没回」
+    mockRunQuery.mockImplementationOnce(() => gate.then(() => ({ records: [], affected: 1 })))
+    w.onNodeEnd({
+      nodeId: 'n1',
+      nodeName: '规划',
+      startedAt: '2026-10-08T10:00:00Z',
+      endedAt: '2026-10-08T10:00:02Z',
+      status: 'failed',
+      input: {},
+      output: {},
+      error: 'custom function threw: boom',
+      ordinal: 0,
+    } satisfies IExecutedNode)
+    await flushWrites()
+    let flushed = false
+    const flushing = w.flush().then(() => {
+      flushed = true
+    })
+    await flushWrites()
+    expect(flushed).toBe(false)
+    release()
+    await flushing
+    expect(flushed).toBe(true)
+    // 终态写确实带 failed + error（与 runs 行同一刻可见）
+    const last = mockRunQuery.mock.calls.filter((c) => String(c[0]).includes('ON CONFLICT')).at(-1)!
+    const params = last[1] as unknown[]
+    expect(params[5]).toBe('failed')
+    expect(params[10]).toBe('custom function threw: boom')
+  })
+
+  it('单条写失败不拖住 flush（已 warn）；等不到也有 5 秒上限——run 不能因为一次写卡死永远收不了尾', async () => {
+    vi.useFakeTimers()
+    try {
+      const w = makeWriter()
+      w.onNodeStart(node)
+      // 一次写直接失败：flush 照常返回
+      mockRunQuery.mockImplementationOnce(() => Promise.reject(new Error('db down')))
+      w.onNodeEnd({
+        nodeId: 'n1',
+        nodeName: '规划',
+        startedAt: '2026-10-08T10:00:00Z',
+        endedAt: '2026-10-08T10:00:02Z',
+        status: 'success',
+        input: {},
+        output: { ok: true },
+        ordinal: 0,
+      } satisfies IExecutedNode)
+      await flushWrites()
+      mockRunQuery.mockClear()
+      // 之后的一次写永远不回：flush 在上限后放行
+      mockRunQuery.mockImplementationOnce(() => new Promise(() => {}))
+      w.onNodeEnd({
+        nodeId: 'n1',
+        nodeName: '规划',
+        startedAt: '2026-10-08T10:00:03Z',
+        endedAt: '2026-10-08T10:00:04Z',
+        status: 'success',
+        input: {},
+        output: { ok: true },
+        ordinal: 1,
+      } satisfies IExecutedNode)
+      await flushWrites()
+      let flushed = false
+      const flushing = w.flush().then(() => {
+        flushed = true
+      })
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(flushed).toBe(false)
+      await vi.advanceTimersByTimeAsync(2)
+      await flushing
+      expect(flushed).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
