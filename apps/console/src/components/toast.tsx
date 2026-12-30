@@ -36,12 +36,20 @@ interface ToastItem {
   action?: ToastAction
 }
 
+/** 选项：时长（毫秒，0 = 不自动消失）+ 可选动作按钮。带动作时缺省停留更久（8s）——
+ *  按钮还没看清就没了等于没给。 */
+export interface ToastOpts {
+  duration?: number
+  action?: ToastAction
+}
+type DurationOrOpts = number | ToastOpts
 interface ToastAPI {
   show: (message: string, kind?: ToastKind, duration?: number, action?: ToastAction) => void
-  success: (message: string, opts?: { duration?: number; action?: ToastAction }) => void
-  error: (message: string, duration?: number) => void
+  success: (message: string, opts?: ToastOpts) => void
+  /** 第二参沿用历史签名：数字 = 时长；对象 = 选项（带动作按钮的失败 / 等待提示）。 */
+  error: (message: string, durationOrOpts?: DurationOrOpts) => void
   info: (message: string, duration?: number) => void
-  warning: (message: string, duration?: number) => void
+  warning: (message: string, durationOrOpts?: DurationOrOpts) => void
 }
 
 const ToastContext = createContext<ToastAPI | null>(null)
@@ -86,13 +94,21 @@ export function ToastProvider({ children }: { children: ReactNode }): React.Reac
   // Stable identity across renders — consumers that put `toast.x` in effect
   // deps (e.g. first-reply celebration) would otherwise re-run every frame.
   // success 的第二参为对象形状（带 action 时 duration 也要更长，捆绑传递）。
+  const split = (d: DurationOrOpts | undefined, fallback: number): { duration: number; action?: ToastAction } =>
+    typeof d === 'number' ? { duration: d } : { duration: d?.duration ?? (d?.action ? 8000 : fallback), action: d?.action }
   const api: ToastAPI = useMemo(() => ({
     show,
     success: (msg: string, opts?: { duration?: number; action?: ToastAction }) =>
       show(msg, 'success', opts?.duration ?? (opts?.action ? 8000 : 4000), opts?.action),
-    error: (msg: string, d?: number) => show(msg, 'error', d ?? 6000),
+    error: (msg: string, d?: DurationOrOpts) => {
+      const s = split(d, 6000)
+      show(msg, 'error', s.duration, s.action)
+    },
     info: (msg: string, d?: number) => show(msg, 'info', d),
-    warning: (msg: string, d?: number) => show(msg, 'warning', d),
+    warning: (msg: string, d?: DurationOrOpts) => {
+      const s = split(d, 4000)
+      show(msg, 'warning', s.duration, s.action)
+    },
   }), [show])
 
   const iconMap: Record<ToastKind, 'check' | 'alertTriangle' | 'info' | 'alertCircle'> = {

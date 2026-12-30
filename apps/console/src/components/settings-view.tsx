@@ -143,6 +143,17 @@ export function SettingsView({
     TABS.some((it) => it.id === initialTab) ? (initialTab as TabId) : 'keys',
   )
 
+  // 手机上 tab 行横向滚动：切 tab（含 ?tab= 深链）时把选中的那个滚进视野——从运行失败的
+  // 「去设置」深链进「CLI 运行时」时，选中的 tab 多半在视口外，用户不知道自己落在哪一页
+  // （2026-12-31 产品经理走查第 2 轮 P3-2）。
+  useEffect(() => {
+    const el = document.getElementById(tab)
+    if (!el) return
+    const nav = el.closest('.settings-nav')
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tab])
+
   return (
     <PageShell>
       <div className="settings-layout">

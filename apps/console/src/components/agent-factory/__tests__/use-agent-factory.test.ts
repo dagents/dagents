@@ -1,7 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ComposeResponse } from '@/lib/agent-factory'
-import { FACTORY_STORAGE_KEY, libraryEntryToPick, type RosterPick } from '@/lib/agent-factory-plan'
+import {
+  FACTORY_STORAGE_KEY,
+  SQUAD_PRESETS,
+  libraryEntryToPick,
+  type RosterPick,
+} from '@/lib/agent-factory-plan'
 
 /**
  * useAgentFactory 单测 —— 钉住纯逻辑覆盖不到的编排：阵容记忆的恢复 / 落盘
@@ -110,6 +115,34 @@ describe('useAgentFactory', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch
     window.localStorage.clear()
+  })
+
+  it('名单池还没加载完就点预设：不丢——暂存并在加载完自动套用（2026-12-31 产品走查第 2 轮 P3-3）', async () => {
+    // 名单池的响应先悬着
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const base = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/agent-library') await gate
+      return base(input)
+    }) as typeof globalThis.fetch
+    const { result } = renderHook(() => useAgentFactory())
+    expect(result.current.library).toBeNull()
+    const preset = SQUAD_PRESETS[0]!
+    act(() => {
+      result.current.applyPreset(preset)
+    })
+    // 点击有回执（不再无声），阵容等名单池
+    expect(result.current.note).toContain('加载完会自动套用')
+    expect(result.current.picked.size).toBe(0)
+    act(() => {
+      release()
+    })
+    await waitFor(() => expect(result.current.library?.entries).toHaveLength(2))
+    await waitFor(() => expect(result.current.note).toMatch(/已套用/))
   })
 
   it('无记忆起步：空任务空阵容不可生成；名单池加载后 library 就位', async () => {

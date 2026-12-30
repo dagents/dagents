@@ -65,6 +65,25 @@
   .settings-nav .settings-tab[aria-selected="true"]:hover {
     border-left-color: transparent;
   }
+  /* 手机（2026-12-31 产品经理走查第 2 轮 P3-2）：tab 行右缘渐隐 = 「后面还有 tab」的提示
+     （滚动条藏着的，此前裁在「CL…」看不出能滑；与画布顶栏按钮组同一个写法）；给尾部留
+     内边距，滚到底时最后一个 tab 能完全走出渐隐区。 */
+  .settings-nav {
+    padding-right: 20px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  /* Provider 表的「操作」列钉在右缘：四个操作按钮整体在 390px 视口外，每行都得先把表格拖到位。
+     钉住的单元格要实底（滚过来的列从它下面穿过），悬停行跟着换底色。 */
+  .settings-providers th.col-actions,
+  .settings-providers td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--bg);
+    box-shadow: -8px 0 12px -8px color-mix(in oklab, var(--fg) 18%, transparent);
+  }
+  .settings-providers tbody tr:hover td:last-child { background: var(--surface-warm); }
 }
 
 /* ─── ST02 密钥输入：显隐按钮 ────────────────────────────────── */

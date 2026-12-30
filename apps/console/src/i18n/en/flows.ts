@@ -413,6 +413,9 @@ export const flows: Record<string, string> = {
   // 首页：运行门拒绝横幅 / 卡片「等你应答」与「上次跳过」标签（2026-12-29 产品走查第 1 轮）
   '去画布修': 'Fix on canvas',
   '要改的节点：{nodes}': 'Nodes to fix: {nodes}',
+  // 每份成本读数（2026-12-31 产品经理走查第 2 轮 P3-4）：有用量但没有一分钱计过价时直说
+  '成本未计价': 'Cost unpriced',
+  '有 token 用量但单价未知——成本读不出来': 'Token usage exists but the unit price is unknown — cost cannot be read',
   '{n} 条运行在等你应答': '{n} runs are waiting for your answer',
   '有运行在等你应答': 'A run is waiting for your answer',
   '流程停在「等待输入」——应答后它会从这里接着跑；不去应答，24 小时后自动结束':

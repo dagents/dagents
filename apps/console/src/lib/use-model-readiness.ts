@@ -31,6 +31,16 @@ interface CliRuntimesEnvelope {
   data?: { deployment?: unknown; runtimes?: CliRuntimeLike[] }
 }
 
+interface ProviderLike {
+  status?: string
+}
+
+/** `/api/llm-providers` 的信封：`{ success, data: { providers: [...] } }`。 */
+interface ProvidersEnvelope {
+  success?: boolean
+  data?: { providers?: ProviderLike[] } | ProviderLike[]
+}
+
 /** 读一次事实（不缓存——首页横幅与模板对话框各读各的，量很小）。失败即抛。 */
 export async function fetchModelReadiness(signal?: AbortSignal): Promise<ModelReadinessReport> {
   const [cliRes, provRes] = await Promise.all([
@@ -38,7 +48,7 @@ export async function fetchModelReadiness(signal?: AbortSignal): Promise<ModelRe
       .then((r) => r.json() as Promise<CliRuntimesEnvelope>)
       .catch(() => null),
     fetch('/api/llm-providers', signal ? { signal } : undefined)
-      .then((r) => r.json() as Promise<{ success?: boolean; data?: unknown[] }>)
+      .then((r) => r.json() as Promise<ProvidersEnvelope>)
       .catch(() => null),
   ])
   const hasCli = Boolean(
@@ -48,8 +58,16 @@ export async function fetchModelReadiness(signal?: AbortSignal): Promise<ModelRe
     // 该字段不存在，恒 undefined → 已装 CLI 也误报「未检测到」）
     cliRes.data.runtimes.some((r: CliRuntimeLike) => r.available),
   )
+  // provider 清单在 data.providers 里（data 是对象不是数组）——此前按数组读，
+  // hasProvider 恒 false：配好 Provider 回到首页，横幅照样说「未配置 LLM Provider」
+  // （2026-12-31 产品经理走查第 2 轮 P1-1）。停用的 Provider 不算就绪。
+  const providerList = Array.isArray(provRes?.data)
+    ? provRes.data
+    : (provRes?.data?.providers ?? [])
   const hasProvider = Boolean(
-    provRes?.success && Array.isArray(provRes.data) && provRes.data.length > 0,
+    provRes?.success &&
+    Array.isArray(providerList) &&
+    providerList.some((p: ProviderLike) => p && typeof p === 'object' && p.status !== 'disabled'),
   )
   return {
     hasCli,

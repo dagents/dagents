@@ -79,6 +79,7 @@ import { gatewayErrorText } from '@/lib/gateway-error-explain'
 import { STOP_REASON_LABEL } from '@/lib/run-status'
 import { usePolling } from '@/lib/use-polling'
 import { useRunActivity } from '@/lib/use-run-activity'
+import { rememberFlowNames } from '@/lib/use-task-notification'
 import './runs-view.css'
 
 /** WS 断线时的列表轮询间隔（与水位轮询同节拍）。 */
@@ -159,6 +160,8 @@ export function RunsView(): React.ReactElement {
         setRows(page.rows)
         setHasMore(page.hasMore)
         setLoadState('ready')
+        // 行里带着流程名：预热通知正文的流程名缓存（后台运行收尾时通知说流程名，不是 runId 短码）
+        rememberFlowNames(page.rows.map((r) => ({ id: r.flowId ?? '', name: r.flowName })))
       })
       .catch((err: unknown) => {
         if (my !== seqRef.current) return

@@ -16,9 +16,9 @@
 
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '@/components/icon'
-import { fetchAudit, type AuditEntry } from '@/lib/audit'
+import { fetchAudit, type AuditEntry, type AuditVerb } from '@/lib/audit'
 import { timeAgo } from '@/lib/format'
 import { useI18n } from '@/i18n'
 import '@/styles/audit-log.css'
@@ -52,6 +52,18 @@ const TARGET_OPTIONS: ReadonlyArray<{ value: TargetFilter; label: string }> = [
   { value: 'agent', label: 'Agent (agent)' },
   { value: 'pipeline_version', label: '流水线版本 (pipeline_version)' },
   { value: 'chat', label: '对话 (chat)' },
+]
+
+/** 动作类型 chip（2026-12-31 产品经理走查第 2 轮 P3-5）：此前「操作动作」只能精确写出
+ *  workflow.delete 这种内部命名才筛得出来——用户得先猜中词表。动词维度在网关按同一套
+ *  判据归类（create / update / delete / other），与行里的徽章同色同义。 */
+type VerbFilter = 'all' | AuditVerb
+const VERB_OPTIONS: ReadonlyArray<{ value: VerbFilter; label: string }> = [
+  { value: 'all', label: '全部动作' },
+  { value: 'create', label: '创建' },
+  { value: 'update', label: '更新' },
+  { value: 'delete', label: '删除' },
+  { value: 'other', label: '其他' },
 ]
 
 /** actorType 筛选 chip —— gateway 仅接受 'user' | 'system'。 */
@@ -109,6 +121,7 @@ export function AuditLog(): React.ReactElement {
   // ─── 筛选状态 ──────────────────────────────────────────────
   const [targetFilter, setTargetFilter] = useState<TargetFilter>('all')
   const [actorFilter, setActorFilter] = useState<ActorFilter>('all')
+  const [verbFilter, setVerbFilter] = useState<VerbFilter>('all')
   const [actionInput, setActionInput] = useState('')
 
   // ─── 数据状态 ──────────────────────────────────────────────
@@ -141,6 +154,7 @@ export function AuditLog(): React.ReactElement {
       const res = await fetchAudit({
         targetType: targetFilter === 'all' ? undefined : targetFilter,
         actorType: actorFilter === 'all' ? undefined : actorFilter,
+        verb: verbFilter === 'all' ? undefined : verbFilter,
         action: debouncedAction || undefined,
         limit: PAGE_SIZE,
       })
@@ -153,7 +167,7 @@ export function AuditLog(): React.ReactElement {
     } finally {
       setLoading(false)
     }
-  }, [targetFilter, actorFilter, debouncedAction])
+  }, [targetFilter, actorFilter, verbFilter, debouncedAction])
 
   useEffect(() => {
     void load()
@@ -167,6 +181,7 @@ export function AuditLog(): React.ReactElement {
       const res = await fetchAudit({
         targetType: targetFilter === 'all' ? undefined : targetFilter,
         actorType: actorFilter === 'all' ? undefined : actorFilter,
+        verb: verbFilter === 'all' ? undefined : verbFilter,
         action: debouncedAction || undefined,
         before: nextCursor,
         limit: PAGE_SIZE,
@@ -179,7 +194,12 @@ export function AuditLog(): React.ReactElement {
     } finally {
       setLoadingMore(false)
     }
-  }, [nextCursor, loadingMore, targetFilter, actorFilter, debouncedAction])
+  }, [nextCursor, loadingMore, targetFilter, actorFilter, verbFilter, debouncedAction])
+  // 精确动作名的候选：已加载行里出现过的动作（去重、按字母序）——想缩到某一种时不必凭记忆拼写
+  const knownActions = useMemo(
+    () => Array.from(new Set(entries.map((e) => e.action))).sort(),
+    [entries],
+  )
 
   function toggleExpand(id: string): void {
     setExpanded((prev) => {
@@ -222,16 +242,37 @@ export function AuditLog(): React.ReactElement {
           </select>
         </label>
 
+        <div className="audit-filter-chips" role="group" aria-label={t('按动作类型筛选')}>
+          <span className="audit-filter-label">{t('动作类型')}</span>
+          {VERB_OPTIONS.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              className="filter-chip"
+              aria-pressed={verbFilter === o.value}
+              onClick={() => setVerbFilter(o.value)}
+            >
+              {t(o.label)}
+            </button>
+          ))}
+        </div>
+
         <label className="audit-filter-field">
-          <span className="audit-filter-label">{t('操作动作')}</span>
+          <span className="audit-filter-label">{t('精确动作')}</span>
           <input
             type="search"
             className="input"
-            placeholder={t('如 workflow.create…')}
+            list="audit-action-options"
+            placeholder={t('可选，如 workflow.delete')}
             aria-label={t('按动作筛选')}
             value={actionInput}
             onChange={(e) => setActionInput(e.target.value)}
           />
+          <datalist id="audit-action-options">
+            {knownActions.map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
         </label>
 
         <div className="audit-filter-chips" role="group" aria-label={t('按操作者类型筛选')}>
@@ -385,6 +426,13 @@ function AuditRow(props: {
       </td>
       <td className="audit-cell-target">
         <span className="audit-target-type">{entry.targetType}</span>
+        {/* 名字（详情里有才显示——删除流程的审计自 2026-12-31 起带 name）：删了「哪一个」
+            是最需要一眼看出来的，此前只有一个 UUID 前缀 */}
+        {typeof entry.detail?.name === 'string' && entry.detail.name ? (
+          <span className="audit-target-name" title={entry.targetId}>
+            {entry.detail.name}
+          </span>
+        ) : null}
         <span className="audit-target-id mono">{shortId(entry.targetId)}</span>
       </td>
       <td className="audit-cell-detail">

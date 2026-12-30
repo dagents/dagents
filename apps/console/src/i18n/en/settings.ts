@@ -292,8 +292,12 @@ export const settings: Record<string, string> = {
   '网关鉴权未开启（本机模式的缺省）：只在本机访问时够用；要暴露给其他设备或公网，先给网关配 GATEWAY_API_KEY（至少 16 字符）。':
     'Gateway auth is off (the local-mode default): fine only while access is local. Before exposing it to other devices or the internet, set GATEWAY_API_KEY (at least 16 characters).',
   '按目标类型筛选': 'Filter by target type',
-  '操作动作': 'Action',
-  '如 workflow.create…': 'e.g. workflow.create…',
+  // 审计筛选（2026-12-31 产品经理走查第 2 轮 P3-5）：动词 chip + 精确动作名的候选下拉
+  '动作类型': 'Action type',
+  '按动作类型筛选': 'Filter by action type',
+  '全部动作': 'All actions',
+  '精确动作': 'Exact action',
+  '可选，如 workflow.delete': 'Optional, e.g. workflow.delete',
   '按动作筛选': 'Filter by action',
   '按操作者类型筛选': 'Filter by actor type',
   '操作者': 'Actor',

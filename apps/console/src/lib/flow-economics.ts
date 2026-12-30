@@ -74,11 +74,22 @@ export function wastedPercent(e: Pick<FlowEconomics, 'wastedShare'>): number {
   return Math.round(e.wastedShare * 100)
 }
 
-/** 单位成品成本的金额串（未计价时带 ≥）；没有成品为 null。 */
+/** 金额的「人读」写法（卡片 / 账本标题行）：正好 0 → `$0`；不足一分 → `<$0.01`；其余四位小数 / 两位。
+ *  精确值永远在 title 里，排序与计算用原数。 */
+export function usdHuman(value: number): string {
+  if (value === 0) return '$0'
+  if (value < 0.005) return '<$0.01'
+  return formatUsdPrecise(value)
+}
+
+/** 单位成品成本的金额串（未计价时带 ≥）；没有成品为 null。
+ *  未计价且已知部分不足一分 → null（2026-12-31 产品经理走查第 2 轮 P3-4：`≥$0.0000`
+ *  读了等于没读——卡片改说「成本未计价」）。 */
 export function unitCostLabel(
   e: Pick<FlowEconomics, 'costPerDeliverable' | 'priced'>,
 ): string | null {
   if (e.costPerDeliverable == null) return null
-  const text = formatUsdPrecise(e.costPerDeliverable)
+  if (!e.priced && e.costPerDeliverable < 0.005) return null
+  const text = usdHuman(e.costPerDeliverable)
   return e.priced ? text : `≥${text}`
 }

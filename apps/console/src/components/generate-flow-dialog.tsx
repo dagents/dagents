@@ -18,6 +18,7 @@
  * data.name），无形状转换（2026-09-05 画布自研化后的契约）。
  */
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
@@ -27,6 +28,12 @@ import { DirectorySelect } from '@/components/directory-select'
 import { type Directory, fetchDirectories } from '@/lib/directories'
 import { runPageHref, startRun } from '@/lib/runs'
 import { gatewayErrorText } from '@/lib/gateway-error-explain'
+import {
+  explainGenerateFailure,
+  type GenerateFailure,
+  type GenerateFailureBody,
+} from '@/lib/generate-failure-explain'
+import { fetchModelReadiness } from '@/lib/use-model-readiness'
 import '@/styles/dialog.css'
 // flows.css 提供 PX-F06 增强态（.genflow-prompt/.genflow-engine/.genflow-progress/
 // .btn-spinner）；选择器均为 flow 对话框专属类名，无页面级副作用。
@@ -61,7 +68,9 @@ export function GenerateFlowDialog({
   const toast = useToast()
   const [question, setQuestion] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
-  const [error, setError] = useState<string | null>(null)
+  /** 生成失败的人话层（2026-12-31 产品经理走查第 2 轮 P3-6）：是什么 + 怎么办 + 去哪儿配。
+   *  此前只把网关的 error 原样一贴——模型没就绪与描述有毛病长得一模一样。 */
+  const [failure, setFailure] = useState<GenerateFailure | null>(null)
   const [directories, setDirectories] = useState<Directory[]>([])
   const [dirId, setDirId] = useState('')
   // PX-F06：生成中步骤文案轮换（每 2.6s），等待期对话框内始终有动的东西
@@ -78,7 +87,7 @@ export function GenerateFlowDialog({
   useEffect(() => {
     if (!open) {
       setQuestion('')
-      setError(null)
+      setFailure(null)
       setPhase('idle')
       setStepIdx(0)
     }
@@ -168,7 +177,7 @@ export function GenerateFlowDialog({
     if (!canSubmit) return
     const sentence = question.trim()
     setPhase('generating')
-    setError(null)
+    setFailure(null)
     try {
       // ① 生成（BFF → gateway 统一管线；失败显式抛出，无静默兜底）
       const res = await fetch('/api/flow-generator', {
@@ -176,14 +185,25 @@ export function GenerateFlowDialog({
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ question: sentence }),
       })
-      const json = (await res.json()) as
-        | { success?: false; error?: string; message?: string }
+      const json = (await res.json().catch(() => null)) as
+        | (GenerateFailureBody & { success?: false; message?: string })
         | { success: true; data: { flowData: FlowData; bindings: GenerateBindings | null } }
-      if (!res.ok || json.success !== true) {
-        throw new Error(
-          (json as { error?: string; message?: string }).error
-            ?? (json as { message?: string }).message
-            ?? t('生成失败（HTTP {status}）', { status: res.status }),
+        | null
+      if (!res.ok || !json || json.success !== true) {
+        // 按 stage 出人话；模型没答上来那一档要先知道「现在有没有模型」（只在那一刻读一次）
+        const body = json && json.success !== true ? json : null
+        const report =
+          body?.stage === 'llm' ? await fetchModelReadiness().catch(() => null) : null
+        const readiness = report ? (report.hasCli || report.hasProvider ? 'ready' : 'missing') : null
+        throw new GenerateFailedError(
+          explainGenerateFailure({
+            status: res.status,
+            body: body
+              ? { ...body, error: body.error ?? body.message }
+              : null,
+            readiness,
+            t,
+          }),
         )
       }
       const flowData = json.data.flowData
@@ -254,7 +274,11 @@ export function GenerateFlowDialog({
         `/workflows/${flowId}/canvas?created=1${fixNodes.length === 1 ? `&node=${encodeURIComponent(fixNodes[0]!)}` : ''}`,
       )
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      setFailure(
+        err instanceof GenerateFailedError
+          ? err.failure
+          : { text: err instanceof Error ? err.message : String(err), hint: null, action: null },
+      )
       setPhase('idle')
     }
   }
@@ -330,9 +354,15 @@ export function GenerateFlowDialog({
                 </span>
               </div>
             ) : null}
-            {error ? (
+            {failure ? (
               <div className="fdialog-field-error" role="alert">
-                {error}
+                <div>{failure.text}</div>
+                {failure.hint ? <div className="fdialog-error-hint">{failure.hint}</div> : null}
+                {failure.action ? (
+                  <Link href={failure.action.href} className="btn btn-secondary btn-sm fdialog-error-action">
+                    {failure.action.label}
+                  </Link>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -365,4 +395,13 @@ export function GenerateFlowDialog({
       </div>
     </>
   )
+}
+
+/** 生成失败：带着人话层穿过 catch（与其它异常区分——落库 / 起跑那两步的失败没有 stage）。 */
+class GenerateFailedError extends Error {
+  failure: GenerateFailure
+  constructor(failure: GenerateFailure) {
+    super(failure.text)
+    this.failure = failure
+  }
 }

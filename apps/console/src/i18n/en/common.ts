@@ -57,6 +57,8 @@ export const common: Record<string, string> = {
   '有 token 用量但单价未知': 'Tokens were used but the unit price is unknown',
   // run 通知（应用壳通配订阅：任何 run 的终态 / 等待输入）
   '✅ 工作流运行完成': '✅ Workflow run completed',
+  // 运行通知的应用内 toast 也可点（2026-12-31 产品经理走查第 2 轮 P2-1）
+  '查看结果': 'View result',
   '❌ 工作流运行失败': '❌ Workflow run failed',
   '⏸ 工作流等待输入': '⏸ Workflow awaiting input',
   '运行 {id} {label}': 'Run {id} {label}',
@@ -99,6 +101,15 @@ export const common: Record<string, string> = {
   '流程已生成，但没能自动起跑：{reason} —— 已带你到画布，可调整后手动运行':
     'The workflow was generated but could not start: {reason} — you are in the canvas; adjust it and run it manually',
   '生成失败（HTTP {status}）': 'Generation failed (HTTP {status})',
+  // 一句话生成失败的人话层（lib/generate-failure-explain，2026-12-31 产品经理走查第 2 轮 P3-6）
+  '本机没有可用的 CLI 运行时，也没配 LLM Provider——模型根本没被调用。配好任一个再试。':
+    'No usable CLI runtime and no LLM Provider configured — the model was never called. Set up either one and try again.',
+  '模型这次没答上来（限流 / 超时 / 登录态过期都可能）——稍等一下重试；反复失败就去「CLI 运行时」页看状态。':
+    'The model did not answer this time (rate limit, timeout or an expired login are all possible) — wait a moment and retry; if it keeps failing, check the “CLI runtimes” page.',
+  '模型答了，但画不出可用的流程。试试把需求说具体一点：分几步、每步做什么、最后交什么。例如「先搜某主题的最新资料，再整理成对比表，最后写成一份报告」。':
+    'The model answered but could not produce a usable workflow. Try being more specific: how many steps, what each does, what gets delivered. For example: “First search the latest sources on a topic, then organize them into a comparison table, and finally write it up as a report.”',
+  '生成的流程太大被截断了——把需求拆小一点，或分成两个工作流。':
+    'The generated workflow was too large and got truncated — narrow the request or split it into two workflows.',
   '未生成有效的流程节点，请换一种描述重试': 'No valid nodes generated — try another description',
   '添加目录': 'Add directory',
 

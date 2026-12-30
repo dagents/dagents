@@ -31,6 +31,11 @@ export const agents: Record<string, string> = {
   // ── agent-detail-view（详情页） ──
   指令: 'Instructions',
   日志: 'Logs',
+  使用它的流程: 'Workflows using it',
+  还没有流程用它: 'No workflow uses it yet',
+  去新建一个工作流: 'Create a workflow',
+  '在画布加一个 Agent 节点就能选它': 'Add an Agent node on the canvas to pick it',
+  '{n} 个流程在用': '{n} workflow(s) use it',
   '返回 Agent 列表': 'Back to agents',
   '删除 Agent': 'Delete agent',
   '确定要删除「{name}」吗？此操作不可撤销。': 'Delete “{name}”? This cannot be undone.',

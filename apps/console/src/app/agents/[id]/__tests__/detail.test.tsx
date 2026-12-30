@@ -25,7 +25,7 @@
  * error card (`agent detail failed (404)…` is what the view keys off).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import {
   type AgentDto,
@@ -221,7 +221,10 @@ describe('AgentDetailView — inspector + tabs', () => {
   it('loads exactly once from /api/agents/:id — no logs endpoint', async () => {
     render(<AgentDetailView id="agent_01HFK" />)
     await screen.findByText('论文阅读 · reader-04')
-    expect(requestedUrls).toEqual(['/api/agents/agent_01HFK'])
+    // 详情 + 「使用它的流程」的引用扫描（2026-12-31 产品经理走查第 2 轮 P2-2）各一次，没有别的端点
+    expect([...requestedUrls].sort()).toEqual(
+      ['/api/agents/agent_01HFK', '/api/agents/agent_01HFK/references'].sort(),
+    )
   })
 
   it('inspector renders identity head, presence, 属性 rows and Skills chips — no current-task block', async () => {
@@ -523,6 +526,23 @@ describe('AgentDetailView — 删除引用预检', () => {
     expect(refs.textContent).toContain('critic-r2-agentref-flow')
     // 对话框还在
     expect(screen.getByRole('dialog', { name: '删除 Agent' })).toBeTruthy()
+  })
+
+  it('§5 「使用它的流程」常驻详情页（2026-12-31 产品经理走查第 2 轮 P2-2）：有引用列流程、可点去画布', async () => {
+    stub({})
+    render(<AgentDetailView id="agent_01HFK" />)
+    const section = await screen.findByTestId('agent-usage-refs')
+    expect(section.textContent).toContain('1 个流程在用')
+    const link = within(section).getByRole('link', { name: 'critic-r2-agentref-flow' })
+    expect(link.getAttribute('href')).toBe(`/workflows/${REFS[0]!.flowId}/canvas`)
+    // 引用读不到（旧网关 / 端点出错）：整节不渲染——不说「没有」，也不崩
+    cleanup()
+    stub({ refsStatus: 404 })
+    render(<AgentDetailView id="agent_01HFK" />)
+    await screen.findByText('论文阅读 · reader-04')
+    // 给 404 的引用请求一点时间落地
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTestId('agent-usage-refs')).toBeNull()
   })
 
   it('§4 预检读不到不拦：确认按钮可点', async () => {

@@ -38,6 +38,8 @@ export const agentFactory: Record<string, string> = {
   产品发现组: 'Product Discovery',
   落地页组: 'Landing Page',
   写作质检组: 'Writing + QA',
+  '名单还在加载，加载完会自动套用「{name}」':
+    'Roster is still loading — “{name}” will be applied automatically once it is ready',
   '已套用「{name}」': 'Applied preset “{name}”',
   '已套用「{name}」（{n} 员未在库中，已略过）':
     'Applied preset “{name}” ({n} members missing from the library, skipped)',

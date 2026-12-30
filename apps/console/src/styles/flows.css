@@ -35,6 +35,7 @@
 /* 案例账本（2026-12-14）：卡片面的成品率 / 每份成本；成品率低于一半按警示色 */
 .flow-list-page .flow-info .sub .flow-ledger-chip { color: var(--fg-2); font-variant-numeric: tabular-nums; }
 .flow-list-page .flow-info .sub .flow-ledger-chip.is-low { color: var(--warn-text); }
+.flow-list-page .flow-info .sub .flow-ledger-chip.is-unpriced { color: var(--muted); }
 /* 删除 = 纯图标紧凑钮（2026-09-19）：28px 方形居中，去横向文字 padding。
    特异性须压过同文件 .flow-list-page .card-actions .btn-sm 的 12px 横向 padding
    （否则 28px 盒内只剩 2px 内容宽，图标被压成细条不可见）。 */
@@ -130,6 +131,10 @@
   line-height: 1.5;
   color: var(--danger-text);
 }
+/* 生成失败的人话层（2026-12-31）：怎么办 + 去哪儿配，跟在网关原文下面 */
+.fdialog-error-hint { margin-top: var(--space-1); color: var(--fg-2); }
+.fdialog-error-action { margin-top: var(--space-2); }
+
 
 /* PX-F06：prompt 框主视觉 —— 大一档字 + 呼吸式聚焦提示 */
 .genflow-prompt { font-size: var(--text-md); min-height: 108px; }

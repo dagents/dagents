@@ -117,6 +117,18 @@ export function resetFlowNameCacheForTests(): void {
  * flowId → 流程名。null = 没有名字可用：没带 flowId / 流程已删（404，缓存这个
  * 结论，不再反复问）/ 这次读失败或超时（不缓存，下次再试）。
  */
+/** 名字预热：列表页拉到流程清单时把「id → 名字」记进来（2026-12-31 产品经理走查第 2 轮 P2-1）
+ *  ——通知要用的名字多半已经在用户看过的列表里，不必再逐个探详情（dev 模式首访详情
+ *  路由常超过 2 秒上限，退成 runId 短码）。已有缓存不覆盖（详情是真相源）。 */
+export function rememberFlowNames(
+  flows: Iterable<{ id: string; name?: string | null }>,
+): void {
+  for (const f of flows) {
+    if (!f?.id || typeof f.name !== 'string' || !f.name) continue
+    if (!flowNames.has(f.id)) flowNames.set(f.id, f.name)
+  }
+}
+
 export function lookupFlowName(flowId: string | undefined): Promise<string | null> {
   if (!flowId) return Promise.resolve(null)
   const cached = flowNames.get(flowId)
@@ -294,6 +306,8 @@ export function useTaskNotification(): UseTaskNotificationResult {
           (name) => t('「{name}」等待输入', { name }),
           (id) => t('运行 {id} 等待输入', { id }),
         )
+        // 应用内 toast 也给「去应答」直达（此前只有桌面通知可点；浏览器通知权限被拒时
+        // toast 是唯一可靠的面，却是一句 8 秒即逝的话——去应答得 运行页 → 找行 → 打开 三步）
         const showAwaiting = (text: string): void => {
           if (settings.desktopEnabled) {
             showDesktop(
@@ -303,7 +317,10 @@ export function useTaskNotification(): UseTaskNotificationResult {
               runPageHref(frame.runId),
             )
           }
-          toast.warning(text, 8000)
+          toast.warning(text, {
+            duration: 8000,
+            action: { label: t('去应答'), onClick: () => focusAndOpen(runPageHref(frame.runId)) },
+          })
         }
         if (typeof body === 'string') showAwaiting(body)
         else void body.then(showAwaiting)
@@ -350,13 +367,15 @@ export function useTaskNotification(): UseTaskNotificationResult {
         if (settings.desktopEnabled) {
           showDesktop(title, text, 'dagents-task-done', runPageHref(frame.runId))
         }
-        if (ok) toast.success(text, { duration: 5000 })
-        else toast.error(text, 6000)
+        // 「查看结果」直达现场页（与桌面通知的点击同一个去处）
+        const action = { label: t('查看结果'), onClick: () => focusAndOpen(runPageHref(frame.runId)) }
+        if (ok) toast.success(text, { action })
+        else toast.error(text, { action })
       }
       if (typeof body === 'string') showDone(body)
       else void body.then(showDone)
     },
-    [showDesktop, toast, t],
+    [showDesktop, focusAndOpen, toast, t],
   )
 
   return { notifyOnRunUpdated }

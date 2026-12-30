@@ -169,6 +169,16 @@
   font-size: var(--text-xs);
   color: var(--meta);
 }
+/* 目标的名字（详情带 name 才有——删除流程的审计）：与 UUID 前缀上下堆叠，名字在上 */
+.audit-target-name {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 22ch;
+}
 
 /* ─── 时间 / IP ──────────────────────────────────────────────── */
 

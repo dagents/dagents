@@ -21,6 +21,7 @@ const FLOWS = [
   { id: 'f-burning', name: '烧钱的流水线' },
   { id: 'f-legacy', name: 'R2 之前的老流程' },
   { id: 'f-fresh', name: '还没跑过' },
+  { id: 'f-unpriced', name: '用过模型但没价格' },
 ]
 
 const ECON_HEALTHY = {
@@ -60,7 +61,29 @@ const ECON_LEGACY = {
   priced: false,
 }
 
+/** 有 token 用量但没有一分钱计过价：此前卡片显示「≥$0.0000/份」（2026-12-31 产品经理走查第 2 轮 P3-4）。 */
+const ECON_UNPRICED = {
+  ...ECON_HEALTHY,
+  settled: 2,
+  completed: 2,
+  yieldRate: 1,
+  cost: 0,
+  costPerDeliverable: 0,
+  wastedCost: 0,
+  wastedShare: 0,
+  unpricedRuns: 2,
+  priced: false,
+}
+
 const SUMMARIES = [
+  {
+    flowId: 'f-unpriced',
+    latestStatus: 'completed',
+    latestRunId: 'r-5',
+    latestRunAt: null,
+    runCount: 2,
+    economics: ECON_UNPRICED,
+  },
   {
     flowId: 'f-healthy',
     latestStatus: 'completed',
@@ -92,6 +115,7 @@ const analytics = new Map<string, unknown>([
   ['f-healthy', ECON_HEALTHY],
   ['f-burning', ECON_BURNING],
   ['f-legacy', ECON_LEGACY],
+  ['f-unpriced', ECON_UNPRICED],
   [
     'f-fresh',
     {
@@ -198,6 +222,15 @@ describe('§1 卡片面：成品率与每份成本', () => {
     const unit = within(legacy).getByTestId('flow-card-unit-cost')
     expect(unit).toHaveTextContent('≥$0.0500/份')
     expect(unit.getAttribute('title')).toContain('1 次运行未计价')
+  })
+
+  it('有用量但没有一分钱计过价：说「成本未计价」，不显示「≥$0.0000/份」这种噪声（2026-12-31 走查第 2 轮 P3-4）', async () => {
+    await renderView()
+    const unpriced = card(await found('用过模型但没价格'))
+    const unit = await within(unpriced).findByTestId('flow-card-unit-cost')
+    expect(unit).toHaveTextContent('成本未计价')
+    expect(unit.textContent).not.toMatch(/0\.0000/)
+    expect(unit.getAttribute('title')).toContain('2 次运行未计价')
   })
 
   it('还没有已结束运行的流程不显示账本（不把「还没跑」说成 0%）', async () => {

@@ -83,6 +83,7 @@ import { useRunActivity } from '@/lib/use-run-activity'
 import { useI18n } from '@/i18n'
 import { runPageHref, runStatusBadge } from '@/lib/runs'
 import { explainRunGateRejection, type RunGateRejection } from '@/lib/run-gate-rejection'
+import { rememberFlowNames } from '@/lib/use-task-notification'
 import '@/styles/flows.css'
 
 /** FR-04：批量 summary 端点的每-flow 摘要（gateway POST /api/v1/runs/summary）。 */
@@ -430,7 +431,10 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
           setListError(json.error ?? t('工作流列表加载失败（HTTP {status}）', { status: res.status }))
           setFlows([])
         } else {
-          setFlows(mapFlowList(json.data))
+          const list = mapFlowList(json.data)
+          setFlows(list)
+          // 通知正文要用流程名（「周报生成 已完成」）：列表就在手上，顺手预热名字缓存
+          rememberFlowNames(list)
         }
       } catch (err) {
         if (!cancelled) setListError(err instanceof Error ? err.message : String(err))
@@ -786,6 +790,15 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                                   title={unpricedTitle ?? t('总花销 ÷ 成品数')}
                                 >
                                   {t('{cost}/份', { cost: unit })}
+                                </span>
+                              ) : e.costPerDeliverable != null ? (
+                                // 有用量但没有一分钱是计过价的：别说「≥$0.0000」，直说没计价
+                                <span
+                                  className="flow-ledger-chip is-unpriced"
+                                  data-testid="flow-card-unit-cost"
+                                  title={unpricedTitle ?? t('有 token 用量但单价未知——成本读不出来')}
+                                >
+                                  {t('成本未计价')}
                                 </span>
                               ) : null}
                             </>

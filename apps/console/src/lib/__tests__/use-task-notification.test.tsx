@@ -11,7 +11,11 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { resetFlowNameCacheForTests, useTaskNotification } from '@/lib/use-task-notification'
+import {
+  rememberFlowNames,
+  resetFlowNameCacheForTests,
+  useTaskNotification,
+} from '@/lib/use-task-notification'
 import { resetRunNotifyClaimForTests, sharedRunNotifyClaim } from '@/lib/run-notify-claim'
 import { playSuccessSound, playErrorSound } from '@/lib/notification-sound'
 import { runPageHref } from '@/lib/runs'
@@ -256,5 +260,71 @@ describe('run 通知的点击落点 = 运行现场页（挑刺客户第 3 轮：
     // 见上面各用例对 showDesktop 第三参的断言；这里只钉住单源函数本身
     expect(runPageHref('run-1')).toBe('/runs/run-1')
     expect(runPageHref('r 1')).toBe('/runs/r%201')
+  })
+})
+
+describe('通知的应用内 toast 可点 + 名字缓存预热（2026-12-31 产品经理走查第 2 轮 P2-1）', () => {
+  let originalFetch: typeof globalThis.fetch
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetRunNotifyClaimForTests()
+    resetFlowNameCacheForTests()
+    localStorage.removeItem('dagents:notification-settings')
+    document.querySelectorAll('.toast-item').forEach((el) => el.remove())
+    originalFetch = globalThis.fetch
+  })
+  afterEach(() => {
+    resetRunNotifyClaimForTests()
+    globalThis.fetch = originalFetch
+  })
+
+  it('终态 toast 带「查看结果」按钮；等待输入 toast 带「去应答」按钮（此前只有桌面通知可点）', async () => {
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(terminalFrame({ runId: 'done-0001-0000', status: 'failed' }))
+    await waitFor(() => {
+      expect(document.querySelector('.toast-item .toast-action')?.textContent).toBe('查看结果')
+    })
+    resetRunNotifyClaimForTests()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'wait-0001-0000', status: 'awaiting_input' }),
+    )
+    await waitFor(() => {
+      expect(
+        Array.from(document.querySelectorAll('.toast-item .toast-action')).map(
+          (el) => el.textContent,
+        ),
+      ).toContain('去应答')
+    })
+  })
+
+  it('rememberFlowNames：列表页见过的流程，通知正文直接用名字（不探详情、不会退成 runId 短码）', async () => {
+    let fetches = 0
+    globalThis.fetch = (async () => {
+      fetches += 1
+      return new Response('{}', { status: 500 })
+    }) as typeof globalThis.fetch
+    rememberFlowNames([
+      { id: 'flow-known', name: '周报生成' },
+      { id: 'flow-unnamed', name: null },
+    ])
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'abcd1234-0000', flowId: 'flow-known' }),
+    )
+    await waitFor(() => {
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '周报生成',
+      )
+    })
+    expect(document.querySelector('.toast-item .toast-message')?.textContent).not.toContain(
+      'abcd1234',
+    )
+    // 名字没进缓存的流程仍会去查一次
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'efgh5678-0000', flowId: 'flow-unnamed' }),
+    )
+    await flushBroadcast()
+    expect(fetches).toBeGreaterThanOrEqual(1)
   })
 })

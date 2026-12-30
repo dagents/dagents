@@ -200,7 +200,7 @@ export function FlowRunsPanel({
             <div className="flow-ledger-cell">
               <dt>{t('单位成品成本')}</dt>
               <dd className="tnum" data-testid="flow-ledger-unit-cost">
-                {unitCost ?? '—'}
+                {unitCost ?? (ledger.priced ? '—' : t('未计价'))}
               </dd>
             </div>
             <div className="flow-ledger-cell">

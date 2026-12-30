@@ -421,3 +421,12 @@
 .detail-presence { color: var(--success-text); }
 .detail-error-inline { font-size: var(--text-xs); color: var(--danger-text); }
 .detail-save-error { margin: 4px 0; }
+
+/* 「使用它的流程」小节（2026-12-31 产品经理走查第 2 轮 P2-2）：引用清单与删除确认框同一份
+   数据，这里是常驻视图——流程名可点去画布，节点名跟在后面。 */
+.ins-refs-list { list-style: none; margin: var(--space-1) 0 0; padding: 0; display: grid; gap: 4px; }
+.ins-refs-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); font-size: var(--text-sm); min-width: 0; }
+.ins-refs-list li a { color: var(--accent-hover); font-weight: 500; overflow-wrap: anywhere; }
+.ins-refs-nodes { font-size: var(--text-2xs); overflow-wrap: anywhere; }
+.ins-refs-cta { margin-top: var(--space-2); }
+.ins-refs-hint { margin-top: var(--space-1); }

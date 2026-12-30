@@ -3,6 +3,7 @@ import {
   LOW_YIELD,
   normalizeFlowEconomics,
   unitCostLabel,
+  usdHuman,
   wastedPercent,
   yieldPercent,
 } from '@/lib/flow-economics'
@@ -73,6 +74,14 @@ describe('yieldPercent / wastedPercent / unitCostLabel', () => {
     expect(unitCostLabel({ ...base, costPerDeliverable: null })).toBeNull()
     expect(unitCostLabel({ ...base, priced: false })).toBe('≥$0.2167')
     expect(unitCostLabel({ ...base, costPerDeliverable: 240 })).toBe('$240.00')
+    // 2026-12-31 产品经理走查第 2 轮 P3-4：精确到噪声的读数改成人读
+    expect(unitCostLabel({ ...base, costPerDeliverable: 0 })).toBe('$0')
+    expect(unitCostLabel({ ...base, costPerDeliverable: 0.0042 })).toBe('<$0.01')
+    // 未计价且已知部分不足一分：不说「≥$0.0000」，交 null 让卡片改说「成本未计价」
+    expect(unitCostLabel({ ...base, priced: false, costPerDeliverable: 0 })).toBeNull()
+    expect(unitCostLabel({ ...base, priced: false, costPerDeliverable: 0.003 })).toBeNull()
+    expect(usdHuman(0.06314)).toBe('$0.0631')
+    expect(usdHuman(123.456)).toBe('$123.46')
   })
 
   it('警示线是一半：低于它 is-low（与组件的 class 判定同一常量）', () => {

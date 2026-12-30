@@ -16,7 +16,7 @@
  * 分工：纯规则（去重 / 封顶 / 随机取样 / 推荐阵容解析 / 记忆校验）在
  * lib/agent-factory-plan.ts，网络在 lib/agent-factory.ts，这里只做编排与文案。
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useI18n } from '@/i18n'
 import {
@@ -166,10 +166,18 @@ export function useAgentFactory() {
     )
   }, [suggesting, library, picked, t])
 
+  /** 名单池还没加载完就点了预设：暂存，加载完自动套用（2026-12-31 产品经理走查第 2 轮 P3-3：
+   *  此前 `!library` 直接 return，第一次进工厂立刻点的那一下被无声丢掉——chip 高亮了、阵容还是 0/12）。 */
+  const pendingPresetRef = useRef<SquadPreset | null>(null)
   /** 推荐阵容：按库 id 解析经典班子，缺员如实提示。 */
   const applyPreset = useCallback(
     (preset: SquadPreset): void => {
-      if (suggesting || !library) return
+      if (suggesting) return
+      if (!library) {
+        pendingPresetRef.current = preset
+        setNote(t('名单还在加载，加载完会自动套用「{name}」', { name: preset.label }))
+        return
+      }
       const { picks, missing } = resolvePreset(preset, library.entries)
       setSuggestReasons([])
       setSquad(
@@ -181,6 +189,14 @@ export function useAgentFactory() {
     },
     [suggesting, library, setSquad, t],
   )
+
+  useEffect(() => {
+    if (!library) return
+    const pending = pendingPresetRef.current
+    if (!pending) return
+    pendingPresetRef.current = null
+    applyPreset(pending)
+  }, [library, applyPreset])
 
   // ── 协作方案 ──
 

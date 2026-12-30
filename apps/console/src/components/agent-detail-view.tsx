@@ -98,6 +98,9 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
   const [deleting, setDeleting] = useState(false)
   /** 删除预检：还在引用这个 Agent 的工作流（null = 未知 / 还没读到；读不到不拦，DELETE 自己会 409）。 */
   const [deleteRefs, setDeleteRefs] = useState<AgentFlowReference[] | null>(null)
+  /** 「使用它的流程」（2026-12-31 产品经理走查第 2 轮 P2-2）：同一个引用扫描，在详情页常驻——
+   *  此前只有点「删除」才看得见它被谁用着，页面也没有任何「下一步」。null = 还没读到。 */
+  const [usageRefs, setUsageRefs] = useState<AgentFlowReference[] | null>(null)
   useEffect(() => {
     if (!showDeleteConfirm) return
     let cancelled = false
@@ -116,6 +119,21 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
   // Retry tick for the page-level error card — bumps re-run the load effect.
   const [reloadTick, setReloadTick] = useState(0)
   const router = useRouter()
+
+  useEffect(() => {
+    let cancelled = false
+    setUsageRefs(null)
+    fetchAgentReferences(id)
+      .then((refs) => {
+        if (!cancelled) setUsageRefs(refs)
+      })
+      .catch(() => {
+        if (!cancelled) setUsageRefs(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, reloadTick])
 
   useEffect(() => {
     let cancelled = false
@@ -178,6 +196,7 @@ export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElemen
           <>
             <Inspector
               model={model}
+              references={usageRefs}
               archiving={archiving}
               onEdit={() => { router.push(`/agents/${encodeURIComponent(id)}/edit`) }}
               onArchive={async () => {
@@ -374,13 +393,22 @@ function NotFound({ id }: { id: string }): React.ReactElement {
 
 interface InspectorProps {
   model: AgentDetailPageModel
+  /** 还在引用这个 Agent 的工作流（null = 还没读到 / 读不到）。 */
+  references?: AgentFlowReference[] | null
   archiving?: boolean
   onEdit?: () => void
   onArchive?: () => void
   onDelete?: () => void
 }
 
-function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorProps): React.ReactElement {
+function Inspector({
+  model,
+  references = null,
+  archiving,
+  onEdit,
+  onArchive,
+  onDelete,
+}: InspectorProps): React.ReactElement {
   const { t } = useI18n()
   const kindUnsupported = model.kind === UNSUPPORTED_KIND
   // 类型行：不支持的类型带原始 kind 名（title 之外再明文一次 —— 触屏没有 hover）
@@ -452,6 +480,44 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
         />
         <PropRow label={t('创建于')} mono value={formatDateTime(model.createdAt)} />
       </div>
+      {/* 使用它的流程（2026-12-31 产品经理走查第 2 轮 P2-2）：引用只在删除确认框里才出现，
+          不点删除就永远看不见；页面也没有「去用它」。读不到就整节不渲染（不说「没有」）。 */}
+      {references ? (
+        <div className="ins-refs" data-testid="agent-usage-refs">
+          <div className="ins-section-label">{t('使用它的流程')}</div>
+          {references.length === 0 ? (
+            <>
+              <div className="muted t-xs">{t('还没有流程用它')}</div>
+              <Link className="btn btn-secondary btn-sm ins-refs-cta" href="/">
+                {t('去新建一个工作流')}
+              </Link>
+              <div className="muted t-xs ins-refs-hint">
+                {t('在画布加一个 Agent 节点就能选它')}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="muted t-xs">
+                {t('{n} 个流程在用', { n: references.length })}
+              </div>
+              <ul className="ins-refs-list">
+                {references.map((r) => (
+                  <li key={r.flowId}>
+                    <Link href={`/workflows/${encodeURIComponent(r.flowId)}/canvas`}>
+                      {r.flowName}
+                    </Link>
+                    <span className="muted ins-refs-nodes">
+                      {t('节点：{nodes}', {
+                        nodes: (r.nodeLabels?.length ? r.nodeLabels : r.nodeIds).join('、'),
+                      })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      ) : null}
       <div>
         <div className="ins-section-label">Skills</div>
         <div className="skill-chips">
