@@ -309,6 +309,13 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
   const doneCount =
     spans?.spans.filter((s) => s.status === 'done' || s.status === 'cached').length ?? 0
   const canvasHref = flowId && runId ? runCanvasHref(flowId, runId) : null
+  // 哪个节点出的问题（2026-12-29 产品经理走查第 1 轮 P2-5）：首个带错误的失败 span——数据
+  // 就在同一个信封里（「查看过程」早就渲染了它），此前却让人跳到画布自己找标红的节点。
+  // 零 span 的运行级错误（成环 / 起跑即挂）没有失败 span，自然落到 null，只留画布链接。
+  // 注意 runError（checkpoint 的 failedAt）对节点级失败也有值，不能拿它当「没有节点」的判据。
+  const failedNode = spans?.spans.find((s) => s.status === 'failed' && s.error) ?? null
+  const failedNodeHref =
+    canvasHref && failedNode ? `${canvasHref}&node=${encodeURIComponent(failedNode.nodeId)}` : null
 
   const onCancel = useCallback(async (): Promise<void> => {
     if (busy) return
@@ -633,7 +640,18 @@ function RunDetailBody({ runId }: { runId: string }): React.ReactElement {
                 ) : (
                   <pre className="rd-error-text">{errorText}</pre>
                 )}
-                {canvasHref ? (
+                {failedNode ? (
+                  <div className="rd-error-node" data-testid="run-detail-error-node">
+                    <span>
+                      {t('出错节点：{name}', { name: failedNode.nodeLabel || failedNode.nodeId })}
+                    </span>
+                    {failedNodeHref ? (
+                      <Link href={failedNodeHref} className="btn btn-secondary btn-sm">
+                        {t('去画布改这个节点')}
+                      </Link>
+                    ) : null}
+                  </div>
+                ) : canvasHref ? (
                   <div className="rd-error-hint muted">
                     {t('是哪个节点出的问题，在「查看是怎么做的」里能看到。')}
                   </div>

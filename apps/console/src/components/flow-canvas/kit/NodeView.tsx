@@ -61,7 +61,13 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
       </div>
       {selected && writable && (
         <div className="fc-node-toolbar">
-          <button type="button" title={t('编辑')} onClick={() => openInspector(id)}>
+          {/* 产品经理走查第 1 轮 P3-9：单击只出这条工具条——✎ 是什么、双击同效，得说出来 */}
+          <button
+            type="button"
+            title={t('编辑参数（双击节点同效）')}
+            aria-label={t('编辑参数（双击节点同效）')}
+            onClick={() => openInspector(id)}
+          >
             ✎
           </button>
           <button type="button" title={t('复制节点')} onClick={() => duplicateNode(id)}>

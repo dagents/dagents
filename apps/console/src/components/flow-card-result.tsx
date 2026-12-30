@@ -8,8 +8,12 @@
  * 画布开结果面板；想知道哪些流程挂了定时、下次几点跑，得逐个开定时对话框。
  * 这一行动把两件事放到打开首页第一眼：
  *   - 「上次产出」两行预览，点进运行现场页（/runs/:runId）看全文；
- *   - 「定时 · 下次 今天 09:00」「Webhook」两个标签（悬停带调度名 / cron / 时区）。
- * 什么都没有（没跑过、也没配触发源）的流程不渲染这一行——新流程的卡片保持安静。
+ *   - 「定时 · 下次 今天 09:00」「Webhook」两个标签（悬停带调度名 / cron / 时区；
+ *     2026-12-29 产品走查第 1 轮 P2-6 起可点——直达画布的定时 / Webhook 对话框，
+ *     此前点了没反应，改时间得绕四步）；
+ *   - 「有运行在等你应答」标签（P1-3：挂起此前被「最近一次已收尾」盖掉，首页毫无痕迹；
+ *     点直达那条运行的现场页应答框）；「上次跳过 · 上一轮没跑完」（P3-8，重叠保护）。
+ * 什么都没有（没跑过、也没配触发源、也没人在等）的流程不渲染这一行——新流程的卡片保持安静。
  *
  * 它是 .flow-card-head 的兄弟而不是子元素：卡头整体是 role="button"（点开运行
  * 记录），预览是链接——嵌进去点击会被卡头吃掉，也是按钮里套链接。
@@ -21,11 +25,13 @@ import { useI18n } from '@/i18n'
 import { timeAgo } from '@/lib/format'
 import { runPageHref } from '@/lib/runs'
 import {
+  awaitingText,
   hasTriggerInfo,
   nextRunWhen,
   nextRunWhenLabel,
   scheduleIssueText,
   scheduleTitle,
+  type FlowAwaitingInfo,
   type FlowLatestOutput,
   type FlowTriggerInfo,
 } from '@/lib/flow-card-result'
@@ -35,10 +41,13 @@ export function FlowCardResult({
   flowId,
   output,
   triggers,
+  awaiting = null,
 }: {
   flowId?: string
   output: FlowLatestOutput | null
   triggers: FlowTriggerInfo | null
+  /** 等人应答的运行（P1-3）；没有 = null。 */
+  awaiting?: FlowAwaitingInfo | null
 }): React.ReactElement | null {
   const { t } = useI18n()
   const nextRunAt = triggers?.nextRunAt ?? null
@@ -52,7 +61,9 @@ export function FlowCardResult({
   }, [nextRunAt])
 
   const showTriggers = hasTriggerInfo(triggers)
-  if (!output && !showTriggers) return null
+  // 等人应答的标签：有 runId 才能点（旧网关只给条数时不出标签——没地方去）
+  const awaitingTag = awaiting && awaiting.runId ? awaitingText(awaiting, t) : null
+  if (!output && !showTriggers && !awaitingTag) return null
 
   const when =
     nextRunAt && triggers ? nextRunWhen(nextRunAt, now, triggers.scheduleTimezone ?? '') : null
@@ -75,6 +86,8 @@ export function FlowCardResult({
         children: issue.label,
       }
     : null
+  const canvasDialogHref = (dialog: 'schedule' | 'webhook') =>
+    flowId ? `/workflows/${encodeURIComponent(flowId)}/canvas?dialog=${dialog}` : null
 
   return (
     <div className="flow-card-result" data-testid="flow-card-result">
@@ -92,37 +105,57 @@ export function FlowCardResult({
           <span className="flow-result-preview">{output.preview}</span>
         </Link>
       ) : null}
-      {showTriggers ? (
+      {showTriggers || awaitingTag ? (
         <div className="flow-result-triggers">
-          {triggers!.scheduleCount > 0 ? (
-            <span
-              className={`flow-trigger-chip${when?.kind === 'due' ? ' is-due' : ''}`}
-              data-testid="flow-card-next-run"
-              title={scheduleTitle(triggers!, t)}
+          {awaitingTag && awaiting?.runId ? (
+            <Link
+              href={runPageHref(awaiting.runId)}
+              className="flow-trigger-chip is-awaiting"
+              data-testid="flow-card-awaiting"
+              title={awaitingTag.title}
             >
-              {t('定时')} · {scheduleLabel}
-              {moreSchedules ? ` · ${moreSchedules}` : ''}
-            </span>
+              {awaitingTag.label}
+            </Link>
           ) : null}
-          {triggers!.webhookEnabled ? (
-            <span
-              className="flow-trigger-chip"
-              data-testid="flow-card-webhook"
-              title={t('已启用入站 Webhook：外部系统 POST 这个地址时运行')}
-            >
-              {t('Webhook')}
-            </span>
-          ) : null}
-          {issueProps ? (
-            // 深链 ?dialog=schedule：进画布即打开定时对话框（详情 / 上次结果都在那里）
-            flowId ? (
-              <Link
-                href={`/workflows/${encodeURIComponent(flowId)}/canvas?dialog=schedule`}
-                {...issueProps}
-              />
-            ) : (
-              <span {...issueProps} />
-            )
+          {triggers && showTriggers ? (
+            <>
+              {triggers.scheduleCount > 0
+                ? (() => {
+                    const props = {
+                      className: `flow-trigger-chip${when?.kind === 'due' ? ' is-due' : ''}`,
+                      'data-testid': 'flow-card-next-run',
+                      title: scheduleTitle(triggers, t),
+                      children: `${t('定时')} · ${scheduleLabel}${moreSchedules ? ` · ${moreSchedules}` : ''}`,
+                    }
+                    const href = canvasDialogHref('schedule')
+                    // 可点（P2-6）：直达画布的定时对话框；没有 flowId（不该发生）退回纯标签
+                    return href ? <Link href={href} {...props} /> : <span {...props} />
+                  })()
+                : null}
+              {triggers.webhookEnabled
+                ? (() => {
+                    const props = {
+                      className: 'flow-trigger-chip',
+                      'data-testid': 'flow-card-webhook',
+                      title: t('已启用入站 Webhook：外部系统 POST 这个地址时运行'),
+                      children: t('Webhook'),
+                    }
+                    const href = canvasDialogHref('webhook')
+                    return href ? <Link href={href} {...props} /> : <span {...props} />
+                  })()
+                : null}
+              {issueProps ? (
+                // 深链 ?dialog=schedule：进画布即打开定时对话框（详情 / 上次结果都在那里）
+                flowId ? (
+                  <Link
+                    href={`/workflows/${encodeURIComponent(flowId)}/canvas?dialog=schedule`}
+                    {...issueProps}
+                  />
+                ) : (
+                  <span {...issueProps} />
+                )
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

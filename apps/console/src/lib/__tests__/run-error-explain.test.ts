@@ -76,6 +76,28 @@ describe('explainRunError', () => {
     )
   })
 
+  it('§4b 自定义代码节点抛了异常（产品经理走查第 1 轮 P2-4）：只取第一行当标题，上游 5xx / 超时给「直接重跑」', () => {
+    const transient = explainRunError(
+      'custom function threw: Error: upstream 503: service unavailable\n    at eval (eval at <anonymous> (node:1:1), <anonymous>:1:7)',
+    )
+    expect(transient).toMatchObject({
+      kind: 'custom-function',
+      title: '自定义代码节点抛了异常：{message}',
+      params: { message: 'upstream 503: service unavailable' },
+    })
+    expect(transient?.hint).toMatch(/暂时不可用.*直接重跑/)
+    const bug = explainRunError(
+      'custom function threw: TypeError: Cannot read properties of undefined',
+    )
+    expect(bug?.kind).toBe('custom-function')
+    expect(bug?.params).toEqual({ message: 'TypeError: Cannot read properties of undefined' })
+    expect(bug?.hint).toMatch(/运行期抛了错.*到画布改这个节点/)
+    // 紧凑版（卡片历史行用）也认得
+    expect(runErrorTitle('custom function threw: Error: boom')?.title).toBe(
+      '自定义代码节点抛了异常：{message}',
+    )
+  })
+
   it('§5 CLI 异常退出是兜底：没有更具体的线索时才说「异常退出」；HTTP 状态码；认不出来 → null', () => {
     const exit = explainRunError('openclaw exited with code 127\n--- openclaw stderr (tail) ---\n…')
     expect(exit).toMatchObject({

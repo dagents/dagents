@@ -108,3 +108,30 @@
   outline: none;
   box-shadow: var(--focus-ring);
 }
+
+/* 2026-12-29 产品走查第 1 轮：定时 / Webhook 标签可点（直达画布对话框）；「等你应答」强调色——
+   它和琥珀的「上次没起来」是两件事：那边是出事了，这边是有人在等你 */
+.flow-list-page a.flow-trigger-chip {
+  text-decoration: none;
+  cursor: pointer;
+}
+.flow-list-page a.flow-trigger-chip:hover,
+.flow-list-page a.flow-trigger-chip:focus-visible {
+  border-color: var(--border);
+  color: var(--fg-2);
+}
+.flow-list-page a.flow-trigger-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.flow-list-page .flow-trigger-chip.is-awaiting {
+  color: var(--accent-hover);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.flow-list-page a.flow-trigger-chip.is-awaiting:hover,
+.flow-list-page a.flow-trigger-chip.is-awaiting:focus-visible {
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}

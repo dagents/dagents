@@ -311,7 +311,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         type: 'json',
         rows: 3,
         description:
-          'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明（过渡期放行，网关 enforce 后拒绝）',
+          'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明，起跑会被运行门拒绝',
       },
     ],
     outputs: [

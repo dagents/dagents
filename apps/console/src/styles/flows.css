@@ -277,3 +277,38 @@
   white-space: nowrap;
   padding: 2px 4px;
 }
+
+/* ── 运行门拒绝横幅（flows-view，2026-12-29 产品走查第 1 轮 P1-2）──
+   起跑被拒：一句话 + 修法 + 逐条诊断 + 「去画布修」直达要改的节点。左侧红条
+   与 agents-error 同语言，但正文可多行、动作靠右。 */
+.flow-run-reject {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--danger-text) 35%, transparent);
+  border-left: 3px solid var(--danger-text);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}
+.flow-run-reject-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.flow-run-reject-text {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+.flow-run-reject-line {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+.flow-run-reject > .btn {
+  flex: none;
+}

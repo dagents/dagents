@@ -104,7 +104,7 @@ export function RunPermissionSummary({
       </ul>
       {undeclaredHttp.length > 0 ? (
         <div className="run-perm-warn" data-testid="run-perm-undeclared">
-          {t('{n} 个 HTTP 节点未声明域名清单——当前过渡期放行，网关 enforce 后将拒绝运行', {
+          {t('{n} 个 HTTP 节点未声明域名清单——起跑会被运行门拒绝；在节点里声明允许访问的域名', {
             n: String(undeclaredHttp.length),
           })}
           <span className="run-perm-warn-nodes">（{undeclaredHttp.join('、')}）</span>

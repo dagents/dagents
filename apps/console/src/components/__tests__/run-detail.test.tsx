@@ -447,6 +447,39 @@ describe('RunDetail（运行现场页）', () => {
     expect(screen.queryByTestId('run-detail-resume')).toBeNull()
   })
 
+  it('失败定位（2026-12-29 产品走查第 1 轮 P2-5 / P2-4）：出错节点就地可见 + 直达它的检查器；自定义函数抛错有人话层', async () => {
+    const err =
+      'custom function threw: Error: upstream 503: service unavailable\n    at eval (eval at <anonymous>)'
+    metaReply = {
+      status: 200,
+      body: { success: true, data: meta({ status: 'failed', error: err }) },
+    }
+    spansReply = {
+      status: 200,
+      // 真网关：节点级失败时 runError（checkpoint 的 failedAt）也有值——不能拿它当「没有出错节点」
+      body: spansEnvelope('failed', [span('boom', 'failed', { error: err })], { runError: err }),
+    }
+    resultReply = {
+      status: 200,
+      body: {
+        success: true,
+        data: result({ status: 'failed', final: null, finalNote: 'none', deliverables: [] }),
+      },
+    }
+    render(<RunDetail runId={RUN_ID} />)
+    await screen.findByTestId('run-detail-error')
+    expect(screen.getByTestId('run-detail-error-title')).toHaveTextContent(
+      '自定义代码节点抛了异常：upstream 503: service unavailable',
+    )
+    // 哪个节点出的问题就在错误块里（此前要跳画布自己找标红的节点）
+    const node = screen.getByTestId('run-detail-error-node')
+    expect(node).toHaveTextContent('出错节点：BOOM')
+    expect(screen.getByRole('link', { name: '去画布改这个节点' })).toHaveAttribute(
+      'href',
+      `/workflows/flow-1/canvas?run=${RUN_ID}&node=boom`,
+    )
+  })
+
   it('失败原因有人话层（2026-12-28）：机器错翻成结论 + 怎么办 + 直达入口，原文折叠在「技术细节」里', async () => {
     metaReply = {
       status: 200,

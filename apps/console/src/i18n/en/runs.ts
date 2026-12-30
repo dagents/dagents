@@ -359,4 +359,13 @@ export const runs: Record<string, string> = {
   '运行输入过大（{chars} 字符，上限 {limit}）': 'Run input is too large ({chars} chars, limit {limit})',
   'cron 表达式过长（上限 {limit} 字符）': 'Cron expression is too long (limit {limit} characters)',
   '请填写 cron 表达式': 'Enter a cron expression',
+  // 现场页：出错节点 / 自定义代码节点的人话层（2026-12-29 产品走查第 1 轮）
+  '出错节点：{name}': 'Failing node: {name}',
+  '去画布改这个节点': 'Fix this node on canvas',
+  '自定义代码节点抛了异常：{message}': 'A custom code node threw: {message}',
+  '（没有错误信息）': '(no error message)',
+  '错误像是上游服务暂时不可用（503 / 超时一类）——通常是临时故障，可以直接重跑；反复出现再打开这个节点的代码，看它调用的服务。':
+    'The error looks like an upstream service being temporarily unavailable (503 / timeout) — usually transient, so you can simply rerun; if it keeps happening, open this node’s code and check the service it calls.',
+  '这个节点的代码在运行期抛了错。展开「查看过程」看完整栈，到画布改这个节点的代码。':
+    'This node’s code threw at run time. Expand “View process” for the full stack, then fix the node’s code on the canvas.',
 }

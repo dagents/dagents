@@ -46,9 +46,7 @@ export const chat: Record<string, string> = {
   '运行输入': 'Run input',
   '描述这次要做的事，它会作为任务的起点交给第一个节点':
     'Describe what to do this time — it is handed to the first node as the starting point',
-  '高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出':
-    'Advanced: a node can reference an upstream node’s output via {{<nodeId>.output}}',
-  '开始运行': 'Start run',
+ '开始运行': 'Start run',
   '运行结果': 'Run results',
   '运行结果（{n}）': 'Results ({n})',
   '未执行任何节点': 'no node was executed',

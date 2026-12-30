@@ -222,12 +222,20 @@ export function GenerateFlowDialog({
       // 建好，回画布并把原因说清楚（此前任何免画布入口都没有「直接出结果」的路）。
       let runId: string | null = null
       let startFailure: string | null = null
+      // 被运行门拒绝时网关点名的节点（产品经理走查第 1 轮 P1-2）：只有一个就直接落到它的检查器
+      let fixNodes: string[] = []
       if (runNow) {
         setPhase('starting')
         try {
           runId = await startRun(flowId, { input: sentence, directoryId: dirId })
         } catch (err) {
           startFailure = gatewayErrorText(err, t)
+          const data = (err as { data?: { nodes?: unknown; hint?: unknown } } | null)?.data
+          const hint = typeof data?.hint === 'string' && data.hint ? `（${data.hint}）` : ''
+          if (hint) startFailure = `${startFailure}${hint}`
+          fixNodes = Array.isArray(data?.nodes)
+            ? data.nodes.filter((n): n is string => typeof n === 'string')
+            : []
         }
       }
       if (runId) {
@@ -242,7 +250,9 @@ export function GenerateFlowDialog({
           8000,
         )
       }
-      router.push(`/workflows/${flowId}/canvas?created=1`)
+      router.push(
+        `/workflows/${flowId}/canvas?created=1${fixNodes.length === 1 ? `&node=${encodeURIComponent(fixNodes[0]!)}` : ''}`,
+      )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setPhase('idle')

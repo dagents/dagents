@@ -26,6 +26,7 @@ export type RunErrorKind =
   | 'timeout'
   | 'network'
   | 'http'
+  | 'custom-function'
   | 'rejected'
   | 'config'
   | 'empty-output'
@@ -191,6 +192,28 @@ export function explainRunError(raw: string | null | undefined): RunErrorExplana
       params: {},
       hint: '检查网络、代理，以及 Provider 的地址是否可达。',
       action: { label: '去设置', href: SETTINGS_TAB_HREF.providers },
+    }
+  }
+
+  // ── 自定义代码节点抛了异常（产品经理走查第 1 轮 P2-4）——用户代码异常是高频类，此前
+  //    现场页直接贴整段栈。排在 HTTP 状态码规则之前：函数里写的「upstream 503」是用户
+  //    代码的措辞，该按「代码节点抛错」说，不是「模型服务返回了 HTTP 503」。
+  const cf = /custom function threw:\s*([\s\S]*)/i.exec(text)
+  if (cf) {
+    const firstLine = (cf[1] ?? '')
+      .split('\n')[0]!
+      .replace(/^Error:\s*/, '')
+      .trim()
+    const transient =
+      /\b(50[234]|429)\b|timed? ?out|ECONNRESET|ECONNREFUSED|unavailable|temporar/i.test(firstLine)
+    return {
+      kind: 'custom-function',
+      title: '自定义代码节点抛了异常：{message}',
+      params: { message: firstLine.slice(0, 120) || '（没有错误信息）' },
+      hint: transient
+        ? '错误像是上游服务暂时不可用（503 / 超时一类）——通常是临时故障，可以直接重跑；反复出现再打开这个节点的代码，看它调用的服务。'
+        : '这个节点的代码在运行期抛了错。展开「查看过程」看完整栈，到画布改这个节点的代码。',
+      action: null,
     }
   }
 

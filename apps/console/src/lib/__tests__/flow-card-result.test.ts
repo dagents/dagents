@@ -11,6 +11,8 @@ import {
   hasTriggerInfo,
   nextRunWhen,
   nextRunWhenLabel,
+  awaitingText,
+  normalizeAwaiting,
   normalizeLatestOutput,
   normalizeTriggerInfo,
   scheduleIssueText,
@@ -101,14 +103,38 @@ describe('§1 边界归一', () => {
       at: '2026-12-29T01:00:00.000Z',
     })
     expect(normalizeTriggerInfo({ scheduleLastStatus: 'started' }).scheduleIssue).toBeNull()
-    expect(normalizeTriggerInfo({ scheduleLastStatus: 'skipped_overlap' }).scheduleIssue).toBeNull()
     expect(normalizeTriggerInfo({ scheduleLastStatus: 42 }).scheduleIssue).toBeNull()
+    // 重叠保护跳过也是「这一期没交付」（2026-12-29 产品走查第 1 轮 P3-8）
+    expect(normalizeTriggerInfo({ scheduleLastStatus: 'skipped_overlap' }).scheduleIssue).toEqual({
+      status: 'skipped_overlap',
+      error: null,
+      at: null,
+    })
+    expect(
+      scheduleIssueText({ status: 'skipped_overlap', error: null, at: null }, (k: string) => k)
+        .label,
+    ).toBe('上次跳过 · 上一轮没跑完')
     const t = (k: string) => k
     expect(scheduleIssueText(issue!, t).label).toBe('上次没起来 · 花费已达上限')
     expect(scheduleIssueText({ status: 'failed', error: 'boom', at: null }, t)).toEqual({
       label: '上次起跑失败',
       title: 'boom',
     })
+  })
+
+  it('§1c 等人应答（2026-12-29 产品走查第 1 轮 P1-3）：awaitingCount > 0 才有标签，文案按条数出', () => {
+    const t = (k: string, p?: Record<string, string | number>) =>
+      p ? k.replace('{n}', String(p.n)) : k
+    expect(normalizeAwaiting({})).toBeNull()
+    expect(normalizeAwaiting({ awaitingCount: 0, awaitingRunId: 'r1' })).toBeNull()
+    expect(normalizeAwaiting({ awaitingCount: '2', awaitingRunId: 'r2' })).toEqual({
+      runId: 'r2',
+      count: 2,
+    })
+    // 只有条数、没有 runId（旧网关）：数据归一保留，组件不出标签（没地方去）
+    expect(normalizeAwaiting({ awaitingCount: 1 })).toEqual({ runId: null, count: 1 })
+    expect(awaitingText({ runId: 'r2', count: 2 }, t).label).toBe('2 条运行在等你应答')
+    expect(awaitingText({ runId: 'r2', count: 1 }, t).label).toBe('有运行在等你应答')
   })
 
   it('hasTriggerInfo：没有启用调度也没开 Webhook = 没什么可说的', () => {

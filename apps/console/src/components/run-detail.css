@@ -215,6 +215,15 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 出错节点 + 直达它的检查器（2026-12-29 产品走查第 1 轮 P2-5） */
+.rd-error-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--fg-2);
+}
 .rd-error-hint {
   margin-top: var(--space-2);
   font-size: var(--text-xs);

@@ -404,3 +404,10 @@
   margin: 8px 0 0;
   padding: 6px 10px;
 }
+
+/* 顶栏的「运行现场页」链接（2026-12-29）：借用三级 ghost 按钮的壳，去掉链接下划线 */
+.canvas-header-actions a.canvas-run-page-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+

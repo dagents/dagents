@@ -36,14 +36,15 @@ export interface FlowTriggerInfo {
   nextRunAt: string | null
   webhookEnabled: boolean
   /**
-   * 启用中的调度最近一次「没起来」（起跑失败 / 花费已达上限被跳过）。null = 上次正常。
-   * 挑刺客户第 3 轮：预算超限、起跑失败此前只在画布的定时对话框里可见，首页毫无痕迹。
+   * 启用中的调度最近一次「没起来」（起跑失败 / 花费已达上限被跳过 / 上一轮没完被重叠
+   * 保护跳过）。null = 上次正常。挑刺客户第 3 轮：预算超限、起跑失败此前只在画布的
+   * 定时对话框里可见，首页毫无痕迹。
    */
   scheduleIssue: FlowScheduleIssue | null
 }
 
 export interface FlowScheduleIssue {
-  status: 'failed' | 'skipped_budget'
+  status: 'failed' | 'skipped_budget' | 'skipped_overlap'
   /** 网关记下的原因（可能是中文原文）；没有 = null。 */
   error: string | null
   /** 那次触发的时间（ISO）；没有 = null。 */
@@ -88,8 +89,31 @@ export function normalizeTriggerInfo(raw: unknown): FlowTriggerInfo {
 
 function normalizeScheduleIssue(r: Record<string, unknown>): FlowScheduleIssue | null {
   const status = r.scheduleLastStatus
-  if (status !== 'failed' && status !== 'skipped_budget') return null
+  if (status !== 'failed' && status !== 'skipped_budget' && status !== 'skipped_overlap')
+    return null
   return { status, error: nonEmptyString(r.scheduleLastError), at: isoOrNull(r.scheduleLastRunAt) }
+}
+
+/** 等人应答的运行（2026-12-29 产品走查第 1 轮 P1-3）：最近一条的 id + 条数。 */
+export interface FlowAwaitingInfo {
+  runId: string | null
+  count: number
+}
+
+/** 边界归一：摘要行 → 等待输入。没有 awaiting_input 的运行 → null（卡片不出标签）。 */
+export function normalizeAwaiting(raw: unknown): FlowAwaitingInfo | null {
+  const r = asRecord(raw)
+  const count = Math.max(0, Math.trunc(Number(r.awaitingCount) || 0))
+  if (count === 0) return null
+  return { runId: nonEmptyString(r.awaitingRunId), count }
+}
+
+/** 「等待输入」标签：一句 + 悬停说明。 */
+export function awaitingText(info: FlowAwaitingInfo, t: TFn): { label: string; title: string } {
+  return {
+    label: info.count > 1 ? t('{n} 条运行在等你应答', { n: info.count }) : t('有运行在等你应答'),
+    title: t('流程停在「等待输入」——应答后它会从这里接着跑；不去应答，24 小时后自动结束'),
+  }
 }
 
 /** 「上次没起来」的说法：标签一句 + 悬停说明（预算的那种给本地化人话，起跑失败给网关原文）。 */
@@ -101,6 +125,16 @@ export function scheduleIssueText(
     return {
       label: t('上次没起来 · 花费已达上限'),
       title: t('上一次定时触发被花费上限拦下了，没有起跑；上限在「设置 → 用量与成本」里调整'),
+    }
+  }
+  if (issue.status === 'skipped_overlap') {
+    // 产品经理走查第 1 轮 P3-8：重叠保护跳过 = 这一期没交付，和失败同级的事实——
+    // 此前琥珀标签只认 failed / skipped_budget，首页对它毫无表示
+    return {
+      label: t('上次跳过 · 上一轮没跑完'),
+      title: t(
+        '上一次定时触发时上一轮还没结束（含在等你应答），重叠保护没有起新的一轮；想每期都跑就在定时对话框里关掉重叠保护或拉长间隔',
+      ),
     }
   }
   return { label: t('上次起跑失败'), title: issue.error ?? t('上一次定时触发没能起跑') }

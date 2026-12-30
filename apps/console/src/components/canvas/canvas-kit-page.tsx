@@ -15,6 +15,7 @@
  * 顶栏容器类从 vendor 的 .agentflow-* 改名 .canvas-header-*。
  */
 
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
 import { extractHumanInputPrompts, buildHumanInputsState } from '@/lib/flow-human-inputs'
@@ -31,6 +32,7 @@ import { explainGatewayRejection } from '@/lib/gateway-error-explain'
 import { RunPermissionSummary } from '@/components/canvas/run-permission-summary'
 import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
+import { runPageHref } from '@/lib/runs'
 import { Icon } from '@/components/icon'
 import { pickDirectory, createDirectory, directoryOptionLabel } from '@/lib/directories'
 import { fetchRunNodeSpans, runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
@@ -89,6 +91,8 @@ export interface CanvasKitPageProps {
   firstRunHint?: boolean
   /** ?dialog=schedule|webhook —— 挂载即打开那个触发源对话框（首页卡片「上次没起来」的深链）。 */
   initialDialog?: 'schedule' | 'webhook' | null
+  /** ?node=<id> —— 挂载即打开那个节点的检查器（运行门拒绝 / 失败定位的深链，2026-12-29）。 */
+  initialNodeId?: string | null
 }
 
 /** span 展示工具（formatSpanPayload / spanToDisplay / activity 流 / tokens
@@ -136,8 +140,21 @@ export function CanvasKitPage({
   firstRunHint = false,
     initialDialog = null,
   initialContextMd = null,
+  initialNodeId = null,
 }: CanvasKitPageProps): React.ReactElement {
   const editorRef = useRef<FlowEditorHandle>(null)
+  // ?node= 用过即清（保留 ?run= 等其它参数）：刷新不再重开检查器
+  useEffect(() => {
+    if (!initialNodeId) return
+    try {
+      const url = new URL(window.location.href)
+      if (!url.searchParams.has('node')) return
+      url.searchParams.delete('node')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    } catch {
+      /* 忽略 */
+    }
+  }, [initialNodeId])
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const toast = useToast()
   const { t } = useI18n()
@@ -1130,6 +1147,19 @@ export function CanvasKitPage({
                   : t('运行结果')}
               </button>
             ) : null}
+            {/* 运行现场页（2026-12-29 产品走查第 1 轮 P1-1）：画布 ↔ 现场页此前是单向桥——
+                画布里没有任何指向 /runs/:runId 的链接，读终稿 / 产出清单得绕运行页找行 */}
+            {activeRunId && (latestSpans.length > 0 || runError != null) ? (
+              <Link
+                href={runPageHref(activeRunId)}
+                className="canvas-save-tpl-btn canvas-run-page-link"
+                data-testid="canvas-run-page-link"
+                title={t('打开这次运行的现场页：终稿、产出清单、改动文件都在那里')}
+              >
+                {t('运行现场页')}
+                <Icon name="arrow" className="ic-12" />
+              </Link>
+            ) : null}
             <button
               className="canvas-save-tpl-btn"
               onClick={() => setSaveTplOpen(true)}
@@ -1502,6 +1532,7 @@ export function CanvasKitPage({
         onSaveRequest={() => void handleSave()}
         onLayoutPersist={readOnly ? undefined : persistLayout}
         header={renderHeader}
+        initialOpenNodeId={initialNodeId}
       />
     </div>
   )

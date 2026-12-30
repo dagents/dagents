@@ -31,8 +31,8 @@ export const canvas: Record<string, string> = {
     'Optional JSON Schema: require JSON of this shape only (the output carries a json field; one format-repair retry; streaming disabled)',
   '本节点上下文总预算（字符，0=默认 131072）——常驻不裁，超限截上游输入（对账进 span）':
     'Total context budget for this node in characters (0 = default 131072) — resident content is never trimmed; upstream input is truncated when over (accounted in the span)',
-  'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明（过渡期放行，网关 enforce 后拒绝）':
-    'JSON array of strings (e.g. ["api.github.com"]) — every target domain of the request and its redirects must be listed; empty = undeclared (allowed during the transition, rejected once the gateway enforces)',
+  'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明，起跑会被运行门拒绝':
+    'JSON array of strings (e.g. ["api.github.com"]) — every target domain of the request and its redirects must be listed; empty = undeclared — the run gate will reject the run',
   '逐项并行度（默认 1 = 串行；2-8 各项独立并行，体内嵌套迭代自动回退串行）':
     'Per-item concurrency (default 1 = sequential; 2–8 runs items independently in parallel, nested iteration inside the body falls back to sequential)',
   '可选 JS 表达式（如 $input.approved === true）——每项完成后求值，真值即停止剩余项（「循环直到 X」，仍受上限保护）':
@@ -46,4 +46,13 @@ export const canvas: Record<string, string> = {
   请选择: 'Select…',
   '从广场启用 Agent ↗': 'Enable an agent from the plaza ↗',
   'JSON 无效：{error}': 'Invalid JSON: {error}',
+  // 画布顶栏「运行现场页」链接 / 节点工具条 ✎ 提示 / Webhook 示例地址 / 运行面板高级提示（2026-12-29 产品走查第 1 轮）
+  '打开这次运行的现场页：终稿、产出清单、改动文件都在那里':
+    'Open this run’s page: final output, deliverables and changed files live there',
+  运行现场页: 'Run page',
+  '编辑参数（双击节点同效）': 'Edit parameters (same as double-clicking the node)',
+  '示例地址就是本控制台连接的网关（{origin}）；经反向代理或 Docker 对外暴露时换成实际地址。':
+    'The example uses the gateway this console talks to ({origin}); behind a reverse proxy or a published Docker port, use the real address instead.',
+  '高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出':
+    'Advanced: inside a node, use {{<node id>.output}} to reference an upstream node’s output',
 }

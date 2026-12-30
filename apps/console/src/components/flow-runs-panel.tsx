@@ -33,6 +33,8 @@ import {
   yieldPercent,
   type FlowEconomics,
 } from '@/lib/flow-economics'
+import { runErrorTitle } from '@/lib/run-error-explain'
+import { runCanvasHref, runPageHref } from '@/lib/runs'
 import '@/styles/flow-runs.css'
 
 interface RunRow {
@@ -341,20 +343,36 @@ export function FlowRunsPanel({
                       {t('重跑')}
                     </button>
                   ) : null}
+                  {/* 运行现场页（2026-12-29 产品走查第 1 轮 P1-1：此前只有画布旁观，读结果要绕运行页） */}
                   <Link
-                    href={`/workflows/${r.flowId}/canvas?run=${r.runId}`}
+                    href={runPageHref(r.runId)}
                     className="btn btn-ghost btn-sm flow-runs-watch"
                   >
-                    {t('画布旁观')}
+                    {t('打开')}
                   </Link>
+                  {/* 流程已删的运行没有画布（此前拼出 /workflows/null/canvas?…） */}
+                  {r.flowId ? (
+                    <Link
+                      href={runCanvasHref(r.flowId, r.runId)}
+                      className="btn btn-ghost btn-sm flow-runs-watch"
+                    >
+                      {t('画布旁观')}
+                    </Link>
+                  ) : null}
                 </span>
               </div>
-              {/* 失败摘要：第二行，--text-xs danger */}
-              {r.error ? (
-                <div className="flow-runs-error" title={r.error}>
-                  {r.error.slice(0, 120)}
-                </div>
-              ) : null}
+              {/* 失败摘要：第二行，--text-xs danger——先给人话层的一句结论（lib/run-error-explain），
+                  认不出来才是截断的原文；全文在悬停里 */}
+              {r.error
+                ? (() => {
+                    const explained = runErrorTitle(r.error)
+                    return (
+                      <div className="flow-runs-error" title={r.error}>
+                        {explained ? t(explained.title, explained.params) : r.error.slice(0, 120)}
+                      </div>
+                    )
+                  })()
+                : null}
             </div>
           )
         })

@@ -40,7 +40,7 @@ import { StickyNoteView } from './kit/StickyNoteView'
 import { EMPTY_RUN_STATE, RunStateProvider, type NodeRunStatus, type RunState } from './kit/run-state'
 import { INPUT_HANDLE_ID, type CanvasDocument, type FlowNodeData, type StickyNoteData } from './model/flow-document'
 import { normalizeDocument, serializeDocument } from './model/normalize'
-import { anyNodeCenterVisible } from './model/viewport-fit'
+import { anyNodeCenterVisible, nodeCenter } from './model/viewport-fit'
 import { getSpec, knownNodeTypeLabel, nodeTypeLabel, type NodeSpec } from './registry/node-spec'
 import { useI18n } from '@/i18n'
 import { connectionAllowed } from './kit/connection-rules'
@@ -103,24 +103,27 @@ export interface FlowEditorProps {
   onLayoutPersist?(layout: FlowLayoutPayload): void
   header?(props: HeaderSlotProps): React.ReactNode
   /** 外部受控选中（如画布旁观跳转）暂不需要，选中纯内部态。 */
+  /** ?node=<id> 深链（2026-12-29 产品走查第 1 轮）：运行门拒绝 / 失败定位把人直接送到那个节点的
+   *  检查器——节点就位后开一次；id 不在流程里就什么都不做。 */
+  initialOpenNodeId?: string | null
 }
 
 const nodeTypes = { flowNode: FlowNodeView, stickyNote: StickyNoteView }
 const edgeTypes = { flowEdge: FlowEdgeView }
 
 export const FlowEditor = forwardRef<FlowEditorHandle, FlowEditorProps>(function FlowEditor(
-  { initialFlow, readOnly = false, onSaveRequest, onLayoutPersist, header },
+  { initialFlow, readOnly = false, onSaveRequest, onLayoutPersist, header, initialOpenNodeId = null },
   ref,
 ) {
   return (
     <ReactFlowProvider>
-      <FlowEditorInner ref={ref} initialFlow={initialFlow} readOnly={readOnly} onSaveRequest={onSaveRequest} onLayoutPersist={onLayoutPersist} header={header} />
+      <FlowEditorInner ref={ref} initialFlow={initialFlow} readOnly={readOnly} onSaveRequest={onSaveRequest} onLayoutPersist={onLayoutPersist} header={header} initialOpenNodeId={initialOpenNodeId} />
     </ReactFlowProvider>
   )
 })
 
 const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function FlowEditorInner(
-  { initialFlow, readOnly = false, onSaveRequest, onLayoutPersist, header },
+  { initialFlow, readOnly = false, onSaveRequest, onLayoutPersist, header, initialOpenNodeId = null },
   ref,
 ) {
   const { t } = useI18n()
@@ -138,7 +141,7 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
   /** 检查器目标：双击节点或工具条「编辑」打开（D3 —— 单击只选中，拖动
    * 节点不会反复弹面板）。 */
   const [inspectorId, setInspectorId] = useState<string | null>(null)
-  const { screenToFlowPosition, fitView } = useReactFlow()
+  const { screenToFlowPosition, fitView, setCenter } = useReactFlow()
   const seeded = useRef(false)
 
   // viewport 由 RF onMove 持续写 ref（不触发重渲染）
@@ -726,6 +729,43 @@ const FlowEditorInner = forwardRef<FlowEditorHandle, FlowEditorProps>(function F
     setSelectedId(node.id)
     setInspectorId(node.id)
   }, [])
+
+  // ?node=<id> 深链：节点就位后立刻选中它（高亮），布局稳定后开一次检查器（与双击同一个
+  // 动作）；开过就不再开。检查器不能与选中同一拍开：RF 同步受控 nodes 的选中态时会先报
+  // 一次空选择再报新选择，「取消选中即收起检查器」的规则会把刚开的面板关掉（真机复现）。
+  // 目标不在眼前（保存的视口只看局部 / 桌面视口搬到手机上）→ 同一拍把它挪到视野中间
+  // ——否则面板开了、人却不知道开的是哪个节点。判定与视口自愈同一个纯函数。
+  const openedInitialNodeRef = useRef(false)
+  const centerTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useEffect(() => {
+    const id = initialOpenNodeId
+    if (!id || openedInitialNodeRef.current) return
+    if (!nodes.some((n) => n.id === id)) return
+    openedInitialNodeRef.current = true
+    setNodes((ns) => ns.map((n) => ({ ...n, selected: n.id === id }) as FlowRFNode))
+    // 计时器放 ref：本 effect 的依赖（nodes）在测量期间还会变，重跑时早退，不能顺手把计时清掉
+    centerTimerRef.current = setTimeout(() => {
+      centerTimerRef.current = undefined
+      // 节点还在（没被这几百毫秒里的操作删掉）才开面板
+      if (nodesRef.current.some((n) => n.id === id)) {
+        setSelectedId(id)
+        setInspectorId(id)
+      }
+      const root = bodyRef.current
+      const target = nodesRef.current.find((n) => n.id === id)
+      const vp = viewportRef.current
+      if (!root || !target || !vp) return
+      const { width, height } = root.getBoundingClientRect()
+      if (width === 0 || height === 0) return
+      if (anyNodeCenterVisible(vp, { width, height }, [target])) return
+      const { cx, cy } = nodeCenter(target)
+      setCenter(cx, cy, { zoom: Math.max(vp.zoom > 0 ? vp.zoom : 1, 0.8), duration: 300 })
+    }, VIEWPORT_FIT_SETTLE_MS)
+  }, [initialOpenNodeId, nodes, setNodes, setCenter])
+  // 故意不在卸载时清这个计时器：开发模式 StrictMode 会把 effect 跑两遍（挂载 → 清理 →
+  // 再挂载），清理那一拍会把第一遍上的计时器清掉，而第二遍因 openedRef 早退不再上——
+  // 面板永远开不出来（e2e 走 dev server 时复现）。300ms 后回调只读 ref、调 setter，
+  // 组件真卸载了也是空操作。
 
   const selectedNode = selectedId ? (nodes.find((n) => n.id === selectedId) ?? null) : null
   const inspectorNode = inspectorId ? (nodes.find((n) => n.id === inspectorId) ?? null) : null

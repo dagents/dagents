@@ -7,7 +7,9 @@
  * 工作流跑完（CLI Agent 流程动辄几分钟），期间不跳详情、无进度，用户
  * 感知「点了没反应」（2026-08-29 修复）。现在：点运行先到这里收集输入
  * （作为 `{{$start.input}}` 传入 + 项目目录），提交走 `?async=1` 立即
- * 返回 runId 并跳画布旁观。
+ * 返回 runId 并落运行现场页（2026-12-29：此前跳画布旁观）。打开时顺带拉
+ * 流程详情：HumanInput 待答清单 + 运行前权限摘要（未声明域名的 http 节点
+ * 提交前就看得见，不必等被拒）。
  *
  * PX-F07：运行输入为主视觉在前、目录选择为次级行在后，两控件同宽对齐；
  * 运行按钮墨色 + 按钮内显式 ⌘⏎ kbd 徽标（mono、--prose-code-bg 底）。
@@ -18,6 +20,8 @@ import { DirectorySelect } from '@/components/directory-select'
 import { type Directory } from '@/lib/directories'
 import { extractHumanInputPrompts, buildHumanInputsState, type HumanInputSpec } from '@/lib/flow-human-inputs'
 import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
+import { RunPermissionSummary } from '@/components/canvas/run-permission-summary'
+import { extractFlowPermissions, type FlowPermissionProjection } from '@dagents/workflow'
 import { useI18n } from '@/i18n'
 import '@/styles/dialog.css'
 // flows.css 提供 PX-F07 增强态（.btn-kbd）；类名专属无页面级副作用。
@@ -85,6 +89,9 @@ export function FlowRunDialog({
   // HumanInput 预供答案（2026-09-18）：打开时拉 flow 详情提取待答清单
   const [humanSpecs, setHumanSpecs] = useState<HumanInputSpec[]>([])
   const [humanAnswers, setHumanAnswers] = useState<Record<string, string>>({})
+  /** 运行前权限确认（2026-12-29 产品走查第 1 轮 P1-2）：与执行层同一投影（extractFlowPermissions）——
+   *  画布运行面板早就有这块，首页运行对话框没接：未声明域名清单的 http 节点要等提交后被拒才知道。 */
+  const [permission, setPermission] = useState<FlowPermissionProjection | null>(null)
 
   useEffect(() => {
     if (!flowId) return
@@ -96,6 +103,11 @@ export function FlowRunDialog({
         if (cancelled) return
         if (json.success && json.data?.flow?.flowData) {
           setHumanSpecs(extractHumanInputPrompts(json.data.flow.flowData))
+          try {
+            setPermission(extractFlowPermissions(json.data.flow.flowData))
+          } catch {
+            /* 投影失败不影响运行（网关的运行门仍会把关） */
+          }
         }
       } catch {
         // 提取失败不打扰 —— 没有 answers 时节点失败信息自带指引
@@ -157,8 +169,16 @@ export function FlowRunDialog({
                 </div>
               ) : null}
               {/* 模板变量语法是说给要自己连节点的人听的（2026-12-26 产品走查：此前它就是
-                  占位文字，普通用户面对一个空框和一段引擎语法，不知道该写什么）。 */}
-              <div className="modal-hint">{t('高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出')}</div>
+                  占位文字，普通用户面对一个空框和一段引擎语法，不知道该写什么）。
+                  2026-12-29 产品走查第 1 轮 P3-10：进一步折叠成「高级」——填输入的人
+                  先看到「这是这次运行的输入」，不是引擎语法。 */}
+              <div className="modal-hint">{t('这是这次运行的输入：流程里的第一个节点会收到它')}</div>
+              <details className="run-dialog-advanced">
+                <summary>{t('高级：在输入里引用别的东西')}</summary>
+                <div className="modal-hint">
+                  {t('可用 {{start.input}} 引用运行输入；节点里可用 {{<节点id>.output}} 引用上游节点的产出')}
+                </div>
+              </details>
             </div>
           </div>
           <div className="form-section">
@@ -184,6 +204,7 @@ export function FlowRunDialog({
             answers={humanAnswers}
             onAnswer={(nodeId, value) => setHumanAnswers((prev) => ({ ...prev, [nodeId]: value }))}
           />
+          {permission ? <RunPermissionSummary projection={permission} /> : null}
         </div>
         <div className="modal-foot">
           <button type="button" className="btn btn-secondary" onClick={onCancel}>

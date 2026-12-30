@@ -5,7 +5,7 @@
  * （下次 今天/明天 HH:MM、多个调度、到点、Webhook）；什么都没有时整行不渲染。
  */
 import { describe, it, expect } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { FlowCardResult } from '@/components/flow-card-result'
 import { normalizeLatestOutput, normalizeTriggerInfo } from '@/lib/flow-card-result'
 
@@ -52,6 +52,53 @@ describe('FlowCardResult', () => {
     expect(chip.getAttribute('title')).toContain('Asia/Shanghai')
     expect(chip.classList.contains('is-due')).toBe(false)
     expect(screen.queryByTestId('flow-card-webhook')).toBeNull()
+  })
+
+  it('定时 / Webhook 标签可点：直达画布的对应对话框（2026-12-29 产品走查第 1 轮 P2-6）', () => {
+    const triggers = normalizeTriggerInfo({
+      scheduleCount: 1,
+      scheduleName: '每天早上',
+      scheduleCron: '0 9 * * *',
+      nextRunAt: inThreeHours(),
+      webhookEnabled: true,
+    })
+    render(<FlowCardResult flowId="flow-7" output={null} triggers={triggers} />)
+    const sched = screen.getByTestId('flow-card-next-run')
+    expect(sched.tagName).toBe('A')
+    expect(sched.getAttribute('href')).toBe('/workflows/flow-7/canvas?dialog=schedule')
+    expect(screen.getByTestId('flow-card-webhook').getAttribute('href')).toBe(
+      '/workflows/flow-7/canvas?dialog=webhook',
+    )
+    // 没有 flowId（不该发生）：退回纯标签，不是一个坏链接
+    const bare = render(<FlowCardResult output={null} triggers={triggers} />)
+    expect(within(bare.container).getByTestId('flow-card-next-run').tagName).toBe('SPAN')
+  })
+
+  it('等人应答（2026-12-29 产品走查第 1 轮 P1-3）：强调色标签直达那条运行的现场页；只有条数没 runId 时不出', () => {
+    render(
+      <FlowCardResult
+        flowId="f"
+        output={null}
+        triggers={null}
+        awaiting={{ runId: 'run-w', count: 2 }}
+      />,
+    )
+    const tag = screen.getByTestId('flow-card-awaiting')
+    expect(tag.getAttribute('href')).toBe('/runs/run-w')
+    expect(tag).toHaveTextContent('2 条运行在等你应答')
+    expect(tag.className).toContain('is-awaiting')
+    expect(tag.getAttribute('title')).toContain('应答后')
+    // 旧网关只给条数：没地方去，不出标签（整行也就不渲染）
+    const blind = render(
+      <FlowCardResult
+        flowId="f"
+        output={null}
+        triggers={null}
+        awaiting={{ runId: null, count: 1 }}
+      />,
+    )
+    expect(within(blind.container).queryByTestId('flow-card-awaiting')).toBeNull()
+    expect(within(blind.container).queryByTestId('flow-card-result')).toBeNull()
   })
 
   it('多个调度：标签带上总数；游标已到：改口「等调度器起跑」并提强调色', () => {

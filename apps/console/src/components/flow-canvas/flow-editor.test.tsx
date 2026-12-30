@@ -178,6 +178,32 @@ describe('FlowEditor', () => {
     expect(onSaveRequest).toHaveBeenCalledTimes(1)
   })
 
+  /* ── ?node=<id> 深链（2026-12-29 产品经理走查第 1 轮 P2-5）──
+   * 运行门拒绝 / 失败定位把人直接送到那个节点的检查器：与双击同一个动作。
+   * id 不在流程里（节点早被删了）就什么都不做——不崩、不开空面板。 */
+  it('initialOpenNodeId：节点就位后开一次它的检查器；关掉不会再弹', async () => {
+    render(<FlowEditor initialFlow={generatedFlow} initialOpenNodeId="n2" />)
+    await waitFor(() => expect(document.querySelector('.fc-inspector')).toBeInTheDocument())
+    // 开的是 n2 的面板：Prompt 文本域里是 n2 的提示词
+    const prompt = Array.from(document.querySelectorAll('.fc-inspector textarea')).find(
+      (el) => (el as HTMLTextAreaElement).value === 'hi',
+    )
+    expect(prompt).toBeTruthy()
+    expect(document.querySelector('.fc-node.is-selected')).toBeTruthy()
+    // 关掉 → 不再自动打开（只开一次）
+    document.querySelector('.fc-inspector-close')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await waitFor(() => expect(document.querySelector('.fc-inspector')).toBeNull())
+    await new Promise((r) => setTimeout(r, 50))
+    expect(document.querySelector('.fc-inspector')).toBeNull()
+  })
+
+  it('initialOpenNodeId 指向不存在的节点 → 什么都不开', async () => {
+    render(<FlowEditor initialFlow={generatedFlow} initialOpenNodeId="gone-node" />)
+    await screen.findByText('总结一下')
+    await new Promise((r) => setTimeout(r, 50))
+    expect(document.querySelector('.fc-inspector')).toBeNull()
+  })
+
   /* ── 编辑历史（2026-12-28 挑刺客户评审第 2 轮 #1）──
    *   §1 加节点 → ⌘Z 撤掉 → ⇧⌘Z 回来；撤销回原点时脏标记归零
    *   §2 删节点（连带连线）→ ⌘Z 复活，连线一起回来

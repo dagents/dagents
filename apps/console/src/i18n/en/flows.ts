@@ -342,8 +342,8 @@ export const flows: Record<string, string> = {
     '$exec calls pass only if within the whitelist — decided at run time',
   'URL 含变量——运行时守卫裁决': 'URL contains variables — decided by the run-time guard',
   'URL 域名不在清单中——运行时将拒绝': 'URL hostname is not on the list — rejected at run time',
-  '{n} 个 HTTP 节点未声明域名清单——当前过渡期放行，网关 enforce 后将拒绝运行':
-    '{n} HTTP node(s) have no allowedDomains — allowed during the transition period, rejected once the gateway enforces',
+  '{n} 个 HTTP 节点未声明域名清单——起跑会被运行门拒绝；在节点里声明允许访问的域名':
+    '{n} HTTP node(s) have no allowedDomains — the run gate will reject this run; declare the allowed domains on the node',
   '节点 {id} 的声明非法：{reason}': 'Node {id} has an invalid declaration: {reason}',
   '子流程内的声明以子流程画布为准':
     'Declarations inside a subflow are governed by that subflow’s own canvas',
@@ -410,4 +410,14 @@ export const flows: Record<string, string> = {
 
   // ── 结果面板成本（案例盈利轮） ──
   '本次新增成本（不含复用的缓存节点）': 'Cost incurred by this run (excludes reused cached nodes)',
+  // 首页：运行门拒绝横幅 / 卡片「等你应答」与「上次跳过」标签（2026-12-29 产品走查第 1 轮）
+  '去画布修': 'Fix on canvas',
+  '要改的节点：{nodes}': 'Nodes to fix: {nodes}',
+  '{n} 条运行在等你应答': '{n} runs are waiting for your answer',
+  '有运行在等你应答': 'A run is waiting for your answer',
+  '流程停在「等待输入」——应答后它会从这里接着跑；不去应答，24 小时后自动结束':
+    'The workflow is paused on “waiting for input” — it continues from here once you answer; without an answer it ends automatically after 24 hours',
+  '上次跳过 · 上一轮没跑完': 'Last fire skipped · previous run still going',
+  '上一次定时触发时上一轮还没结束（含在等你应答），重叠保护没有起新的一轮；想每期都跑就在定时对话框里关掉重叠保护或拉长间隔':
+    'When the last scheduled fire came, the previous run had not finished yet (possibly waiting for your input), so overlap protection did not start a new one; to fire every time, turn overlap protection off or widen the interval in the schedule dialog',
 }

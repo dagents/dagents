@@ -124,6 +124,11 @@ export const common: Record<string, string> = {
   '已从断点继续 —— 跳过 {n} 个已完成节点': 'Resumed from checkpoint — skipped {n} completed nodes',
   '流程已修改，旧断点失效 —— 已改为全新运行': 'Workflow topology changed, the old checkpoint is stale — starting a fresh run instead',
   '输入答案后继续': 'Type an answer to continue',
+  '这是这次运行的输入：流程里的第一个节点会收到它':
+    'This is the input for this run — the first node of the workflow receives it',
+  '高级：在输入里引用别的东西': 'Advanced: reference other things in the input',
+  '可用 {{start.input}} 引用运行输入；节点里可用 {{<节点id>.output}} 引用上游节点的产出':
+    'Use {{start.input}} to reference the run input; inside nodes use {{<node id>.output}} to reference an upstream node’s output',
   '继续运行': 'Continue run',
   '提交答案失败': 'Failed to submit answer',
   '⏸ 待输入': '⏸ Awaiting input',

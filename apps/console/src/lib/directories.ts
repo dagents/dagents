@@ -23,8 +23,10 @@ export function directoryOptionLabel(d: { path: string; name?: string | null }):
 
 
 export async function fetchDirectories(signal?: AbortSignal): Promise<Directory[]> {
-  const data = await apiFetch<{ items: Directory[] }>('/api/directories', { signal }, 'directory list')
-  return data.items
+  const data = await apiFetch<{ items: Directory[] } | null>('/api/directories', { signal }, 'directory list')
+  // 形状不对当空清单：首页在 effect 里 setRunDirectories(dirs)，undefined 会让整页在
+  // 下一次渲染时抛错（产品走查第 1 轮补测时撞见）——目录拉不到不该拖垮工作流列表。
+  return Array.isArray(data?.items) ? data.items : []
 }
 
 /** 选择框调用的结果：两种「没拿到路径」要分开——取消是用户的本意，不可用得给别的路。 */

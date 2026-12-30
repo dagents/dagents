@@ -137,3 +137,18 @@
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+/* 运行对话框的「高级」折叠（flow-run-dialog，2026-12-29 产品走查第 1 轮 P3-10）：
+   填输入的人先看到「这是这次运行的输入」，引擎语法收进折叠 */
+.run-dialog-advanced {
+  font-size: var(--text-xs);
+  color: var(--meta);
+}
+.run-dialog-advanced > summary {
+  cursor: pointer;
+  user-select: none;
+}
+.run-dialog-advanced[open] > summary {
+  margin-bottom: var(--space-1);
+}
+

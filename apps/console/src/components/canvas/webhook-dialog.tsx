@@ -11,8 +11,10 @@
  * 显眼、带「只显示一次」警示与复制按钮；GET 永远拿不回旧 token，忘了只能重新
  * 生成（旧地址立即失效）。
  *
- * console 不知道网关的对外地址：只展示 `path`，curl 示例以本机默认地址
- * `http://127.0.0.1:8080` 作占位并明示「替换成你的网关地址」，不臆造 origin。
+ * curl 示例的地址（2026-12-29 产品经理走查第 1 轮 P2-7）：此前写死 `http://127.0.0.1:8080`——
+ * 桌面版端口让位 / 多开一份网关时复制出去的就是错地址。现在先问 BFF「本控制台连的网关
+ * 在环回的哪个端口」（lib/gateway-info，只认环回、不暴露内部拓扑），拿到就用真地址；网关在
+ * 别处（Docker 内部主机名 / 远程）才退回占位地址并明示「替换成你的网关地址」。
  */
 
 import { useCallback, useEffect, useState } from 'react'
@@ -22,6 +24,7 @@ import { useDirectories } from '@/components/use-directories'
 import { DirectorySelect } from '@/components/directory-select'
 import { useI18n } from '@/i18n'
 import { timeAgo, timeTitle } from '@/lib/format'
+import { fetchGatewayOrigin } from '@/lib/gateway-info'
 import {
   buildWebhookCurl,
   DEFAULT_GATEWAY_ORIGIN_HINT,
@@ -197,10 +200,21 @@ function WebhookDialogBody({
   const configured = webhook != null
   const enabled = webhook?.enabled === true
   const dirDirty = configured && dirId !== (webhook?.directoryId ?? '')
-  const curl = minted ? buildWebhookCurl(minted.path) : ''
+  // 示例地址：本控制台连接的网关（环回）的真端口；拿不到 → 本机默认占位（P2-7）
+  const [gatewayOrigin, setGatewayOrigin] = useState<string | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    void fetchGatewayOrigin(controller.signal).then((o) => {
+      if (!controller.signal.aborted && o) setGatewayOrigin(o)
+    })
+    return () => controller.abort()
+  }, [])
+  const curlOrigin = gatewayOrigin ?? DEFAULT_GATEWAY_ORIGIN_HINT
+  const curl = minted ? buildWebhookCurl(minted.path, curlOrigin) : ''
   // 已配置但未揭示（重开对话框）：地址里没有 token，示例用占位符——调用约定
   // （幂等 / 限流 / 请求体映射）不该只在「创建那一刻」的面板里出现（挑刺客户第 3 轮）
-  const curlTemplate = configured && !minted ? buildWebhookCurl('/api/v1/hooks/<token>') : ''
+  const curlTemplate =
+    configured && !minted ? buildWebhookCurl('/api/v1/hooks/<token>', curlOrigin) : ''
   const stateLabel =
     webhook === undefined
       ? t('加载中…')
@@ -307,10 +321,17 @@ function WebhookDialogBody({
                 <code className="wh-path" data-testid="webhook-path">
                   {minted.path}
                 </code>
-                <div className="wh-hint">
-                  {t('地址相对于网关（本机默认 {origin}）—— 替换成你的网关地址即可。', {
-                    origin: DEFAULT_GATEWAY_ORIGIN_HINT,
-                  })}
+                <div className="wh-hint" data-testid="webhook-origin-hint">
+                  {gatewayOrigin
+                    ? t(
+                        '示例地址就是本控制台连接的网关（{origin}）；经反向代理或 Docker 对外暴露时换成实际地址。',
+                        {
+                          origin: gatewayOrigin,
+                        },
+                      )
+                    : t('地址相对于网关（本机默认 {origin}）—— 替换成你的网关地址即可。', {
+                        origin: DEFAULT_GATEWAY_ORIGIN_HINT,
+                      })}
                 </div>
                 <pre className="wh-curl">
                   <code data-testid="webhook-curl">{curl}</code>

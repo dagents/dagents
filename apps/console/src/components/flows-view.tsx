@@ -42,7 +42,8 @@
  * `.status` / `.chip` / `.btn` primitives + the detail-page canvas/inspector.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
@@ -61,8 +62,10 @@ import { SkeletonList } from '@/components/skeleton'
 import { useToast } from '@/components/toast'
 import { fetchDirectories, type Directory } from '@/lib/directories'
 import {
+  normalizeAwaiting,
   normalizeLatestOutput,
   normalizeTriggerInfo,
+  type FlowAwaitingInfo,
   type FlowLatestOutput,
   type FlowTriggerInfo,
 } from '@/lib/flow-card-result'
@@ -78,7 +81,8 @@ import { truncateMiddle } from '@/lib/format'
 import { usePolling } from '@/lib/use-polling'
 import { useRunActivity } from '@/lib/use-run-activity'
 import { useI18n } from '@/i18n'
-import { runStatusBadge } from '@/lib/runs'
+import { runPageHref, runStatusBadge } from '@/lib/runs'
+import { explainRunGateRejection, type RunGateRejection } from '@/lib/run-gate-rejection'
 import '@/styles/flows.css'
 
 /** FR-04：批量 summary 端点的每-flow 摘要（gateway POST /api/v1/runs/summary）。 */
@@ -93,6 +97,8 @@ interface RunSummary {
   /** 上次产出与触发源（2026-12-26 首页以结果为中心）；字段缺席 / 为空 = null。 */
   latestOutput?: FlowLatestOutput | null
   triggers?: FlowTriggerInfo
+  /** 等人应答的运行（2026-12-29 产品走查第 1 轮 P1-3）；没有 = null。 */
+  awaiting?: FlowAwaitingInfo | null
 }
 
 /** A single row in the gateway's `/api/v1/workflows` list response. */
@@ -164,6 +170,9 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   const [query, setQuery] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const [listError, setListError] = useState<string | null>(null)
+  /** 起跑被运行门拒绝（2026-12-29 产品走查第 1 轮 P1-2）：是什么 + 怎么修 + 直达要改的节点。
+   *  此前与清单加载失败共用一条 listError，网关信封里的 hint / nodes 被丢掉。 */
+  const [runRejection, setRunRejection] = useState<RunGateRejection | null>(null)
   const [loadingList, setLoadingList] = useState(true)
   const [createOpen, setCreateOpen] = useState(false)
   const [templateOpen, setTemplateOpen] = useState(false)
@@ -192,6 +201,10 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   } | null>(null)
   const [runDirectories, setRunDirectories] = useState<Directory[]>([])
   const [runDirId, setRunDirId] = useState('')
+  /** 运行对话框拉详情时顺手记「节点 id → 画布上的名字」：被运行门拒绝时横幅里的
+   *  「要改的节点」说人话（产品走查第 1 轮 P1-2）。放 ref：runFlow 提交时对话框已关、
+   *  state 已清，闭包里要拿得到。 */
+  const runDialogLabelsRef = useRef<Record<string, string>>({})
   /** 运行目录的记忆键——与画布运行面板 / 一句话生成共用（同一个「运行目录」，设一次处处生效）。 */
   const rememberRunDir = useCallback((id: string): void => {
     setRunDirId(id)
@@ -227,11 +240,22 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         } | null
         const raw = json?.data?.flow?.flowData
         const fd = (typeof raw === 'string' ? JSON.parse(raw) : raw) as
-          | { nodes?: { name?: string; data?: { name?: string; inputHint?: string; inputExample?: string } }[] }
+          | {
+              nodes?: {
+                id?: string
+                name?: string
+                data?: { label?: unknown; name?: string; inputHint?: string; inputExample?: string }
+              }[]
+            }
           | undefined
         const start = fd?.nodes?.find((n) => (n.data?.name ?? n.name) === 'startAgentflow')
         hint = start?.data?.inputHint
         example = start?.data?.inputExample
+        const labels: Record<string, string> = {}
+        for (const n of fd?.nodes ?? []) {
+          if (n.id && typeof n.data?.label === 'string' && n.data.label.trim()) labels[n.id] = n.data.label
+        }
+        runDialogLabelsRef.current = labels
       } catch {
         // 详情拉取失败不阻塞运行 —— placeholder 回落引擎术语
       }
@@ -247,15 +271,14 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
   }, [runDialogFlow])
 
   /** Run a flow by POSTing to the gateway's /:id/run endpoint, then jump to
-   *  the canvas watch view (`?run=`) so the user sees live progress. 异步模式
-   *  （?async=1）：网关先落一行 running、后台执行、**立即**返回 runId ——
-   *  同步等待会把 HTTP 响应压到整个流程跑完（CLI Agent 动辄几分钟），
-   *  期间页面无跳转无进度，用户感知「点了没反应」。落点是画布旁观
-   *  （2026-08-30：详情页退役）——在流程卡片上点「运行」的人正在搭流程，要看
-   *  节点与连线；要结果不要流程图的人走「一句话生成」，落到运行现场页
-   *  `/runs/:runId`（generate-flow-dialog，2026-12-26）。输入作为
-   *  `{{$start.input}}` 传入；directoryId 决定 CLI Agent 的工作目录。
-   *  Failures land in the top banner. */
+   *  the run page (`/runs/:runId`). 异步模式（?async=1）：网关先落一行 running、
+   *  后台执行、**立即**返回 runId —— 同步等待会把 HTTP 响应压到整个流程跑完
+   *  （CLI Agent 动辄几分钟），期间页面无跳转无进度，用户感知「点了没反应」。
+   *  落点是运行现场页（2026-12-29 产品走查第 1 轮 P1-1：此前落画布旁观——
+   *  「在卡片上点运行的人在搭流程」是 2026-08-30 的定位，画布已退为「查看是
+   *  怎么做的」，现场页页头就有这条链接；要看节点的人多点一下，要结果的人
+   *  少走三步）。输入作为 `{{$start.input}}` 传入；directoryId 决定 CLI Agent
+   *  的工作目录。被运行门拒绝落进顶部的拒绝横幅（修法 + 直达节点）。 */
   const runFlow = useCallback(async (
     flowId: string,
     input: string,
@@ -279,22 +302,44 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         success?: boolean
         data?: { runId?: string }
         error?: string
+        code?: string
+        hint?: string
+        nodes?: string[]
+        errors?: unknown
       } | null
       if (!res.ok || !json?.success) {
-        setListError(json?.error ?? t('运行失败（HTTP {status}）', { status: res.status }))
+        // 整份信封留着：节点、修法、直达画布的链接（lib/run-gate-rejection）
+        setRunRejection(
+          explainRunGateRejection({
+            flowId,
+            status: res.status,
+            body: json,
+            // 运行对话框拉过流程详情：节点 id 换成画布上的名字（没拉到就退回 id）
+            nodeLabel: (id: string) => runDialogLabelsRef.current[id] ?? id,
+            t,
+          }),
+        )
         return
       }
       const runId = json.data?.runId ?? res.headers.get('x-run-id')
       if (runId) {
         setRunsTick((n) => n + 1)
-        // 画布旁观接管：徽章/连线/live tail（原详情页已退役）
-        router.push(`/workflows/${flowId}/canvas?run=${runId}`)
+        // 落运行现场页（runPageHref 单源）；想看过程的人点页头「查看是怎么做的」
+        router.push(runPageHref(runId))
       } else {
         // Success but no run id — don't leave the user at a dead end.
         toast.warning(t('运行已提交，但未能获取运行 ID'))
       }
     } catch (err) {
-      setListError(err instanceof Error ? err.message : String(err))
+      setRunRejection({
+        text: err instanceof Error && err.message ? err.message : t('运行失败'),
+        hint: null,
+        details: [],
+        nodes: [],
+        nodeText: null,
+        canvasHref: null,
+        technical: null,
+      })
     } finally {
       setRunningId(null)
     }
@@ -432,6 +477,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                 ...(economics ? { economics } : {}),
                 latestOutput: normalizeLatestOutput(s),
                 triggers: normalizeTriggerInfo(s),
+                awaiting: normalizeAwaiting(s),
               },
             ]
           }),
@@ -520,6 +566,44 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
 
         {/* Error banner — transient failures (e.g. a run that failed) surface
             here WITHOUT blanking the list below. */}
+        {/* 运行门拒绝（2026-12-29）：是什么 + 修法 + 要改的节点 + 「去画布修」直达那个节点 */}
+        {runRejection ? (
+          <div className="flow-run-reject" role="alert" data-testid="run-gate-rejection">
+            <div className="flow-run-reject-body">
+              <span className="flow-run-reject-text">{runRejection.text}</span>
+              {runRejection.hint ? <span className="flow-run-reject-line">{runRejection.hint}</span> : null}
+              {runRejection.nodeText ? (
+                <span className="flow-run-reject-line">{runRejection.nodeText}</span>
+              ) : null}
+              {runRejection.details.map((d, i) => (
+                <span key={`${i}-${d}`} className="flow-run-reject-line">
+                  {d}
+                </span>
+              ))}
+              {runRejection.technical ? (
+                <span className="flow-run-reject-line muted">{runRejection.technical}</span>
+              ) : null}
+            </div>
+            {runRejection.canvasHref ? (
+              <Link
+                href={runRejection.canvasHref}
+                className="btn btn-secondary btn-sm"
+                onClick={() => setRunRejection(null)}
+              >
+                {t('去画布修')}
+              </Link>
+            ) : null}
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              aria-label={t('关闭')}
+              onClick={() => setRunRejection(null)}
+            >
+              <Icon name="close" className="ic-12" />
+            </button>
+          </div>
+        ) : null}
+
         {listError && flows.length > 0 ? (
           <div
             className="agents-error"
@@ -761,6 +845,7 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                     flowId={f.id}
                     output={runSummaries[f.id]?.latestOutput ?? null}
                     triggers={runSummaries[f.id]?.triggers ?? null}
+                    awaiting={runSummaries[f.id]?.awaiting ?? null}
                   />
                   {deletingFlowId === f.id ? (
                     <div
@@ -852,8 +937,8 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
         }}
       />
 
-      {/* 运行输入对话框（对齐画布运行面板）：提交即关（画布同款），POST
-       * 失败落在顶部 banner —— 详情页接管进度轮询。 */}
+      {/* 运行输入对话框（对齐画布运行面板）：提交即关（画布同款），起跑成功落运行
+       * 现场页（进度 / 结果在那边）；被运行门拒绝落顶部横幅（修法 + 直达节点）。 */}
       {runDialogFlow ? (
         <FlowRunDialog
           flowName={runDialogFlow.name}
