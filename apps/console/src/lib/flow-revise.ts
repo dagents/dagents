@@ -32,17 +32,22 @@ export class ReviseError extends ApiError {
   readonly reason: string
   /** 结构校验的错误清单（只有 validation 有）。 */
   readonly validationErrors: string[]
+  /** 网关信封的 stage 原样（llm / validation / too_large）——与一句话生成同一套词表，
+   *  失败人话层（lib/generate-failure-explain）按它分叉；网关没给则 undefined。 */
+  readonly stage?: string
   constructor(
     kind: ReviseErrorKind,
     reason: string,
     status: number,
     validationErrors: string[] = [],
+    stage?: string,
   ) {
     super(`flow revise failed (${status}): ${reason}`, status)
     this.name = 'ReviseError'
     this.kind = kind
     this.reason = reason
     this.validationErrors = validationErrors
+    this.stage = stage
   }
 }
 
@@ -88,7 +93,13 @@ export async function reviseFlow(
           : res.status === 502
             ? 'engine'
             : 'gateway'
-    throw new ReviseError(kind, reason, res.status, body?.validationErrors ?? [])
+    throw new ReviseError(
+      kind,
+      reason,
+      res.status,
+      body?.validationErrors ?? [],
+      typeof body?.stage === 'string' ? body.stage : undefined,
+    )
   }
   return {
     status: body.data.status === 'unchanged' ? 'unchanged' : 'revised',

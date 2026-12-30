@@ -20,8 +20,16 @@ import type { FlowData } from '@dagents/workflow'
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
-function errorResponse(status: number, message: string): Response {
-  return NextResponse.json({ success: false, error: message, message }, { status })
+/** 失败信封：`stage` / `validationErrors` 原样带上——对话框的人话层
+ *  （lib/generate-failure-explain）按 stage 分叉；此前这一跳把它们丢了，
+ *  「模型根本没被调用」的提示与「去设置」在真机上从未出现（2026-12-31 产品经理
+ *  走查第 3 轮 P1：单测直接喂带 stage 的 body，链路断在 BFF）。 */
+function errorResponse(
+  status: number,
+  message: string,
+  extra: { stage?: string; validationErrors?: string[] } = {},
+): Response {
+  return NextResponse.json({ success: false, error: message, message, ...extra }, { status })
 }
 
 export async function POST(req: NextRequest): Promise<Response> {
@@ -55,16 +63,27 @@ export async function POST(req: NextRequest): Promise<Response> {
   if (!upstream.ok) {
     const detail = (await upstream
       .json()
-      .catch(() => undefined)) as { error?: string; validationErrors?: string[] } | undefined
+      .catch(() => undefined)) as {
+      error?: string
+      stage?: string
+      validationErrors?: string[]
+    } | undefined
+    const stage = typeof detail?.stage === 'string' ? detail.stage : undefined
     if (upstream.status === 422) {
-      const errs = (detail?.validationErrors ?? []).join('；')
+      const errs = Array.isArray(detail?.validationErrors)
+        ? detail.validationErrors.filter((e): e is string => typeof e === 'string')
+        : []
       return errorResponse(
         422,
-        `生成的流程未通过校验（已自动修复一轮）${errs ? `：${errs}` : ''}，请换个描述重试`,
+        `生成的流程未通过校验（已自动修复一轮）${errs.length ? `：${errs.join('；')}` : ''}，请换个描述重试`,
+        // 旧网关的 422 可能不带 stage：校验失败的事实由状态码给出
+        { stage: stage ?? 'validation', validationErrors: errs },
       )
     }
-    if (upstream.status === 400) return errorResponse(400, detail?.error ?? '请求无效，请重试')
-    return errorResponse(502, detail?.error ?? '生成失败，请稍后重试')
+    if (upstream.status === 400) {
+      return errorResponse(400, detail?.error ?? '请求无效，请重试', stage ? { stage } : {})
+    }
+    return errorResponse(502, detail?.error ?? '生成失败，请稍后重试', stage ? { stage } : {})
   }
 
   const json = (await upstream.json()) as {

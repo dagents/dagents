@@ -9,7 +9,7 @@
  * 记录每次调用，钉住请求形态；`next/navigation` 的 router 与 toast 打桩捕获。
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 
 const pushMock = vi.fn()
@@ -182,6 +182,88 @@ describe('GenerateFlowDialog（说需求 → 直接出结果）', () => {
     expect(createCalls()).toHaveLength(1)
     expect(runCalls()).toHaveLength(0)
     expect(toastSpy.warning).not.toHaveBeenCalled()
+  })
+
+  /** 就绪状态的两个来源（/api/cli-runtimes + /api/llm-providers）叠在套件桩上；
+   *  返回「两路都打过了」的计数（「沉默」要等探测凑齐才能断言）。 */
+  function stubReadiness(ready: boolean): { fetched: () => number } {
+    const base = globalThis.fetch
+    let n = 0
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/cli-runtimes') {
+        n++
+        return json(200, {
+          success: true,
+          data: {
+            deployment: 'native',
+            runtimes: [{ kind: 'claude', available: ready, path: null }],
+          },
+        })
+      }
+      if (url === '/api/llm-providers') {
+        n++
+        return json(200, { success: true, data: { providers: [] } })
+      }
+      return base(input, init)
+    }) as typeof globalThis.fetch
+    return { fetched: () => n }
+  }
+
+  // ── 产品经理走查第 3 轮 P1：人话层要在真链路上送达 ──
+
+  it('打开时 CLI 与 Provider 皆无 → 提交前就预警 +「去设置」落 CLI 运行时页；不拦提交', async () => {
+    stubReadiness(false)
+    render(<GenerateFlowDialog open onClose={onClose} onCreated={onCreated} />)
+    const warn = await screen.findByTestId('genflow-readiness')
+    expect(warn).toHaveTextContent('现在生成一定失败')
+    expect(within(warn).getByRole('link', { name: '去设置' })).toHaveAttribute(
+      'href',
+      '/settings?tab=runtimes',
+    )
+    expect(pushMock).not.toHaveBeenCalled()
+  })
+
+  it('有模型（CLI 或 Provider 任一就绪）→ 不出预警（沉默即健康）', async () => {
+    const readiness = stubReadiness(true)
+    render(<GenerateFlowDialog open onClose={onClose} onCreated={onCreated} />)
+    await screen.findByTestId('genflow-directory')
+    // 两路探测都回来之后仍然没有预警，才算「沉默」
+    await waitFor(() => expect(readiness.fetched()).toBeGreaterThanOrEqual(2))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByTestId('genflow-readiness')).toBeNull()
+  })
+
+  it('生成失败信封带 stage: llm 且本机没有模型 → 人话「模型根本没被调用」+「去设置」；Docker 落 Provider 页', async () => {
+    stubReadiness(false)
+    generatorReply = {
+      status: 502,
+      body: {
+        success: false,
+        error: '工作流生成失败: Error: CLI 生成失败：claude spawn failed: spawn claude ENOENT',
+        stage: 'llm',
+      },
+    }
+    await typeAndSubmit('生成并运行')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('claude spawn failed')
+    expect(alert).toHaveTextContent('模型根本没被调用')
+    expect(within(alert).getByRole('link', { name: '去设置' })).toHaveAttribute(
+      'href',
+      '/settings?tab=runtimes',
+    )
+    expect(createCalls()).toHaveLength(0)
+  })
+
+  it('生成失败信封带 stage: validation → 「把需求说具体」，没有去处按钮', async () => {
+    generatorReply = {
+      status: 422,
+      body: { success: false, error: '生成的流程未通过校验：存在环', stage: 'validation' },
+    }
+    await typeAndSubmit('生成并运行')
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('试试把需求说具体一点')
+    expect(within(alert).queryByRole('link')).toBeNull()
   })
 
   it('生成失败：留在对话框里显示原因——不建流程、不起跑、不跳转', async () => {

@@ -53,6 +53,7 @@ import {
   type FlowTemplateGalleryEntry,
 } from '@/components/flow-template-gallery'
 import { GenerateFlowDialog } from '@/components/generate-flow-dialog'
+import { takeTemplateResume } from '@/lib/template-resume'
 import { FlowsEmptyHero } from '@/components/flows-empty-hero'
 import { FlowRunDialog } from '@/components/flow-run-dialog'
 import { FirstRunReadiness } from '@/components/first-run-readiness'
@@ -185,6 +186,12 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
     setTemplateEntry(entry)
     setTemplateOpen(true)
   }, [])
+  // 从模板确认框去设置、配完回来（2026-12-31 产品经理走查第 3 轮 P3-8）：直接重开那张
+  // 模板的确认框，不必重新找回——读一次即清，之后每次进首页照常
+  useEffect(() => {
+    const resume = takeTemplateResume()
+    if (resume) openTemplates({ initialTemplateId: resume.templateId })
+  }, [openTemplates])
   const [generateOpen, setGenerateOpen] = useState(false)
   const [runningId, setRunningId] = useState<string | null>(null)
   // 运行输入对话框（对齐画布运行面板）：点「运行」先收集输入 + 项目目录，
@@ -584,8 +591,13 @@ export function FlowsView({ home = false }: { home?: boolean }): React.ReactElem
                   {d}
                 </span>
               ))}
+              {/* 网关原文折进「技术细节」（2026-12-31 产品经理走查第 3 轮 P3-7）：此前当第二行
+                  平铺——预算 402 时同一句话连出两遍、日期格式还一处带年一处不带 */}
               {runRejection.technical ? (
-                <span className="flow-run-reject-line muted">{runRejection.technical}</span>
+                <details className="flow-run-reject-tech">
+                  <summary>{t('技术细节')}</summary>
+                  <span className="flow-run-reject-line">{runRejection.technical}</span>
+                </details>
               ) : null}
             </div>
             {runRejection.canvasHref ? (

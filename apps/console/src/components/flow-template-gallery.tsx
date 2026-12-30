@@ -19,6 +19,7 @@ import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
 import { useModelReadiness } from '@/lib/use-model-readiness'
+import { rememberTemplateResume } from '@/lib/template-resume'
 import {
   FLOW_TEMPLATE_CATEGORIES,
   type FlowTemplateCategory,
@@ -402,7 +403,19 @@ export function FlowTemplateGallery({
                     : t(
                         '本机还没有可用的模型服务：绑定的人格与降级的 LLM 节点都跑不起来——先配一个 LLM Provider（或装好 CLI）。',
                       )}{' '}
-                  <a href="/settings?tab=keys">{t('去设置')}</a>
+                  {/* 去设置时记住「刚才是哪张」：回首页自动重开这张的确认框（lib/template-resume） */}
+                  <a
+                    href="/settings?tab=keys"
+                    data-testid="ftpl-go-settings"
+                    onClick={() =>
+                      rememberTemplateResume(
+                        confirmTpl.id,
+                        localizeTemplate(confirmTpl, locale).name,
+                      )
+                    }
+                  >
+                    {t('去设置')}
+                  </a>
                 </div>
               ) : null}
               {(confirmTpl.params?.length ?? confirmTpl.paramNames?.length ?? 0) > 0 && (

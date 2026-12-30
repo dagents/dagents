@@ -36,6 +36,7 @@ import { runPageHref } from '@/lib/runs'
 import { Icon } from '@/components/icon'
 import { pickDirectory, createDirectory, directoryOptionLabel } from '@/lib/directories'
 import { fetchRunNodeSpans, runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
+import { trialStoppedAtInputNode } from '@/lib/trial-stopped-at-input'
 import { formatDuration } from '@/lib/format'
 import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
 import type { DeliverableItem } from '@dagents/contracts'
@@ -286,6 +287,10 @@ export function CanvasKitPage({
   // undefined（旧网关）按支持处理，发送失败时由回执兜底。
   const [inputSupported, setInputSupported] = useState(true)
   const [latestSpans, setLatestSpans] = useState<RunNodeSpan[]>([])
+  /** 试运行停在 HumanInput（网关把这类试运行收敛为 stopped、挂起节点 span 标 stopped，
+   *  2026-12-31 产品经理走查第 3 轮 P2-3）：面板只显示「已停止」，试运行标记条补一句
+   *  为什么停、接下来怎么试。 */
+  const trialStoppedAtInput = trialStoppedAtInputNode(latestSpans, runState, trialActive)
   // 产出清单（R6 渐进产物，2026-10-07）：node-spans 信封里的服务端投影
   //（journal 主路 + 继承标注）——null = 字段缺席（旧网关/读失败），聚合区
   // 整体不渲染；与 spans 同节拍随 fetchSpans 更新。
@@ -1441,6 +1446,16 @@ export function CanvasKitPage({
           {trialActive ? (
             <div className="canvas-trial-banner" role="status">
               ⚡ {t('试运行进行中 / 已收尾——本次运行不写入正式历史与用量账单')}
+              {/* 停在等待输入（2026-12-31 产品经理走查第 3 轮 P2-3）：试运行不能应答，
+                  网关把它收尾为「已停止」——这里说清为什么停、接下来怎么试 */}
+              {trialStoppedAtInput ? (
+                <div className="canvas-trial-stopped-note" data-testid="trial-stopped-at-input">
+                  {t(
+                    '试运行停在「等待输入」节点「{node}」：试运行不支持应答——再试时在对话框里给它预供答案；要边跑边答请用正式运行。',
+                    { node: trialStoppedAtInput },
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -1493,6 +1508,7 @@ export function CanvasKitPage({
       handleRun,
       trial,
       trialActive,
+      trialStoppedAtInput,
       t,
       runPanelOpen,
       openRunPanel,

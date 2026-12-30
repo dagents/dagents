@@ -201,6 +201,11 @@ describe('FlowsView 起跑（落点 / 被拒 / 预检）', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: /开始运行/ }))
     const banner = await screen.findByTestId('run-gate-rejection')
     expect(banner.textContent).toContain('已达今日花费上限（上限 $0.00，已花 $0.00）')
+    // 网关原文折进「技术细节」（产品经理走查第 3 轮 P3-7）：不再与人话并排成两句
+    const tech = banner.querySelector('details.flow-run-reject-tech') as HTMLDetailsElement | null
+    expect(tech).not.toBeNull()
+    expect(tech!.open).toBe(false)
+    expect(tech!.querySelector('summary')).toHaveTextContent('技术细节')
     expect(banner.textContent).toContain('设置 → 用量与成本')
     expect(within(banner).queryByRole('link', { name: '去画布修' })).toBeNull()
     expect(pushMock).not.toHaveBeenCalled()

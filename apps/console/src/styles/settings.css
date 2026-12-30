@@ -229,3 +229,8 @@
 .settings-runtimes .col-proto { width: 14%; }
 .col-status { width: 12%; }
 .col-actions { text-align: right; }
+/* 未安装 CLI 的就地安装入口（2026-12-31 产品经理走查第 3 轮 P3-5）：命令 + 复制 + 指南
+   一行放下；窄屏折行时命令自己占一行（code 允许横向滚动，不撑破表格） */
+.settings-install { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.settings-install code { padding: 2px 6px; border-radius: var(--radius-sm); background: var(--surface-sunk); max-width: 100%; overflow-x: auto; white-space: nowrap; }
+.settings-install a { font-size: var(--text-xs); white-space: nowrap; }

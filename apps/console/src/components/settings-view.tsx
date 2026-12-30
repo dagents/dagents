@@ -29,8 +29,12 @@ import { UsageTab } from '@/components/usage-tab'
 import { DirectoriesTab } from '@/components/directories-tab'
 import { ThemeSettingControl } from '@/components/theme-toggle'
 import { LocaleSettingControl } from '@/components/locale-toggle'
+import { useRouter } from 'next/navigation'
 import { AGENT_KINDS } from '@/lib/agents-catalog'
+import { peekTemplateResume } from '@/lib/template-resume'
 import type { DeploymentKind } from '@/lib/deployment'
+import { cliInstallHint } from '@/lib/cli-install-hints'
+import { useModelReadinessReport } from '@/lib/use-model-readiness'
 import {
   createLlmProvider,
   deleteLlmProvider,
@@ -190,8 +194,8 @@ export function SettingsView({
         <div>
           {tab === 'appearance' && <AppearanceTab />}
           {tab === 'directories' && <DirectoriesTab />}
-          {tab === 'keys' && <LlmProvidersTab />}
-          {tab === 'runtimes' && <RuntimesTab />}
+          {tab === 'keys' && <LlmProvidersTab onGoRuntimes={() => setTab('runtimes')} />}
+          {tab === 'runtimes' && <RuntimesTab onGoProviders={() => setTab('keys')} />}
           {tab === 'usage' && <UsageTab label={TAB_LABEL.usage} />}
           {tab === 'notify' && <NotifyTab />}
           {tab === 'audit' && <AuditLog />}
@@ -213,6 +217,7 @@ function SettingsTabButton(props: {
     <button
       type="button"
       role="tab"
+      id={props.id}
       className="settings-tab"
       aria-selected={props.active}
       aria-label={t(TAB_A11Y[props.id])}
@@ -262,9 +267,13 @@ function AppearanceTab(): React.ReactElement {
 
 // ─── LLM Provider tab ───────────────────────────────────────────────
 
-function LlmProvidersTab(): React.ReactElement {
+function LlmProvidersTab({ onGoRuntimes }: { onGoRuntimes: () => void }): React.ReactElement {
   const { t } = useI18n()
   const toast = useToast()
+  const router = useRouter()
+  // 空态措辞看「现在能不能跑模型」（2026-12-31 产品经理走查第 3 轮 P2-2）：CLI 与
+  // Provider 皆无时，「不配置也能跑」是错的——照它做的人会跳过配置、之后每次运行都失败
+  const readiness = useModelReadinessReport()
   const [providers, setProviders] = useState<LlmProvider[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -347,16 +356,22 @@ function LlmProvidersTab(): React.ReactElement {
         baseUrl,
         defaultModel,
       }
+      // 从模板确认框点「去设置」过来配的（lib/template-resume 记着那张模板）：保存成功
+      // 的 toast 带「继续创建」——一步回到确认框（2026-12-31 产品经理走查第 3 轮 P3-8）
+      const resume = peekTemplateResume()
+      const resumeAction = resume
+        ? { action: { label: t('继续创建'), onClick: () => router.push('/') } }
+        : undefined
       if (editing.id === null) {
         await createLlmProvider(form)
-        toast.success(t('Provider「{name}」已创建', { name }))
+        toast.success(t('Provider「{name}」已创建', { name }), resumeAction)
       } else {
         const updatePayload: Partial<LlmProviderFormInput> = { ...form }
         if (!form.apiKey) {
           delete updatePayload.apiKey
         }
         await updateLlmProvider(editing.id, updatePayload)
-        toast.success(t('Provider「{name}」已更新', { name }))
+        toast.success(t('Provider「{name}」已更新', { name }), resumeAction)
       }
       setEditing(null)
       await load()
@@ -493,7 +508,24 @@ function LlmProvidersTab(): React.ReactElement {
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} className="tc muted settings-empty">
-                  {query || statusFilter ? t('没有匹配的 Provider。') : t('还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')}
+                  {query || statusFilter ? (
+                    t('没有匹配的 Provider。')
+                  ) : readiness.state === 'missing' ? (
+                    <>
+                      {readiness.deployment === 'docker'
+                        ? t('还没有 Provider，容器里也没有 CLI 运行时——先配一个 LLM Provider 才能跑。点击「+ 新建 Provider」开始配置。')
+                        : t('还没有 Provider，本机也没有可用的 CLI 运行时——先配一个 LLM Provider（或装好 CLI）才能跑。点击「+ 新建 Provider」开始配置。')}
+                      {readiness.deployment === 'native' ? (
+                        <div className="mt-2">
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={onGoRuntimes}>
+                            {t('查看 CLI 运行时')}
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    t('还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')
+                  )}
                 </td>
               </tr>
             ) : (
@@ -642,8 +674,19 @@ interface RuntimeDetection {
   path: string | null
 }
 
-function RuntimesTab(): React.ReactElement {
+function RuntimesTab({ onGoProviders }: { onGoProviders: () => void }): React.ReactElement {
   const { t } = useI18n()
+  // 「复制安装命令」的回执（按 kind 记 2 秒）
+  const [copiedKind, setCopiedKind] = useState<string | null>(null)
+  const copyCommand = useCallback(async (kind: string, command: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(command)
+      setCopiedKind(kind)
+      window.setTimeout(() => setCopiedKind((cur) => (cur === kind ? null : cur)), 2000)
+    } catch {
+      // 剪贴板不可用（非安全上下文等）—— 命令仍可手动选中复制
+    }
+  }, [])
   const [detections, setDetections] = useState<Record<string, RuntimeDetection>>({})
   const [loading, setLoading] = useState(true)
   // Detection failure must not render as「未安装」.
@@ -788,6 +831,28 @@ function RuntimesTab(): React.ReactElement {
                   </td>
                   <td>
                     <span className="muted t-xs">{t(r.hint)}</span>
+                    {/* 未安装的就地安装入口（2026-12-31 产品经理走查第 3 轮 P3-5）：可复制的
+                        命令 + 官方指南——此前只有一句「参考官方文档」，得离开产品自己搜。
+                        容器里检测的是容器 PATH，装法在 compose 里（见上方说明），不出这行 */}
+                    {!loading && !available && deployment === 'native' && cliInstallHint(r.kind) ? (
+                      <div className="settings-install" data-testid={`cli-install-${r.kind}`}>
+                        <code className="mono t-xs">{cliInstallHint(r.kind)!.command}</code>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void copyCommand(r.kind, cliInstallHint(r.kind)!.command)}
+                        >
+                          {copiedKind === r.kind ? t('已复制') : t('复制')}
+                        </button>
+                        <a
+                          href={cliInstallHint(r.kind)!.docsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t('安装指南')} ↗
+                        </a>
+                      </div>
+                    ) : null}
                   </td>
                 </tr>
               )
@@ -798,9 +863,17 @@ function RuntimesTab(): React.ReactElement {
 
       <p className="muted mt-3 settings-note">
         {t(
-          '状态由 Gateway 实时检测（在 PATH 上查找二进制）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用；未安装的请参考各 CLI 官方文档安装。',
+          '状态由 Gateway 实时检测（在 PATH 上查找二进制）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用；未安装的按行内命令装，装完点「重新检测」。',
         )}
       </p>
+      {deployment === 'native' ? (
+        <p className="muted mt-2 settings-note">
+          {t('不想装 CLI？配一个 HTTP 模型服务同样能跑：')}{' '}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onGoProviders}>
+            {t('去配 LLM Provider')}
+          </button>
+        </p>
+      ) : null}
     </section>
   )
 }

@@ -28,6 +28,12 @@ export const settings: Record<string, string> = {
   '没有匹配的 Provider。': 'No matching providers.',
   '还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。':
     'No providers yet — and that’s fine: flow nodes fall back to the local CLI (slower, uses your subscription). Configure an HTTP provider for speed and unified billing. Click “+ New provider” to get started.',
+  // 空态按就绪状态分叉（产品经理走查第 3 轮 P2-2：没有 CLI 时「不配置也能跑」是错的）
+  '还没有 Provider，本机也没有可用的 CLI 运行时——先配一个 LLM Provider（或装好 CLI）才能跑。点击「+ 新建 Provider」开始配置。':
+    'No providers, and no usable CLI runtime on this machine either — you need an LLM Provider (or an installed CLI) before anything runs. Click “+ New provider” to get started.',
+  '还没有 Provider，容器里也没有 CLI 运行时——先配一个 LLM Provider 才能跑。点击「+ 新建 Provider」开始配置。':
+    'No providers, and no CLI runtime inside the container either — you need an LLM Provider before anything runs. Click “+ New provider” to get started.',
+  '继续创建': 'Continue creating',
   '测试连接': 'Test connection',
   'Provider 配置由网关统一管理，API Key 以掩码形式显示，原文不返回前端。所有 LLM 调用经网关统一鉴权与路由。':
     'Provider configs are managed by the gateway; API keys are shown masked and never returned in full. All LLM calls go through the gateway for auth and routing.',
@@ -74,8 +80,12 @@ export const settings: Record<string, string> = {
   '检测中…': 'Detecting…',
   '已安装': 'Installed',
   '未安装': 'Not installed',
-  '状态由 Gateway 实时检测（在 PATH 上查找二进制）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用；未安装的请参考各 CLI 官方文档安装。':
-    'Status is detected live by the gateway (binaries are looked up on PATH). Installed CLIs can be used directly by Agent / LLM nodes in workflows; for missing ones, see each CLI’s official install docs.',
+  '状态由 Gateway 实时检测（在 PATH 上查找二进制）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用；未安装的按行内命令装，装完点「重新检测」。':
+    'Status is detected live by the gateway (binaries are looked up on PATH). Installed CLIs can be used directly by Agent / LLM nodes in workflows; for missing ones, run the inline command, then click “Re-detect”.',
+  // 未安装 CLI 的就地安装入口（产品经理走查第 3 轮 P3-5）
+  '安装指南': 'Install guide',
+  '不想装 CLI？配一个 HTTP 模型服务同样能跑：': 'Rather not install a CLI? An HTTP model provider works just as well: ',
+  '去配 LLM Provider': 'Set up an LLM Provider',
   // （AGENT_KINDS 的 hint 词条在 agents.ts 单源维护。）
 
   // ── 规划中（诚实列出延后的领域；设计占位 tab 2026-11-30 全部撤下） ──
@@ -104,8 +114,8 @@ export const settings: Record<string, string> = {
   '{n} 天窗口': '{n}-day window',
   // 站外通知（设置 → 通知：状态面 + 保存表单，2026-12-26 起配置存数据库、环境变量兜底）
   '站外通知': 'Outbound notifications',
-  '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。':
-    'When the app is closed, push run completion, failure and awaiting-input events to a webhook (a Slack, Lark or WeCom bot, n8n, anything that accepts JSON).',
+  '应用没开着的时候，把运行的完成、失败、等待输入，以及定时任务没起来，推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。':
+    'When the app is closed, push run completion, failure, awaiting-input and schedule-failed-to-start events to a webhook (a Slack, Lark or WeCom bot, n8n, anything that accepts JSON).',
   '已配置：{host}': 'Configured: {host}',
   '发送测试事件': 'Send test event',
   '当前用的是网关环境变量里的配置；在这里保存后以这里为准。':

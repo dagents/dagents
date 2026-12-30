@@ -15,7 +15,15 @@
  * runs without a gateway, mirroring the lab/flows-list pattern.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, within, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, within, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { rememberTemplateResume } from '@/lib/template-resume'
+
+// 「继续创建」toast 动作用 router.push('/') 回首页（产品经理走查第 3 轮 P3-8）
+const pushMock = vi.fn()
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/settings',
+}))
 
 // ─── fixtures ──────────────────────────────────────────────────────────────
 
@@ -318,5 +326,146 @@ describe('SettingsView — CLI 运行时 tab', () => {
     stubRuntimes([CLAUDE, OPENCLAW], 'native')
     const section = await openRuntimesTab()
     expect(section.querySelector('.settings-docker-note')).toBeNull()
+  })
+})
+
+// ─── 产品经理走查第 3 轮（2026-12-31）─────────────────────────────────────────
+
+describe('SettingsView — 产品经理走查第 3 轮', () => {
+  /** 就绪状态的两个来源一起桩：Provider 清单 + CLI 检测。 */
+  function stubReadiness(opts: { providers: unknown[]; cliAvailable: boolean }): void {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (url.pathname === '/api/llm-providers') {
+        return jsonResponse({ success: true, data: { providers: opts.providers } })
+      }
+      if (url.pathname === '/api/cli-runtimes') {
+        return jsonResponse({
+          success: true,
+          data: {
+            deployment: 'native',
+            runtimes: [
+              { kind: 'claude', binary: 'claude', available: opts.cliAvailable, path: null },
+            ],
+          },
+        })
+      }
+      return jsonResponse({ success: false, error: 'not found' }, 404)
+    }) as typeof globalThis.fetch
+  }
+
+  it('§4 tab 按钮带 id——「滚进视野」的锚点（此前恒为 null，手机上选中的 tab 在视口外）', async () => {
+    await renderView()
+    const keysTab = document.getElementById('keys')
+    expect(keysTab).toBe(screen.getByRole('tab', { name: 'LLM Provider' }))
+    fireEvent.click(screen.getByRole('tab', { name: '审计日志' }))
+    const auditTab = document.getElementById('audit')
+    expect(auditTab).toBe(screen.getByRole('tab', { name: '审计日志' }))
+    expect(auditTab).toHaveAttribute('aria-selected', 'true')
+    expect(keysTab).toHaveAttribute('aria-selected', 'false')
+  })
+
+  it('§2 Provider 空态：CLI 与 Provider 皆无 → 不说「不配置也能跑」，给「查看 CLI 运行时」并切过去', async () => {
+    stubReadiness({ providers: [], cliAvailable: false })
+    await renderView()
+    expect(await screen.findByText(/先配一个 LLM Provider（或装好 CLI）才能跑/)).toBeInTheDocument()
+    expect(screen.queryByText(/不配置也能跑/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '查看 CLI 运行时' }))
+    expect(screen.getByRole('region', { name: 'CLI 运行时' })).toBeInTheDocument()
+  })
+
+  it('§2b Provider 空态：本机有 CLI → 保留「不配置也能跑」（这句此时是对的）', async () => {
+    stubReadiness({ providers: [], cliAvailable: true })
+    await renderView()
+    expect(await screen.findByText(/不配置也能跑/)).toBeInTheDocument()
+    expect(screen.queryByText(/才能跑/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看 CLI 运行时' })).not.toBeInTheDocument()
+  })
+
+  it('§5 CLI 运行时：未安装的行就地给安装命令 + 复制 + 指南；已安装的不出；容器里不出', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+    const stub = (deployment: 'native' | 'docker'): void => {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const url = new URL(
+          typeof input === 'string' ? input : input.toString(),
+          'http://localhost',
+        )
+        if (url.pathname === '/api/cli-runtimes') {
+          return jsonResponse({
+            success: true,
+            data: {
+              deployment,
+              runtimes: [
+                {
+                  kind: 'claude',
+                  binary: 'claude',
+                  available: true,
+                  path: '/usr/local/bin/claude',
+                },
+                { kind: 'openclaw', binary: 'openclaw', available: false, path: null },
+              ],
+            },
+          })
+        }
+        return jsonResponse({ success: false, error: 'not found' }, 404)
+      }) as typeof globalThis.fetch
+    }
+
+    stub('native')
+    await renderView()
+    fireEvent.click(screen.getByRole('tab', { name: 'CLI 运行时' }))
+    const section = screen.getByRole('region', { name: 'CLI 运行时' })
+    const openclaw = await waitFor(() => {
+      const el = section.querySelector('[data-testid="cli-install-openclaw"]')
+      expect(el).not.toBeNull()
+      return el as HTMLElement
+    })
+    expect(openclaw).toHaveTextContent('npm install -g openclaw@latest')
+    const guide = within(openclaw).getByRole('link', { name: /安装指南/ })
+    expect(guide).toHaveAttribute('href', 'https://docs.openclaw.ai/install')
+    expect(guide).toHaveAttribute('target', '_blank')
+    // 已安装的 claude 不出安装行
+    expect(section.querySelector('[data-testid="cli-install-claude"]')).toBeNull()
+    // 复制 → 写剪贴板 → 回执「已复制」
+    fireEvent.click(within(openclaw).getByRole('button', { name: '复制' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('npm install -g openclaw@latest'))
+    expect(await within(openclaw).findByText('已复制')).toBeInTheDocument()
+    // 另一条路：不装 CLI 也能跑 → 切回 Provider tab
+    fireEvent.click(screen.getByRole('button', { name: '去配 LLM Provider' }))
+    expect(screen.getByRole('tab', { name: 'LLM Provider' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+
+    // 容器里检测的是容器 PATH：装法在 compose 里（上方说明），不出安装行
+    cleanup()
+    stub('docker')
+    await renderView()
+    fireEvent.click(screen.getByRole('tab', { name: 'CLI 运行时' }))
+    const dockerSection = screen.getByRole('region', { name: 'CLI 运行时' })
+    await waitFor(() => expect(dockerSection.querySelector('.settings-docker-note')).not.toBeNull())
+    expect(dockerSection.querySelector('[data-testid="cli-install-openclaw"]')).toBeNull()
+    expect(screen.queryByRole('button', { name: '去配 LLM Provider' })).not.toBeInTheDocument()
+  })
+
+  it('§8 从模板确认框点「去设置」来配的：保存成功的 toast 带「继续创建」→ 回首页；没有待续的模板就不带', async () => {
+    rememberTemplateResume('tpl-weekly', '周报')
+    await renderView()
+    expect(await screen.findByText('OpenAI 官方')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '+ 新建 Provider' }))
+    fireEvent.change(await screen.findByLabelText('名称 *'), { target: { value: '续建测试' } })
+    fireEvent.change(screen.getByLabelText('Base URL *'), {
+      target: { value: 'https://api.example.com' },
+    })
+    fireEvent.change(screen.getByLabelText('默认模型 *'), { target: { value: 'm-1' } })
+    fireEvent.change(screen.getByLabelText('API Key *'), { target: { value: 'sk-test' } })
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    expect(await screen.findByText(/已创建/)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: '继续创建' }))
+    expect(pushMock).toHaveBeenCalledWith('/')
   })
 })

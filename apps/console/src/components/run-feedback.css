@@ -75,3 +75,8 @@
   font-size: var(--text-xs);
   line-height: 1.6;
 }
+/* 模型没答上来时的「去设置」（2026-12-31 产品经理走查第 3 轮 P1）：左对齐的小按钮 */
+.rd-feedback-action {
+  align-self: flex-start;
+  text-decoration: none;
+}

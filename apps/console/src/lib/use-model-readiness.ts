@@ -76,19 +76,30 @@ export async function fetchModelReadiness(signal?: AbortSignal): Promise<ModelRe
   }
 }
 
-/** 组件里用：挂载时判一次。 */
-export function useModelReadiness(): ModelReadiness {
+/** 组件里用：挂载时判一次（连带部署形态——Docker 下的措辞不一样）。 */
+export function useModelReadinessReport(): {
+  state: ModelReadiness
+  deployment: 'native' | 'docker'
+} {
   const [state, setState] = useState<ModelReadiness>('checking')
+  const [deployment, setDeployment] = useState<'native' | 'docker'>('native')
   useEffect(() => {
     const controller = new AbortController()
     void fetchModelReadiness(controller.signal)
       .then((r) => {
-        if (!controller.signal.aborted) setState(r.hasCli || r.hasProvider ? 'ready' : 'missing')
+        if (controller.signal.aborted) return
+        setDeployment(r.deployment)
+        setState(r.hasCli || r.hasProvider ? 'ready' : 'missing')
       })
       .catch(() => {
         if (!controller.signal.aborted) setState('unknown')
       })
     return () => controller.abort()
   }, [])
-  return state
+  return { state, deployment }
+}
+
+/** 组件里用：挂载时判一次（只要结论）。 */
+export function useModelReadiness(): ModelReadiness {
+  return useModelReadinessReport().state
 }

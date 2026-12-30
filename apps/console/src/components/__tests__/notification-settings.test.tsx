@@ -95,6 +95,14 @@ afterEach(() => {
 })
 
 describe('NotificationSettings — 站外通知', () => {
+  it('说明文案列全四类事件——含「定时任务没起来」（产品经理走查第 3 轮 P3-6，此前漏了最值钱的那条）', async () => {
+    stubFetch()
+    renderSettings()
+    await screen.findByTestId('run-events-status')
+    const desc = screen.getByText(/推送到一个 Webhook/)
+    expect(desc).toHaveTextContent('完成、失败、等待输入，以及定时任务没起来')
+  })
+
   it('已配置（设置页保存的）：显示目标 host 与签名标记，可发送测试事件与清除', async () => {
     const calls = stubFetch({
       config: { configured: true, urlHost: 'hooks.example.com', signed: true, source: 'db' },

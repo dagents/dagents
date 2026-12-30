@@ -386,6 +386,9 @@ export const flows: Record<string, string> = {
     'Trial-run via the mock execution lane (no real calls, no formal history) — select a node to trial it alone',
   '试运行进行中 / 已收尾——本次运行不写入正式历史与用量账单':
     'Trial run in progress / finished — this run stays out of formal history and usage billing',
+  // 试运行停在等待输入（产品经理走查第 3 轮 P2-3：试运行不能应答，网关收尾为已停止）
+  '试运行停在「等待输入」节点「{node}」：试运行不支持应答——再试时在对话框里给它预供答案；要边跑边答请用正式运行。':
+    'The trial run stopped at the “waiting for input” node “{node}”: trial runs cannot take answers — pre-fill an answer for it in the dialog when you trial again; to answer while it runs, use a real run.',
   // ── 诊断分级 + 节点拒绝（R9 9c/9d，design-sharp §2.3/§2.4）────────────
   '已拒绝（可重试）': 'Rejected (retryable)',
   '已保存，有 {n} 处可修复': 'Saved — {n} fixable issue(s)',

@@ -488,7 +488,9 @@ export function DeliverablesCard({
                   ? t('等待输入')
                   : st === 'running'
                     ? t('执行中')
-                    : t('未执行')
+                    : st === 'stopped'
+                      ? t('已停止')
+                      : t('未执行')
               return (
                 <div className='canvas-delv-pending-row' key={n.id}>
                   <span className='canvas-delv-name'>{n.label}</span>

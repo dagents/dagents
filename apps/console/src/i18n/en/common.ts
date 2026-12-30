@@ -110,6 +110,11 @@ export const common: Record<string, string> = {
     'The model answered but could not produce a usable workflow. Try being more specific: how many steps, what each does, what gets delivered. For example: “First search the latest sources on a topic, then organize them into a comparison table, and finally write it up as a report.”',
   '生成的流程太大被截断了——把需求拆小一点，或分成两个工作流。':
     'The generated workflow was too large and got truncated — narrow the request or split it into two workflows.',
+  // 一句话生成对话框的提交前预警（产品经理走查第 3 轮 P1：没有模型时生成一定失败）
+  '本机没有可用的 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先装好 CLI 或配一个 LLM Provider。':
+    'No usable CLI runtime and no LLM Provider on this machine — generation will fail right now. Install a CLI or configure an LLM Provider first.',
+  '容器里没有 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先在「设置」里配一个 LLM Provider。':
+    'The container has no CLI runtime and no LLM Provider configured — generation will fail right now. Configure an LLM Provider in Settings first.',
   '未生成有效的流程节点，请换一种描述重试': 'No valid nodes generated — try another description',
   '添加目录': 'Add directory',
 

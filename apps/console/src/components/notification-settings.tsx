@@ -305,7 +305,7 @@ export function NotificationSettings(): React.ReactElement {
             <div className="notif-settings-title">{t('站外通知')}</div>
             <div className="notif-settings-desc">
               {t(
-                '应用没开着的时候，把运行的完成、失败与等待输入推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。',
+                '应用没开着的时候，把运行的完成、失败、等待输入，以及定时任务没起来，推送到一个 Webhook（Slack、飞书、企业微信机器人或 n8n 均可）。',
               )}
             </div>
           </div>

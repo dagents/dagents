@@ -55,11 +55,16 @@ afterEach(() => {
 })
 
 describe('FirstRunReadiness', () => {
-  it('本机：没有 CLI 也没有 Provider → 黄条说两者都缺', async () => {
+  it('本机：没有 CLI 也没有 Provider → 黄条说两者都缺；「去设置」落 CLI 运行时页（行内有安装命令）', async () => {
     render(<FirstRunReadiness />)
     expect(
       await screen.findByText(/未检测到任何 CLI 运行时，也未配置 LLM Provider/),
     ).toBeInTheDocument()
+    // 产品经理走查第 3 轮 P3-5：此前落缺省的 Provider tab，想装 CLI 还要再找一下
+    expect(screen.getByRole('link', { name: '去设置' })).toHaveAttribute(
+      'href',
+      '/settings?tab=runtimes',
+    )
   })
 
   it('Docker：同一条件下换一句——缺的是 Provider，并指向 README 的 Docker 一节', async () => {
@@ -69,7 +74,10 @@ describe('FirstRunReadiness', () => {
     expect(banner).toHaveTextContent('Dagents 正运行在 Docker 容器里')
     expect(banner).toHaveTextContent('添加一个 LLM Provider 就能开始')
     expect(banner).not.toHaveTextContent('未检测到任何 CLI 运行时')
-    expect(screen.getByRole('link', { name: '去设置' })).toHaveAttribute('href', '/settings')
+    expect(screen.getByRole('link', { name: '去设置' })).toHaveAttribute(
+      'href',
+      '/settings?tab=keys',
+    )
   })
 
   it('Docker 里配了 Provider → 沉默（容器里没有 CLI 不是问题）', async () => {

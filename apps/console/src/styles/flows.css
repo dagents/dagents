@@ -134,6 +134,20 @@
 /* 生成失败的人话层（2026-12-31）：怎么办 + 去哪儿配，跟在网关原文下面 */
 .fdialog-error-hint { margin-top: var(--space-1); color: var(--fg-2); }
 .fdialog-error-action { margin-top: var(--space-2); }
+/* 提交前的就绪预警（2026-12-31 产品经理走查第 3 轮 P1）：没有模型时生成一定失败——
+   琥珀色一行 + 「去设置」，与红色失败态区分（还没失败，是预告） */
+.fdialog-readiness {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md, 8px);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  color: var(--warn-text);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.fdialog-readiness span { display: block; }
+.fdialog-readiness .fdialog-error-action { color: var(--fg-1); }
 
 
 /* PX-F06：prompt 框主视觉 —— 大一档字 + 呼吸式聚焦提示 */
@@ -313,6 +327,16 @@
 .flow-run-reject-line {
   color: var(--fg-2);
   overflow-wrap: anywhere;
+}
+/* 拒绝横幅里的网关原文：折叠在「技术细节」下，不与人话并排成两句 */
+.flow-run-reject-tech summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+.flow-run-reject-tech[open] summary {
+  margin-bottom: var(--space-1);
 }
 .flow-run-reject > .btn {
   flex: none;

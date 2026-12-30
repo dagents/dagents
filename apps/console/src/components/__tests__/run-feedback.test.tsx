@@ -180,6 +180,27 @@ describe('RunFeedback（对结果提意见）', () => {
     expect(pushMock).not.toHaveBeenCalled()
   })
 
+  /** 就绪状态的两个来源叠在套件桩上（产品经理走查第 3 轮 P1）。 */
+  function stubReadiness(ready: boolean): void {
+    const base = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/cli-runtimes') {
+        return json(200, {
+          success: true,
+          data: {
+            deployment: 'native',
+            runtimes: [{ kind: 'claude', available: ready, path: null }],
+          },
+        })
+      }
+      if (url === '/api/llm-providers') {
+        return json(200, { success: true, data: { providers: [] } })
+      }
+      return base(input, init)
+    }) as typeof globalThis.fetch
+  }
+
   it('模型挂了（502）：如实带出原因', async () => {
     reviseReply = {
       status: 502,
@@ -192,5 +213,60 @@ describe('RunFeedback（对结果提意见）', () => {
       '没能按意见修改：按意见修改失败',
     )
     expect(startCalls()).toHaveLength(0)
+  })
+
+  // ── 产品经理走查第 3 轮 P1：模型这一跳没成时复用生成失败的人话层 ──
+
+  it('模型挂了且本机根本没有模型 → 人话「模型根本没被调用」+「去设置」落 CLI 运行时页', async () => {
+    stubReadiness(false)
+    reviseReply = {
+      status: 502,
+      body: {
+        success: false,
+        error: '按意见修改失败: Error: CLI 生成失败：claude spawn failed: spawn claude ENOENT',
+        stage: 'llm',
+      },
+    }
+    const user = userEvent.setup()
+    await typeFeedback(user)
+    await user.click(screen.getByTestId('run-feedback-submit'))
+    expect(await screen.findByTestId('run-feedback-error')).toHaveTextContent(
+      '没能按意见修改：按意见修改失败',
+    )
+    expect(await screen.findByTestId('run-feedback-hint')).toHaveTextContent('模型根本没被调用')
+    expect(screen.getByTestId('run-feedback-action')).toHaveAttribute(
+      'href',
+      '/settings?tab=runtimes',
+    )
+    expect(screen.getByTestId('run-feedback-action')).toHaveTextContent('去设置')
+  })
+
+  it('模型挂了但本机有模型 → 「这次没答上来」的去向（不是「根本没模型」）', async () => {
+    stubReadiness(true)
+    reviseReply = {
+      status: 502,
+      body: { success: false, error: '按意见修改失败: Error: rate limit exceeded', stage: 'llm' },
+    }
+    const user = userEvent.setup()
+    await typeFeedback(user)
+    await user.click(screen.getByTestId('run-feedback-submit'))
+    const hint = await screen.findByTestId('run-feedback-hint')
+    expect(hint).toHaveTextContent('模型这次没答上来')
+    expect(hint).not.toHaveTextContent('模型根本没被调用')
+  })
+
+  it('网关不可达（kind=gateway，没有 stage）：只留原文，不出人话层', async () => {
+    const base = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/revise')) throw new TypeError('Failed to fetch')
+      return base(input, init)
+    }) as typeof globalThis.fetch
+    const user = userEvent.setup()
+    await typeFeedback(user)
+    await user.click(screen.getByTestId('run-feedback-submit'))
+    expect(await screen.findByTestId('run-feedback-error')).toHaveTextContent('修改服务不可达')
+    expect(screen.queryByTestId('run-feedback-hint')).toBeNull()
+    expect(screen.queryByTestId('run-feedback-action')).toBeNull()
   })
 })

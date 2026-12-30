@@ -17,12 +17,15 @@
  *     页头的「再跑一次」是暖缓存的，照样只重跑受影响的节点。
  */
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { Icon } from '@/components/icon'
 import { useI18n } from '@/i18n'
 import { reviseFlow, ReviseError } from '@/lib/flow-revise'
 import { runPageHref, saveReviseNote, startRun } from '@/lib/runs'
 import { gatewayErrorText } from '@/lib/gateway-error-explain'
+import { explainGenerateFailure, type GenerateFailure } from '@/lib/generate-failure-explain'
+import { fetchModelReadiness } from '@/lib/use-model-readiness'
 import './run-feedback.css'
 
 type Phase = 'idle' | 'revising' | 'starting'
@@ -49,6 +52,9 @@ export function RunFeedback({
   const [text, setText] = useState('')
   const [phase, setPhase] = useState<Phase>('idle')
   const [error, setError] = useState<string | null>(null)
+  /** 模型没答上来时的人话层（怎么办 + 去设置；2026-12-31 产品经理走查第 3 轮 P1）——
+   *  与一句话生成共用 lib/generate-failure-explain；validation / too_large 另有文案。 */
+  const [failure, setFailure] = useState<GenerateFailure | null>(null)
   const [unchanged, setUnchanged] = useState(false)
   const mounted = useRef(true)
   // 离开页面（跳到别的运行）后不再 setState
@@ -67,6 +73,7 @@ export function RunFeedback({
     const feedback = text.trim()
     setPhase('revising')
     setError(null)
+    setFailure(null)
     setUnchanged(false)
     try {
       const outcome = await reviseFlow(flowId, { feedback, basedOnRunId: runId })
@@ -94,20 +101,42 @@ export function RunFeedback({
       }
     } catch (err) {
       if (!mounted.current) return
-      setError(
-        err instanceof ReviseError && err.kind === 'validation'
-          ? t('改出来的流程没通过校验（已自动修复一轮）：{errors}', {
-              errors: err.validationErrors.join('；') || err.reason,
-            })
-          : t('没能按意见修改：{reason}', {
-              reason:
-                err instanceof ReviseError
-                  ? err.reason
-                  : err instanceof Error
-                    ? err.message
-                    : String(err),
+      if (err instanceof ReviseError && err.kind === 'validation') {
+        setError(
+          t('改出来的流程没通过校验（已自动修复一轮）：{errors}', {
+            errors: err.validationErrors.join('；') || err.reason,
+          }),
+        )
+      } else {
+        setError(
+          t('没能按意见修改：{reason}', {
+            reason:
+              err instanceof ReviseError
+                ? err.reason
+                : err instanceof Error
+                  ? err.message
+                  : String(err),
+          }),
+        )
+        // 模型这一跳没成（engine = 网关 502）：复用生成失败的人话层——「根本没模型」
+        // 与「这次没答上来」分开说，前者给「去设置」；此前只有一段原文、没有去处
+        if (err instanceof ReviseError && err.kind === 'engine') {
+          const report = await fetchModelReadiness().catch(() => null)
+          if (!mounted.current) return
+          setFailure(
+            explainGenerateFailure({
+              status: err.status,
+              body: { error: err.reason, stage: err.stage ?? 'llm' },
+              readiness: report
+                ? report.hasCli || report.hasProvider
+                  ? 'ready'
+                  : 'missing'
+                : null,
+              t,
             }),
-      )
+          )
+        }
+      }
       setPhase('idle')
     }
   }
@@ -146,6 +175,20 @@ export function RunFeedback({
         <div className="rd-feedback-error" role="alert" data-testid="run-feedback-error">
           {error}
         </div>
+      ) : null}
+      {failure?.hint ? (
+        <div className="rd-feedback-note" role="status" data-testid="run-feedback-hint">
+          {failure.hint}
+        </div>
+      ) : null}
+      {failure?.action ? (
+        <Link
+          href={failure.action.href}
+          className="btn btn-secondary btn-sm rd-feedback-action"
+          data-testid="run-feedback-action"
+        >
+          {failure.action.label}
+        </Link>
       ) : null}
       {unchanged ? (
         <div className="rd-feedback-note" role="status" data-testid="run-feedback-unchanged">

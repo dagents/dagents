@@ -12,7 +12,9 @@
  * - 起跑被运行门拒绝（预算 402 / 并发 429 / 权限与拓扑 422…）不吞错：流程
  *   已经建好，带回画布 `?created=1` 并用 toast 说明没起来的原因；
  * - 「只生成，先看画布」保留旧路径——想先审流程、改节点再花 token 的人有路可走；
- * - 工作目录缺省与运行对话框同规则（记忆值 → 清单第一个），选择即记忆。
+ * - 工作目录缺省与运行对话框同规则（记忆值 → 清单第一个），选择即记忆；
+ * - 没有模型（CLI 与 Provider 皆无）时打开即预警 + 「去设置」（2026-12-31 产品经理
+ *   走查第 3 轮 P1）；生成了仍失败则按网关信封的 `stage` 出人话（BFF 原样透传）。
  *
  * BFF（/api/flow-generator）透传 gateway 的 canonical flowData（customNode +
  * data.name），无形状转换（2026-09-05 画布自研化后的契约）。
@@ -28,6 +30,7 @@ import { DirectorySelect } from '@/components/directory-select'
 import { type Directory, fetchDirectories } from '@/lib/directories'
 import { runPageHref, startRun } from '@/lib/runs'
 import { gatewayErrorText } from '@/lib/gateway-error-explain'
+import { SETTINGS_TAB_HREF } from '@/lib/run-error-explain'
 import {
   explainGenerateFailure,
   type GenerateFailure,
@@ -71,6 +74,11 @@ export function GenerateFlowDialog({
   /** 生成失败的人话层（2026-12-31 产品经理走查第 2 轮 P3-6）：是什么 + 怎么办 + 去哪儿配。
    *  此前只把网关的 error 原样一贴——模型没就绪与描述有毛病长得一模一样。 */
   const [failure, setFailure] = useState<GenerateFailure | null>(null)
+  /** 打开对话框时读一次「现在能不能跑模型」（2026-12-31 产品经理走查第 3 轮 P1）：
+   *  皆无时生成一定失败——提交前就说，并给「去设置」；与首页横幅 / 模板确认框同一份
+   *  判定（fetchModelReadiness）。检测失败按「不知道」处理，不打扰。 */
+  const [readiness, setReadiness] = useState<'checking' | 'missing' | 'ready' | 'unknown'>('checking')
+  const [deployment, setDeployment] = useState<'native' | 'docker'>('native')
   const [directories, setDirectories] = useState<Directory[]>([])
   const [dirId, setDirId] = useState('')
   // PX-F06：生成中步骤文案轮换（每 2.6s），等待期对话框内始终有动的东西
@@ -90,7 +98,21 @@ export function GenerateFlowDialog({
       setFailure(null)
       setPhase('idle')
       setStepIdx(0)
+      setReadiness('checking')
+      return
     }
+    const controller = new AbortController()
+    setReadiness('checking')
+    void fetchModelReadiness(controller.signal)
+      .then((r) => {
+        if (controller.signal.aborted) return
+        setDeployment(r.deployment)
+        setReadiness(r.hasCli || r.hasProvider ? 'ready' : 'missing')
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setReadiness('unknown')
+      })
+    return () => controller.abort()
   }, [open])
 
   // 工作目录：首次打开时拉清单；缺省 = 记忆值（还在清单里），否则清单第一个。
@@ -345,6 +367,24 @@ export function GenerateFlowDialog({
                 />
               </div>
             </div>
+            {/* 提交前的预警：没有模型时生成一定失败（生成要调模型）——此前要等失败后
+                才知道，而失败态又没有去处（产品经理走查第 3 轮 P1）。不拦提交：检测可能
+                过时，失败态另有按 stage 出的人话。 */}
+            {readiness === 'missing' ? (
+              <div className="fdialog-readiness" role="status" data-testid="genflow-readiness">
+                <span>
+                  {deployment === 'docker'
+                    ? t('容器里没有 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先在「设置」里配一个 LLM Provider。')
+                    : t('本机没有可用的 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先装好 CLI 或配一个 LLM Provider。')}
+                </span>
+                <Link
+                  href={deployment === 'docker' ? SETTINGS_TAB_HREF.providers : SETTINGS_TAB_HREF.runtimes}
+                  className="btn btn-secondary btn-sm fdialog-error-action"
+                >
+                  {t('去设置')}
+                </Link>
+              </div>
+            ) : null}
             {/* 生成中动态进度（PX-F06）：呼吸点 + 步骤文案轮换，不许死白屏 */}
             {busy ? (
               <div className="genflow-progress" role="status" aria-live="polite">
