@@ -37,6 +37,11 @@ async function runStatusOf(request: APIRequestContext, runId: string): Promise<s
   return ((await res.json()) as { data?: { runStatus?: string | null } }).data?.runStatus ?? null
 }
 
+/** 示例地址的 origin = 本控制台连接的网关（BFF `/api/gateway-info` 按 GATEWAY_URL 出、只认环回；
+ *  2026-12-29 产品经理走查第 1 轮 P2-7：此前写死 127.0.0.1:8080，桌面版端口让位 / 多开一份网关时
+ *  复制出去的就是错地址）。e2e 里控制台与用例的 GATEWAY_URL 同值。 */
+const EXPECTED_ORIGIN = new URL(GATEWAY_BASE).origin
+
 /** 读揭示面板上的 path（`/api/v1/hooks/<43 字符 token>`）。 */
 async function readRevealedPath(dialog: Locator): Promise<string> {
   await expect(dialog.getByTestId('webhook-path')).toBeVisible({ timeout: 15_000 })
@@ -72,9 +77,13 @@ test.describe('画布「Webhook」对话框（WB）', () => {
 
     const path = await readRevealedPath(dialog)
     firstPath = path
-    // 揭示面板：只显示一次的警示 + 可复制的 curl 示例（本机默认网关地址作占位 origin）
+    // 揭示面板：只显示一次的警示 + 可复制的 curl 示例——origin 是本控制台连接的网关
+    // （不是写死的 8080），并明说经反向代理 / Docker 对外时要换成实际地址
     await expect(dialog.getByRole('alert')).toContainText('只显示这一次')
-    await expect(dialog.getByTestId('webhook-curl')).toContainText(`http://127.0.0.1:8080${path}`)
+    await expect(dialog.getByTestId('webhook-curl')).toContainText(`${EXPECTED_ORIGIN}${path}`)
+    await expect(dialog.getByTestId('webhook-curl')).toContainText('Idempotency-Key')
+    await expect(dialog.getByTestId('webhook-origin-hint')).toContainText(EXPECTED_ORIGIN)
+    await expect(dialog.getByTestId('webhook-origin-hint')).toContainText('反向代理')
     // 工具栏指示点：Webhook 已启用
     await expect(page.getByTestId('canvas-webhook-btn').locator('.canvas-trigger-dot')).toHaveCount(
       1,
@@ -117,6 +126,7 @@ test.describe('画布「Webhook」对话框（WB）', () => {
     await expect(dialog.getByTestId('webhook-guard-note')).toContainText('每分钟至多 30 次')
     await expect(dialog.getByTestId('webhook-curl-template')).toContainText('/api/v1/hooks/<token>')
     await expect(dialog.getByTestId('webhook-curl-template')).toContainText('Idempotency-Key')
+    await expect(dialog.getByTestId('webhook-curl-template')).toContainText(EXPECTED_ORIGIN)
     await expect(dialog.getByTestId('webhook-curl')).toHaveCount(0)
     // WB-01 的那次触发已被记录
     await expect(dialog.getByTestId('webhook-last-triggered')).not.toContainText('尚未触发')

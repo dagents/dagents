@@ -59,7 +59,7 @@ test.afterAll(async () => {
 })
 
 test.describe('可操作终端', () => {
-  test('OT-01: 历史行重跑 → 对话框预填上次输入 → 提交 → 画布旁观接管', async ({ page }) => {
+  test('OT-01: 历史行重跑 → 对话框预填上次输入 → 提交 → 落运行现场页', async ({ page }) => {
     test.setTimeout(60_000)
     await page.goto('/')
     // .flow-card 限定到卡片根 —— data-flow-id 在卡片内部按钮上也存在
@@ -81,10 +81,21 @@ test.describe('可操作终端', () => {
     const textarea = dialog.locator('textarea')
     await expect(textarea).toHaveValue('重跑这行的输入文本')
 
-    // 可再编辑 + 提交 → async run → 画布旁观接管
+    // 可再编辑 + 提交 → async run → 运行现场页（2026-12-29 产品经理走查第 1 轮 P1-1：
+    // 此前画布旁观接管；现场页页头的「查看是怎么做的」指向这次运行的画布旁观）
     await textarea.fill('重跑旅程改过的输入')
     await dialog.getByRole('button', { name: '开始运行' }).click()
-    await page.waitForURL(/\/workflows\/[^\s]+\/canvas\?run=/, { timeout: 20_000 })
+    await page.waitForURL(/\/runs\/[0-9a-f-]+$/, { timeout: 20_000 })
+    const rerunId = page.url().split('/runs/')[1]!
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      `/workflows/${flowId}/canvas?run=${rerunId}`,
+    )
+    // 运行页行的「打开」也是同一个落点（此前只有画布旁观）
+    await page.goto('/runs')
+    const runsRow = page.locator('[data-run-id]', { hasText: '重跑旅程改过的输入' }).first()
+    await expect(runsRow.getByRole('link', { name: '打开' })).toHaveAttribute('href', `/runs/${rerunId}`)
   })
 
   test('OT-02a: 终端结束态无底栏 —— 重跑唯一入口在标题行（2026-09-20 裁决）', async ({ page }) => {

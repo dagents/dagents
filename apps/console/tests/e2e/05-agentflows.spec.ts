@@ -133,10 +133,12 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
 
   // ── UC-FLW-02: 查看单个 flow 详情/DAG (✅ implemented) ──────────────────
 
-  test('UC-FLW-02: run button jumps to canvas watch (detail page retired)', async ({ page, request }) => {
+  test('UC-FLW-02: run button lands on the run page, which links back to the canvas', async ({ page, request }) => {
     // 2026-08-30 三方协商：详情页退役，一次运行一个家 = 画布旁观。
     // hash 深链 #flow=&run= 通道随之删除 —— 本用例改为钉住 /flows 路由上
-    // 「运行 → 画布旁观」的新契约（/ 路由的同款旅程由 WF-12/UI-01 覆盖）。
+    // 「运行 → 落点」的契约（/ 路由的同款旅程由 WF-12/UI-01 覆盖）。
+    // 2026-12-29 产品经理走查第 1 轮 P1-1：落点改为运行现场页 /runs/:runId
+    // （在卡片上点运行的人要的是结果；画布退为「查看是怎么做的」，现场页页头有链接）。
     // 2026-09-17：自给自足播种 —— 此前依赖更早 spec 的环境残留 flow，
     // 全新库（CI / 隔离栈）下列表为空、首卡不存在而必挂。
     const flowId = await seedFlow(ctx!, request, {
@@ -153,11 +155,18 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     const dialog = page.locator('.modal-dialog.open')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: '开始运行' }).click()
-    // dev 模式画布路由首次访问有冷编译 —— 放宽（15s 在有存量卡片的
-    // dev 库上偶发超时，实测全程可达 16s+，放到 30s）
-    await page.waitForURL(/\/canvas\?run=/, { timeout: 30_000 })
-    // 跳到的旁观对象就是刚播种的 flow
-    await expect(page).toHaveURL(new RegExp(`/workflows/${flowId}/canvas\\?run=`))
+    // dev 模式路由首次访问有冷编译 —— 放宽（15s 在有存量卡片的 dev 库上偶发
+    // 超时，实测全程可达 16s+，放到 30s）
+    await page.waitForURL(/\/runs\/[0-9a-f-]+$/, { timeout: 30_000 })
+    // 现场页跑到终态：直接回复节点的文本就是终稿
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('run-detail')).toContainText('FLW-02 ok')
+    // 「查看是怎么做的」指向刚播种的 flow 的画布旁观
+    const runId = page.url().split('/runs/')[1]!
+    await expect(page.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      `/workflows/${flowId}/canvas?run=${runId}`,
+    )
   })
 
   test('UC-FLW-03 (partial): /workflows/:id/canvas renders an honest error state for an unknown id', async ({ page }) => {

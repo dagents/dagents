@@ -60,8 +60,8 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     await expect(page.locator('.fc-root')).toBeVisible({ timeout: 15_000 })
 
     // 回 flows 列表 → 卡片出现 → 运行（先开输入对话框，2026-08-29 起
-    // 输入/目录在这里收集）→ 开始运行 → 异步立即跳画布旁观（2026-08-30
-    // 三方协商：详情页退役，run 的家 = 画布旁观）
+    // 输入/目录在这里收集）→ 开始运行 → 异步立即落运行现场页（2026-12-29
+    // 产品经理走查第 1 轮 P1-1：此前跳画布旁观）
     await page.goto('/')
     const card = page.locator('.flow-card').filter({ hasText: 'e2e-ui01-journey' }).first()
     await expect(card).toBeVisible({ timeout: 15_000 })
@@ -69,7 +69,8 @@ test.describe('浏览器 UI 旅程（Tier C：UI）', () => {
     const runDialog = page.locator('.modal-dialog.open')
     await expect(runDialog).toBeVisible()
     await runDialog.getByRole('button', { name: '开始运行' }).click()
-    await page.waitForURL(/\/canvas\?run=/, { timeout: 30_000 })
+    await page.waitForURL(/\/runs\/[0-9a-f-]+$/, { timeout: 30_000 })
+    await expect(page.getByTestId('run-detail')).toBeVisible({ timeout: 30_000 })
     // 记下 id 供 dispose 清理（卡片链接或运行记录都带 id；从 URL 之外拿不到，用 API 反查）
     const list = await request.get('/api/workflows')
     const flows = ((await list.json()).data?.flows ?? []) as Array<{ id: string; name: string }>

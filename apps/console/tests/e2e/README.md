@@ -2,7 +2,7 @@
 
 > **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 画布编辑器；Chat 会话面 —— FAB 副驾 / `/chats/[id]` / 侧栏会话树 / `@flow` 命令 —— 2026-11 整体退役，相关 spec 已删除或改走非聊天等价路径）.
 > **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 后台工作流（全局运行页 / 画布「定时」/ 画布「Webhook」）+ 视口矩阵.
-> **Status（2026-12-26 重数）:** 29 个编号 spec 共 **146 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
+> **Status（2026-12-26 重数；2026-12-31 加入 33 号 spec，+5）:** 31 个编号 spec 共 **151 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
 
 This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the console UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
@@ -157,7 +157,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 
 ## Test Inventory
 
-30 spec files（29 个编号 spec + viewport-matrix；31 号为 2026-12-26「说需求 → 直接出结果」；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
+32 spec files（31 个编号 spec + viewport-matrix；31 号为 2026-12-26「说需求 → 直接出结果」，33 号为 2026-12-29 产品经理走查「路径缩短」；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
 
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
@@ -191,8 +191,9 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`30-webhook.spec.ts`](30-webhook.spec.ts) | 画布「Webhook」对话框（启用揭示地址 → 直打网关入口 202 → `/runs` 来源 Webhook；轮换 / 停用 409 / 幂等重放 / `?dialog=webhook` 深链直接打开） | WB-01~04 | 4 | 0 | 0 |
 | [`31-say-and-get-result.spec.ts`](31-say-and-get-result.spec.ts) | 说需求 → 直接出结果（一句话生成 → 自动起跑 → 运行现场页 `/runs/:runId`；起跑被拒回画布并说明原因；只生成不跑；运行中 / 失败 / 找不到三种形态；再跑一次。生成这一步走路由桩，落库 / 起跑 / 现场页全是真的）；对结果提意见走**真实**的网关修改管线（模型由 Mock LLM 脚本顶替，请求经 `route.continue` 注入 `selectedChatModel` 绕开本机 CLI）：版本快照可回滚 + 暖缓存重跑 + 新运行页头交代）；首页卡片以结果为中心（上次产出预览点进现场页；定时标签挂上 / 摘下）；页头的项目目录名 + 打开目录菜单（路由桩，只传目录 id；目录登记已注销时如实说明）；运行期间改动的文件（真临时目录 + 真网关：时段内写入的 md 列出并渲染，时段外的读不到）；挂起等输入在现场页直接应答（真网关：零模型流程挂起 → 问题与选项在本页 → 续跑到已完成；2026-12-28；2026-12-29 选项摆成卡片 + 输入框始终在场，节点没给选项时按需生成推荐回答——引擎钉在 Mock Provider，真网关生成并存 checkpoint、点一条填入可改） | SR-01~12 | 12 | 0 | 0 |
 | [`32-canvas-viewport-fit.spec.ts`](32-canvas-viewport-fit.spec.ts) | 画布视口自愈（保存的视口里一个节点都看不到 → 首屏 fitView；有节点 → 原样还原且不回写） | VF-01~02 | 2 | 0 | 0 |
+| [`33-short-paths.spec.ts`](33-short-paths.spec.ts) | 路径缩短与信息可见（产品经理走查第 1 轮，2026-12-29；全部零模型）：首页起跑被运行门拒绝——对话框提交前就预检、横幅说清是什么 / 怎么修 / 哪个节点、「去画布修」直达那个节点的检查器（`?node=` 用过即清）；挂起等输入的流程在首页卡片出「有运行在等你应答」直达应答框；失败的运行在现场页说出出错节点 + 人话结论、直达检查器；画布旁观页头有「运行现场页」；首页卡片的定时 / Webhook 标签可点直达对话框 | PP-01~05 | 5 | 0 | 0 |
 | [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
-| **Total** | | | **179 + 99\* = 278** | **15** | **2** |
+| **Total** | | | **184 + 99\* = 283** | **15** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 
