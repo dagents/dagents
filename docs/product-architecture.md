@@ -1,6 +1,13 @@
 # 产品方案架构分析（2026-08-22 起）
 
 > 对 [product-plan.md](product-plan.md) 七个方案（A–G）的架构分析：受力点、单源决策（AD-1~AD-6）、横切关切与里程碑修订。**活文档**：AD 决策随实施推进更新状态；一次性判断的原始记录见 [product-review.md](product-review.md)。B2 取消链的完整设计已独立成 spec：[superpowers/specs/2026-08-22-execution-cancellation-design.md](superpowers/specs/2026-08-22-execution-cancellation-design.md)。
+>
+> **2026-11-29 更新**：AD-1~AD-6 与逐方案分析是 2026-08-22 的架构判断，以下事实此后有变——① 依赖方向：`packages/daemon` 已删除，现为
+> `contracts ← {agent-adapters, db} ← gateway`，`workflow ← gateway`；② AD-1 的 chat 取消链、AD-6 的 `chats.status='running'` 重启清扫、
+> AD-3 的 chat / dispatch 写入方均已随聊天面与 Daemon 移除——执行注册表与 WS 中心改为 run 维度索引，boot sweep 现收敛 runs 在途行、悬空
+> span、悬空 checkpoint 与过期挂起；③ AD-5 的「Flowise 形状适配」已无对象（vendor 画布与 `/api/flowise/*` BFF 于 2026-09-05 拆除），
+> console BFF 只剩纯代理；④ 方案 C（codex 回归）与方案 E（适配器分级 `tiers.ts`）的产物已随适配器收敛（仅 `claude` / `openclaw`）删除；
+> ⑤ 方案 G 的模板参数化已落地（迁移 `1720000092000-add-flow-template-params`）。现状以 [`ARCHITECTURE.md`](ARCHITECTURE.md) 为准。
 
 ## 0. 总判断
 

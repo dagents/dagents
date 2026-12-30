@@ -11,12 +11,10 @@ import { app } from '../app.js'
 import { executionRegistry, type ExecutionHandle } from '../execution-registry.js'
 
 const runId = '00000000-0000-0000-0000-0000000000a1'
-const chatId = '00000000-0000-0000-0000-0000000000b1'
 
 /** 最小执行句柄：sendToNode 可注入桩。 */
 function makeHandle(sendToNode?: ExecutionHandle['sendToNode']): ExecutionHandle {
   return {
-    chatId,
     runId,
     kind: 'workflow-run',
     startedAt: Date.now(),

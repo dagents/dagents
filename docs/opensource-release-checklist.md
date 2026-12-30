@@ -30,7 +30,9 @@
       required（其 PR 触发带路径过滤，docs-only PR 不产生该 check 会永久卡住）
 - [ ] （可选）CODEOWNERS：有第二个维护者后再加
 
-## D. 首个 Release
+## D. Release 流程（0.3.0 起：一个标签同时出镜像与桌面安装包）
+
+首个 Release（v0.1.0，2026-08-22）的执行记录：
 
 - [x] 确认 `CHANGELOG.md` [0.1.0] 内容完整、日期正确（2026-08-22）
 - [x] `git tag v0.1.0 && git push origin v0.1.0` → release.yml 自动构建
@@ -38,6 +40,29 @@
 - [x] 验证 GHCR 包可见性为 public（否则镜像拉取需登录）
 - [x] 在 `docker-compose.yml` 的 dagents 服务加 `image: ghcr.io/dagents/dagents:latest`
       与 `build: .` 并存（本地无镜像时自动构建），README 补镜像拉取说明
+
+之后每个版本（`X.Y.Z`）的步骤——合并与打标签是对外且不可撤回的动作，由维护者亲自做：
+
+1. **合并前**：`CHANGELOG.md` 的 `## [X.Y.Z]` 段落已收好（顶部留一个空的 `[Unreleased]`
+   给下一段），底部 compare 链接已补（`[Unreleased]` 指向 `vX.Y.Z...HEAD`、新段落指向上一个
+   标签）；根 `package.json` 与 `apps/desktop/package.json` 的 `version` 已改成同一个号
+   （后者决定安装包文件名里的版本）。
+2. **打标签**：合并到 main 后 `git tag vX.Y.Z && git push origin vX.Y.Z`，`release.yml` 依次：
+   - `build` / `manifest`：多架构镜像推 GHCR，稳定版同时移动 `:latest`；
+   - `desktop`：调用 `desktop.yml`（`workflow_call`——打包步骤只有这一份）出四个安装包，
+     与镜像并行；
+   - `release`：等以上全部完成才发布。正文由 CHANGELOG 的 `[X.Y.Z]` 段落生成——导语 +
+     每条目的标题（按 Added / Fixed / Changed / Removed / Security 分组）+ 桌面版安装包表与
+     未签名安装说明；CHANGELOG 里没有这个段落时这一步直接失败，不会发出空正文。附件 =
+     `dagents-<版本>-setup.exe` / `-arm64.dmg` / `-x64.dmg` / `-x86_64.AppImage`
+     （文件名在 `apps/desktop/electron-builder.yml` 显式钉死，与 README 下载表同源）。
+3. **验收**：Release 页面四个附件齐全、正文开头与 CHANGELOG 导语一致；
+   `docker compose pull dagents && docker compose up` 起得来，`/api/v1/cli-runtimes`
+   带 `deployment: docker`；`ghcr.io/dagents/dagents:vX.Y.Z` 的多架构清单可见；
+   下载本平台的安装包能装能起（未签名提示按 README 的说明绕过）。
+
+0.3.0 的准备记录（2026-12-26）：版本号、CHANGELOG `[0.3.0]` 段落与链接、工作流改动、
+README 下载段都已在 PR #21 分支就位；合并与 `git push origin v0.3.0` 待维护者确认后执行。
 
 ## E. 发布叙事与渠道
 

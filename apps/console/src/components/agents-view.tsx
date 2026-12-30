@@ -25,25 +25,23 @@ import { useI18n } from '@/i18n'
 import '@/styles/agents.css'
 import {
   type AgentFilters,
-  type AgentKind,
-  type AgentStatus,
   type CatalogAgent,
+  type CatalogKind,
   AGENT_KINDS,
-  AGENT_STATUS_LABEL,
   NO_FILTERS,
+  UNSUPPORTED_KIND,
   filterAgents,
   fetchAgents,
   kindLabel,
 } from '@/lib/agents-catalog'
 
-// Filter chips show the 主流 (mainstream) CLI kinds — the 6 most common —
-// so the toolbar stays scannable. Less-common kinds (国产/ACP/特殊) are
-// still selectable via the create dialog and searchable by name/id/kind;
-// an unknown kind normalises to `remote`, which has its own chip.
-const KIND_FILTERS: AgentKind[] = AGENT_KINDS.filter((m) => m.group === '主流')
-  .map((m) => m.kind)
-  .concat(['remote'])
-const STATUS_FILTERS: AgentStatus[] = ['running', 'queued', 'idle', 'failed']
+// Filter chips: every supported kind (claude / openclaw) plus the explicit
+// unsupported fallback. Legacy rows whose stored kind is no longer runnable
+// are never normalised into a runnable kind — they land on the fallback chip
+// and stay findable by their raw kind name through the search box.
+// （2026-11-30：daemon 时代的状态筛选 chips 随生命周期状态模型退役 ——
+// 网关从不更新 `agents.status`，按它筛永远只有「空闲」。）
+const KIND_FILTERS: readonly CatalogKind[] = [...AGENT_KINDS.map((m) => m.kind), UNSUPPORTED_KIND]
 
 type Scope = 'mine' | 'all' | 'archived'
 const SCOPE_TABS: { key: Scope; label: string }[] = [
@@ -56,19 +54,15 @@ const SCOPE_TABS: { key: Scope; label: string }[] = [
  *  人格库。tab 同步到 ?tab=（plaza 可深链，聊天/画布入口直达）。 */
 type PageTab = 'agents' | 'plaza'
 
-type SortField = 'name' | 'load'
+/** Sort direction over the agent name (the only sort key since the load
+ *  estimate went away with the daemon dispatch model). */
+type SortDir = 'asc' | 'desc'
 
 function isArchived(a: CatalogAgent): boolean {
   return a.visibility === 'archived'
 }
 
-function compareAgents(a: CatalogAgent, b: CatalogAgent, field: SortField): number {
-  if (field === 'name') return a.name.localeCompare(b.name)
-  if (a.load !== b.load) return a.load - b.load
-  return a.name.localeCompare(b.name)
-}
-
-function glyphClass(kind: AgentKind): string {
+function glyphClass(kind: CatalogKind): string {
   return `agent-glyph kind-${kind}`
 }
 
@@ -92,10 +86,7 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
   const [error, setError] = useState<string | null>(null)
   const [filters, setFilters] = useState<AgentFilters>(NO_FILTERS)
   const [scope, setScope] = useState<Scope>('all')
-  const [sort, setSort] = useState<{ field: SortField; dir: 'asc' | 'desc' }>({
-    field: 'name',
-    dir: 'asc',
-  })
+  const [sortDir, setSortDir] = useState<SortDir>('asc')
   const [createOpen, setCreateOpen] = useState(false)
   const [tab, setTab] = useState<PageTab>(initialTab)
 
@@ -148,19 +139,16 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
 
   const visibleSorted = useMemo(() => {
     const filtered = filterAgents(scoped, filters)
-    const dir = sort.dir === 'asc' ? 1 : -1
-    return [...filtered].sort((a, b) => compareAgents(a, b, sort.field) * dir)
-  }, [scoped, filters, sort])
+    const dir = sortDir === 'asc' ? 1 : -1
+    return [...filtered].sort((a, b) => a.name.localeCompare(b.name) * dir)
+  }, [scoped, filters, sortDir])
 
-  const toggleFilter = useCallback(
-    <K extends 'kind' | 'status' | 'role'>(key: K, value: string) => {
-      setFilters((prev) => ({
-        ...prev,
-        [key]: prev[key] === value ? null : (value as AgentFilters[K]),
-      }))
-    },
-    [],
-  )
+  const toggleFilter = useCallback(<K extends 'kind' | 'role'>(key: K, value: string) => {
+    setFilters((prev) => ({
+      ...prev,
+      [key]: prev[key] === value ? null : (value as AgentFilters[K]),
+    }))
+  }, [])
 
   const handleCreated = useCallback(
     (id: string) => {
@@ -278,50 +266,17 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
                 {t(kindLabel(k))}
               </button>
             ))}
-            {STATUS_FILTERS.map((s) => (
-              <button
-                key={s}
-                type="button"
-                className="filter-chip"
-                aria-pressed={filters.status === s}
-                onClick={() => toggleFilter('status', s)}
-              >
-                {t(AGENT_STATUS_LABEL[s])}
-              </button>
-            ))}
             <div className="grow" />
-            {/* Sort toggle — clicking the active field flips the direction. */}
+            {/* Sort toggle — name is the only sort key; clicking flips the
+             * direction (the arrow in the label is the state). */}
             <button
               type="button"
               className="filter-chip"
-              aria-pressed={sort.field === 'name'}
               title={t('按名称排序')}
-              onClick={() =>
-                setSort((p) =>
-                  p.field === 'name'
-                    ? { field: 'name', dir: p.dir === 'asc' ? 'desc' : 'asc' }
-                    : { field: 'name', dir: 'asc' },
-                )
-              }
+              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
             >
               {t('名称')}
-              {sort.field === 'name' ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
-            </button>
-            <button
-              type="button"
-              className="filter-chip"
-              aria-pressed={sort.field === 'load'}
-              title={t('按负载排序')}
-              onClick={() =>
-                setSort((p) =>
-                  p.field === 'load'
-                    ? { field: 'load', dir: p.dir === 'asc' ? 'desc' : 'asc' }
-                    : { field: 'load', dir: 'desc' },
-                )
-              }
-            >
-              {t('负载')}
-              {sort.field === 'load' ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}
+              {sortDir === 'asc' ? ' ↑' : ' ↓'}
             </button>
           </div>
 
@@ -337,7 +292,7 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
           {/* card list — mirrors flow-card visual language */}
           <div className="agent-cards">
             {loading && agents.length === 0 ? (
-              /* PX-F09：骨架复刻 agent 卡真实分区（头像+标题+描述+meta） */
+              /* PX-F09：骨架复刻 agent 卡真实分区（头像+标题+描述） */
               <SkeletonList rows={5} shape="agent-card" />
             ) : visibleSorted.length === 0 && !error ? (
               <div className="empty-state">
@@ -392,85 +347,65 @@ export function AgentsView({ initialTab = 'agents' }: AgentsViewProps): React.Re
                 )}
               </div>
             ) : (
-              visibleSorted.map((a, i) => (
-                <div
-                  key={a.id}
-                  className="agent-card enter-rise"
-                  style={{ '--enter-i': i } as React.CSSProperties}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={t('查看 agent {name} 详情', { name: a.name })}
-                  onClick={() => onRowClick(a.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault()
-                      onRowClick(a.id)
-                    }
-                  }}
-                >
-                  <div className="agent-card-head">
-                    <div className={glyphClass(a.kind)} aria-hidden="true">
-                      {nameInitial(a.name)}
-                    </div>
-                    <div className="agent-info">
-                      <div className="agent-title">
-                        <span className="nm">{a.name}</span>
-                        <span className="kind-badge">{t(kindLabel(a.kind))}</span>
+              visibleSorted.map((a, i) => {
+                const kindUnsupported = a.kind === UNSUPPORTED_KIND
+                return (
+                  <div
+                    key={a.id}
+                    className="agent-card enter-rise"
+                    style={{ '--enter-i': i } as React.CSSProperties}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={t('查看 agent {name} 详情', { name: a.name })}
+                    onClick={() => onRowClick(a.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        onRowClick(a.id)
+                      }
+                    }}
+                  >
+                    <div className="agent-card-head">
+                      <div className={glyphClass(a.kind)} aria-hidden="true">
+                        {nameInitial(a.name)}
                       </div>
-                      {/* instructions/summary preview — xs/muted, single line (PX-A01) */}
-                      <div className="desc" title={a.summary || a.capability.summary || undefined}>
-                        {a.summary || a.capability.summary}
+                      <div className="agent-info">
+                        <div className="agent-title">
+                          <span className="nm">{a.name}</span>
+                          {/* 存量旧 kind：中性 chip + title 保留原始 kind 名（不改写、不崩溃） */}
+                          <span
+                            className="kind-badge"
+                            title={kindUnsupported ? a.rawKind : undefined}
+                          >
+                            {t(kindLabel(a.kind))}
+                          </span>
+                        </div>
+                        {/* instructions/summary preview — xs/muted, single line (PX-A01) */}
+                        <div className="desc" title={a.summary || undefined}>
+                          {a.summary}
+                        </div>
+                      </div>
+                      <div className="card-actions">
+                        {/* Whole card already navigates to the detail page — this
+                         * shortcut goes one step further to the EDIT form. */}
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          title={t('编辑 Agent')}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            router.push(`/agents/${a.id}/edit`)
+                          }}
+                        >
+                          <Icon name="pencil" className="ic-12" />
+                          {t('编辑')}
+                        </button>
                       </div>
                     </div>
-                    <div className="card-actions">
-                      {/* Whole card already navigates to the detail page — this
-                       * shortcut goes one step further to the EDIT form. */}
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        title={t('编辑 Agent')}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          router.push(`/agents/${a.id}/edit`)
-                        }}
-                      >
-                        <Icon name="pencil" className="ic-12" />
-                        {t('编辑')}
-                      </button>
-                    </div>
+                    {/* 状态 meta 行已随生命周期状态模型下线（2026-11-30） */}
                   </div>
-                  {/* meta row — status via the shell .status baseline primitive;
-                  quantitative meta (load/cost) anchors the right edge. */}
-                  <div className="agent-card-meta">
-                    <span className={`status ${a.status}`}>
-                      <span className="dot" />
-                      {t(AGENT_STATUS_LABEL[a.status])}
-                    </span>
-                    {a.run ? <span className="meta-run">{a.run}</span> : null}
-                    <div className="grow" />
-                    {/* load 仍是前端按运行时长的推算（带「估」标记）；cost 自
-                    2026-08-22 方案 D 起只显示实测值（usage.cost），无计价
-                    数据时显示「—」（未计价），不再折算。 */}
-                    <div className="agent-load" title={t('按运行时长推算的负载估计，非实时监控')}>
-                      <div className="load-bar">
-                        <span
-                          className={`load-fill${a.load > 85 ? ' danger' : a.load > 70 ? ' warn' : ''}`}
-                          style={{ width: `${a.load}%` }}
-                        />
-                      </div>
-                      <span className="load-val mono">{t('{n}% 估', { n: a.load })}</span>
-                    </div>
-                    {a.cost != null ? (
-                      <span
-                        className="chip chip-tag"
-                        title={t('最近任务的实测成本；无单价数据时显示「—」（未计价）')}
-                      >
-                        {a.cost}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              ))
+                )
+              })
             )}
           </div>
         </>

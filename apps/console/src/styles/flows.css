@@ -32,6 +32,10 @@
 .flow-list-page .flow-info .nm { font-size: var(--text-md); font-weight: 600; color: var(--fg); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .flow-list-page .flow-info .sub { font-size: var(--text-xs); color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: var(--space-1); flex-wrap: wrap; }
 .flow-list-page .flow-info .sub .mono { font-family: var(--font-mono); color: var(--meta); }
+/* 案例账本（2026-12-14）：卡片面的成品率 / 每份成本；成品率低于一半按警示色 */
+.flow-list-page .flow-info .sub .flow-ledger-chip { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.flow-list-page .flow-info .sub .flow-ledger-chip.is-low { color: var(--warn-text); }
+.flow-list-page .flow-info .sub .flow-ledger-chip.is-unpriced { color: var(--muted); }
 /* 删除 = 纯图标紧凑钮（2026-09-19）：28px 方形居中，去横向文字 padding。
    特异性须压过同文件 .flow-list-page .card-actions .btn-sm 的 12px 横向 padding
    （否则 28px 盒内只剩 2px 内容宽，图标被压成细条不可见）。 */
@@ -55,6 +59,41 @@
   .flow-list-page .flow-card:focus-within .card-actions .btn-secondary,
   .flow-list-page .flow-card:hover .card-actions .btn-ghost,
   .flow-list-page .flow-card:focus-within .card-actions .btn-ghost { opacity: 1; }
+}
+/* 卡内删除确认条（flows-view 行内二次确认）。类名是历史遗留 —— 规则原在
+   chat-nav-sidebar.css（Chat 会话行的删除确认），Chat 会话面 2026-11 退役
+   时随唯一消费者 flows-view 迁入本文件；类名不改以免无谓的机械 diff。
+   display/align/gap/padding 由元素上的内联样式覆盖。 */
+.chat-nav-chat-delete-confirm {
+  height: 30px;
+  padding: 0 8px 0 16px;
+  font-size: var(--text-xs);
+  color: var(--fg-2);
+  background: var(--danger-soft);
+  border-radius: var(--radius-sm);
+}
+
+/* 删除确认行（2026-12-26）：文案 + 「同时删除运行记录」勾选 + 按钮。此前
+   排布写在组件的内联 style 里；加勾选项时顺手落到类上（行内样式棘轮 −1）。 */
+.flow-delete-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  height: auto;
+  padding: var(--space-2) var(--space-4);
+}
+.flow-delete-runs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.flow-delete-runs input {
+  margin: 0;
+  accent-color: var(--danger);
+  cursor: pointer;
 }
 
 /* 展开区显隐规则在 flow-runs.css 单源维护（2026-09-06 修复跨文件
@@ -92,6 +131,24 @@
   line-height: 1.5;
   color: var(--danger-text);
 }
+/* 生成失败的人话层（2026-12-31）：怎么办 + 去哪儿配，跟在网关原文下面 */
+.fdialog-error-hint { margin-top: var(--space-1); color: var(--fg-2); }
+.fdialog-error-action { margin-top: var(--space-2); }
+/* 提交前的就绪预警（2026-12-31 产品经理走查第 3 轮 P1）：没有模型时生成一定失败——
+   琥珀色一行 + 「去设置」，与红色失败态区分（还没失败，是预告） */
+.fdialog-readiness {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md, 8px);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  color: var(--warn-text);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.fdialog-readiness span { display: block; }
+.fdialog-readiness .fdialog-error-action { color: var(--fg-1); }
+
 
 /* PX-F06：prompt 框主视觉 —— 大一档字 + 呼吸式聚焦提示 */
 .genflow-prompt { font-size: var(--text-md); min-height: 108px; }
@@ -170,7 +227,8 @@
 .skel-flow-card .skel-actions { display: flex; gap: var(--space-1); flex-shrink: 0; }
 .skel-flow-card .skel-actions .btn { width: 56px; height: 28px; border-radius: var(--radius-sm); }
 
-/* agent-card 形状：头像圆 + 标题 40% + 描述条 + meta 圆点短条 */
+/* agent-card 形状：头像圆 + 标题 40% + 描述条（状态 meta 行已随生命周期
+   状态模型下线，2026-11-30） */
 .skel-agent-card {
   display: flex;
   align-items: flex-start;
@@ -183,16 +241,17 @@
 }
 .skel-agent-card .skel-avatar { width: 36px; height: 36px; border-radius: 50%; flex-shrink: 0; }
 .skel-agent-card .skel-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 7px; }
-.skel-agent-card .skel-meta { display: flex; align-items: center; gap: var(--space-2); }
-.skel-agent-card .skel-meta .dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
 
 /* ── 移动端（PX-G10 分项）：375px 无横向滚动 ─────────────────── */
 @media (max-width: 640px) {
   .flow-list-page .flow-toolbar { gap: var(--space-2); }
   .flow-list-page .flow-toolbar .list-search { flex: 1 1 100%; max-width: none; min-width: 0; }
   .flow-list-page .flow-card-head { padding: var(--space-3); gap: var(--space-2); }
-  /* 卡片操作不完全消失（shell.css 原样隐藏了整组）：只留「运行」主操作 */
+  /* 卡片操作不完全消失（shell.css 原样隐藏了整组）：只留「运行」主操作——
+     .btn-accent 得显式放回来：shell.css 的 ≤1024px 规则把它（非首个 .btn）也
+     display:none 了，只恢复容器的话手机上一个按钮都看不见 */
   .flow-list-page .flow-card .card-actions { display: flex; }
+  .flow-list-page .flow-card .card-actions .btn-accent { display: inline-flex; }
   .flow-list-page .flow-card .card-actions .btn-secondary,
   .flow-list-page .flow-card .card-actions .btn-ghost { display: none; opacity: 1; }
 }
@@ -236,4 +295,49 @@
   cursor: pointer;
   white-space: nowrap;
   padding: 2px 4px;
+}
+
+/* ── 运行门拒绝横幅（flows-view，2026-12-29 产品走查第 1 轮 P1-2）──
+   起跑被拒：一句话 + 修法 + 逐条诊断 + 「去画布修」直达要改的节点。左侧红条
+   与 agents-error 同语言，但正文可多行、动作靠右。 */
+.flow-run-reject {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid color-mix(in srgb, var(--danger-text) 35%, transparent);
+  border-left: 3px solid var(--danger-text);
+  border-radius: var(--radius-md);
+  background: var(--danger-soft);
+}
+.flow-run-reject-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+}
+.flow-run-reject-text {
+  color: var(--danger-text);
+  font-weight: 600;
+}
+.flow-run-reject-line {
+  color: var(--fg-2);
+  overflow-wrap: anywhere;
+}
+/* 拒绝横幅里的网关原文：折叠在「技术细节」下，不与人话并排成两句 */
+.flow-run-reject-tech summary {
+  cursor: pointer;
+  color: var(--fg-2);
+  font-size: var(--text-xs);
+  user-select: none;
+}
+.flow-run-reject-tech[open] summary {
+  margin-bottom: var(--space-1);
+}
+.flow-run-reject > .btn {
+  flex: none;
 }

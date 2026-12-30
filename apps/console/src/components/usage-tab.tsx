@@ -5,26 +5,38 @@
  *
  * 数据只来自 gateway `GET /api/v1/usage/summary`（console BFF 纯代理），
  * 三块视图：总览卡（成本/token/未计价 token/事件数）、按天条形（纯 div
- * 宽度百分比，不引图表库）、按 Agent / 按 Flow 两张表。7/30/90 天窗口
- * 切换。所有数字为 gateway 聚合的实测值 —— 前端零折算（旧 flat $0.01/1k
- * 估算层已删，见 agents-catalog.ts deriveCost）。
+ * 宽度百分比，不引图表库）、按 Flow 一张表。7/30/90 天窗口切换。所有数字
+ * 为 gateway 聚合的实测值 —— 前端零折算（旧 flat $0.01/1k 估算层已删，
+ * 2026-08-22 方案 D）。
+ *
+ * 「按 Agent」表 2026-11-30 下线：usage_events.agent_id 只有已移除的对话
+ * 路径写过，工作流 run 记账不带 agent —— 该表对新数据永远为空。按 Agent
+ * 分摊要等节点级记账（每个 Agent 节点一条 usage_events）落地再回来。
  *
  * 「未计价」= 写入时单价未知的 token（usage_events.priced=false），
  * 价格表补齐后可回算重定价 —— 单列展示，绝不并入成本冒充实测。
+ *
+ * 页首是「花费上限」卡（budget-settings.tsx，2026-12-26）：刹车挨着账单放，
+ * 用户看到今天花了多少，顺手就能设上限；没设上限、没有用量记录时也照常显示。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Icon } from '@/components/icon'
 import { SkeletonList } from '@/components/skeleton'
+import { BudgetSettings } from '@/components/budget-settings'
 import { useI18n } from '@/i18n'
 import {
+  USAGE_FLOW_ROWS_FOLD,
   type UsageByDay,
   type UsageSummary,
+  dayBars,
   fetchUsageSummary,
   formatTokens,
+  formatUsageDate,
   formatUsd,
-  dayBars,
+  usageFlowRows,
 } from '@/lib/usage-summary'
+import './usage-tab.css'
 
 const RANGE_OPTIONS = [7, 30, 90] as const
 
@@ -36,12 +48,6 @@ const RANGE_OPTIONS = [7, 30, 90] as const
 function splitUnit(formatted: string): [value: string, unit: string] {
   const m = /^(.*?)(k|M)$/.exec(formatted)
   return m ? [m[1], m[2]] : [formatted, '']
-}
-
-/** 数字单元格的公共度量：mono + tabular-nums + 右对齐（px 值挂尾）。 */
-const numCellStyle: React.CSSProperties = {
-  textAlign: 'right',
-  fontVariantNumeric: 'tabular-nums',
 }
 
 /** 单位后缀 —— 11px meta，随数字尾部。 */
@@ -78,18 +84,20 @@ export function UsageTab(props: { label: string }): React.ReactElement {
   }, [load, days])
 
   const bars = useMemo(() => dayBars(summary?.byDay ?? []), [summary])
+  const flowRows = useMemo(() => usageFlowRows(summary?.byFlow ?? []), [summary])
+  const [showAll, setShowAll] = useState(false)
   const hasData = (summary?.totals.events ?? 0) > 0
 
   return (
     <section className="settings-section active" aria-label={t(heading)}>
-      <div className="row-between mb-4">
-        <div>
-          <div className="card-title" style={{ fontSize: 'var(--text-lg)' }}>{t(heading)}</div>
-          <div className="muted mt-2" style={{ fontSize: 'var(--text-sm)' }}>
+      <div className="row-between mb-4 usage-head">
+        <div className="usage-head-main">
+          <div className="card-title usage-head-title">{t(heading)}</div>
+          <div className="muted mt-2 usage-head-sub">
             {t('按实测 token 用量与模型单价汇总的成本账单。数据自埋点上线起累计，历史执行不回填。')}
           </div>
         </div>
-        <div className="row-between" style={{ gap: 'var(--space-2)' }}>
+        <div className="row-between usage-head-controls">
           {RANGE_OPTIONS.map((r) => (
             <button
               key={r}
@@ -112,6 +120,8 @@ export function UsageTab(props: { label: string }): React.ReactElement {
           </button>
         </div>
       </div>
+
+      <BudgetSettings />
 
       {error ? (
         <div
@@ -140,7 +150,7 @@ export function UsageTab(props: { label: string }): React.ReactElement {
           <Icon name="dashboard" style={{ width: 40, height: 40, opacity: 0.7 }} aria-hidden="true" />
           <div className="h">{t('还没有用量记录')}</div>
           <div className="d">
-            {t('执行一次对话或工作流后，实测 token 与成本会出现在这里。账单自埋点上线起累计，历史执行不回填。')}
+            {t('运行一次工作流后，实测 token 与成本会出现在这里。账单自埋点上线起累计，历史执行不回填。')}
           </div>
         </div>
       ) : (
@@ -168,7 +178,7 @@ export function UsageTab(props: { label: string }): React.ReactElement {
             <UsageCard
               label={t('事件数')}
               value={String(summary?.totals.events ?? 0)}
-              hint={t('对话 / 工作流 / 任务的终态记账条数')}
+              hint={t('工作流运行的终态记账条数')}
             />
           </div>
 
@@ -194,90 +204,69 @@ export function UsageTab(props: { label: string }): React.ReactElement {
             </div>
           </div>
 
-          {/* 按 Agent / 按 Flow 两张表 */}
-          <div className="card mb-4">
-            <div className="card-head">
-              <div className="card-title">{t('按 Agent')}</div>
-              <span className="hint">{t('仅统计对话路径（Agent 直接执行）')}</span>
-            </div>
-            <div className="table-wrap">
-              <table className="data" style={{ width: '100%' }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '34%' }}>{t('Agent')}</th>
-                    <th style={{ width: '22%', textAlign: 'right' }}>{t('成本')}</th>
-                    <th style={{ width: '22%', textAlign: 'right' }}>{t('Token')}</th>
-                    <th style={{ textAlign: 'right' }}>{t('计价状态')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summary && summary.byAgent.length > 0 ? (
-                    summary.byAgent.map((a) => {
-                      const [tokVal, tokUnit] = splitUnit(formatTokens(a.tokens))
-                      return (
-                        <tr key={a.agentId ?? a.agentName}>
-                          <td>
-                            <span className="nm">{a.agentName ?? t('（已删除）')}</span>
-                          </td>
-                          <td className="mono" style={numCellStyle}>{formatUsd(a.cost)}</td>
-                          <td className="mono" style={numCellStyle}>
-                            {tokVal}<UnitSuffix unit={tokUnit} />
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            {a.priced ? (
-                              <span className="chip chip-outline" style={{ fontSize: 'var(--text-2xs)' }}>{t('已计价')}</span>
-                            ) : (
-                              <span className="chip chip-outline" style={{ fontSize: 'var(--text-2xs)' }}>{t('含未计价')}</span>
-                            )}
-                          </td>
-                        </tr>
-                      )
-                    })
-                  ) : (
-                    <tr>
-                      <td colSpan={4} className="tc muted" style={{ padding: 'var(--space-12)' }}>
-                        {t('窗口内没有 Agent 对话用量。')}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
+          {/* 按工作流表：已删除流程聚合为一行（lib/usage-summary 的 usageFlowRows），
+              超过 USAGE_FLOW_ROWS_FOLD 行先折叠（挑刺客户第 2 轮）。 */}
           <div className="card">
             <div className="card-head">
-              <div className="card-title">{t('按 Flow')}</div>
+              <div className="card-title">{t('按工作流')}</div>
               <span className="hint">{t('工作流 run 的执行用量')}</span>
             </div>
             <div className="table-wrap">
-              <table className="data" style={{ width: '100%' }}>
+              <table className="data usage-flow-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '34%' }}>{t('Flow')}</th>
-                    <th style={{ width: '22%', textAlign: 'right' }}>{t('成本')}</th>
-                    <th style={{ textAlign: 'right' }}>{t('Token')}</th>
+                    <th className="usage-col-name">{t('工作流')}</th>
+                    <th className="usage-col-last">{t('最近用量')}</th>
+                    <th className="usage-num">{t('成本')}</th>
+                    <th className="usage-num">{t('Token')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {summary && summary.byFlow.length > 0 ? (
-                    summary.byFlow.map((f) => {
-                      const [tokVal, tokUnit] = splitUnit(formatTokens(f.tokens))
-                      return (
-                        <tr key={f.flowId ?? f.flowName}>
-                          <td>
-                            <span className="nm">{f.flowName ?? t('（已删除）')}</span>
-                          </td>
-                          <td className="mono" style={numCellStyle}>{formatUsd(f.cost)}</td>
-                          <td className="mono" style={numCellStyle}>
-                            {tokVal}<UnitSuffix unit={tokUnit} />
+                  {flowRows.length > 0 ? (
+                    <>
+                      {(showAll ? flowRows : flowRows.slice(0, USAGE_FLOW_ROWS_FOLD)).map((r) => {
+                        const [tokVal, tokUnit] = splitUnit(formatTokens(r.tokens))
+                        return (
+                          <tr key={r.key} data-testid={r.deletedCount > 0 ? 'usage-deleted-row' : undefined}>
+                            <td>
+                              <span className="nm">
+                                {r.name ?? t('已删除的 {n} 个流程', { n: r.deletedCount })}
+                              </span>
+                              {r.deletedCount > 0 && (
+                                <div className="usage-deleted-hint muted">
+                                  {t('流程删除后账单不再带名字，这里合并显示；想留名字就先别删流程。')}
+                                </div>
+                              )}
+                            </td>
+                            <td className="mono usage-col-last" title={r.lastUsedAt ?? undefined}>
+                              {formatUsageDate(r.lastUsedAt)}
+                            </td>
+                            <td className="mono usage-num">{formatUsd(r.cost)}</td>
+                            <td className="mono usage-num">
+                              {tokVal}<UnitSuffix unit={tokUnit} />
+                            </td>
+                          </tr>
+                        )
+                      })}
+                      {flowRows.length > USAGE_FLOW_ROWS_FOLD && (
+                        <tr>
+                          <td colSpan={4} className="tc usage-fold-cell">
+                            <button
+                              type="button"
+                              className="btn btn-secondary btn-sm"
+                              onClick={() => setShowAll((v) => !v)}
+                            >
+                              {showAll
+                                ? t('只显示前 {n} 行', { n: USAGE_FLOW_ROWS_FOLD })
+                                : t('显示全部 {n} 行', { n: flowRows.length })}
+                            </button>
                           </td>
                         </tr>
-                      )
-                    })
+                      )}
+                    </>
                   ) : (
                     <tr>
-                      <td colSpan={3} className="tc muted" style={{ padding: 'var(--space-12)' }}>
+                      <td colSpan={4} className="tc muted usage-empty-cell">
                         {t('窗口内没有工作流用量。')}
                       </td>
                     </tr>
@@ -288,7 +277,7 @@ export function UsageTab(props: { label: string }): React.ReactElement {
           </div>
 
           <p className="muted mt-3" style={{ fontSize: 'var(--text-xs)', lineHeight: 1.6 }}>
-            {t('成本 = 实测 token × 模型单价（内置参考价可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。')}
+            {t('成本 = 实测 token × 模型单价。本地 CLI 的用量优先取 CLI 上报的厂商金额，其余按内置参考价（可用环境变量 DAGENTS_PRICE_OVERRIDES 校正）。单价未知的模型只记 token，不计成本。')}
           </p>
         </div>
       )}

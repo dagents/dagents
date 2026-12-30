@@ -25,10 +25,35 @@ export interface AuditRow {
   created_at: Date
 }
 
+/** 动作动词（审计页「只看删除类」的筛选维度）：按 action 的动词归类，与控制台徽章
+ *  配色 actionTone 同一套判据、同一套先后（create → update → delete → 其余）。 */
+export type AuditVerb = 'create' | 'update' | 'delete' | 'other'
+
+const VERB_CREATE = `(action ~* '(create|add)' OR action ILIKE 'post%')`
+const VERB_UPDATE = `action ~* '(update|patch|rotate|toggle)'`
+const VERB_DELETE = `action ~* '(delete|remove|revoke)'`
+
+/** verb → SQL 条件（静态串，不含用户输入）。 */
+export function auditVerbClause(verb: AuditVerb): string {
+  switch (verb) {
+    case 'create':
+      return VERB_CREATE
+    case 'update':
+      return `(NOT ${VERB_CREATE} AND ${VERB_UPDATE})`
+    case 'delete':
+      return `(NOT ${VERB_CREATE} AND NOT ${VERB_UPDATE} AND ${VERB_DELETE})`
+    case 'other':
+      return `(NOT ${VERB_CREATE} AND NOT ${VERB_UPDATE} AND NOT ${VERB_DELETE})`
+  }
+}
+
 export interface AuditListFilters {
   actorType?: string
   actorId?: string
   action?: string
+  /** 动作动词筛选（2026-12-31 产品经理走查第 2 轮 P3-5：此前只能精确写出 workflow.delete
+   *  这种内部命名才筛得出来——用户得先猜中词表）。 */
+  verb?: AuditVerb
   targetType?: string
   targetId?: string
   runId?: string
@@ -61,6 +86,9 @@ export async function listAuditRecords(filters: AuditListFilters): Promise<Audit
   if (filters.action) {
     params.push(filters.action)
     clauses.push(`action = $${params.length}`)
+  }
+  if (filters.verb) {
+    clauses.push(auditVerbClause(filters.verb))
   }
   if (filters.targetType) {
     params.push(filters.targetType)

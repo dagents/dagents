@@ -7,10 +7,7 @@
  * 最小列投影。
  */
 import { runQuery } from '@dagents/db'
-import { createLogger } from '@dagents/shared'
-import { decryptSecret, encrypt, encryptionConfigured } from '../crypto.js'
-
-const log = createLogger({ svc: 'gateway:llm-providers' })
+import { decryptSecret, encodeSecret } from '../crypto.js'
 
 export interface LlmProviderRow {
   id: string
@@ -35,19 +32,6 @@ function maskApiKey(key: string): string {
     return `${key.slice(0, 3)}...`
   }
   return '...'
-}
-
-/**
- * Encrypt an API key for at-rest storage. Uses AES-256-GCM when ENCRYPTION_KEY
- * is configured; falls back to legacy Base64 for dev without encryption (with
- * a log warning) so the gateway still boots.
- */
-function encodeApiKey(plain: string): string {
-  if (encryptionConfigured()) {
-    return encrypt(plain)
-  }
-  log.warn('ENCRYPTION_KEY not set — API key stored with legacy Base64 (not secure!)')
-  return Buffer.from(plain).toString('base64')
 }
 
 export function normalizeProvider(r: LlmProviderRow) {
@@ -113,7 +97,7 @@ export async function createLlmProvider(input: {
       input.name,
       input.providerType,
       input.baseUrl,
-      encodeApiKey(input.apiKey),
+      encodeSecret(input.apiKey),
       input.defaultModel,
       input.modelsJson,
       input.status,
@@ -155,7 +139,7 @@ export async function updateLlmProviderFields(
     sets.push(`base_url = $${params.length}`)
   }
   if (patch.apiKey !== undefined) {
-    params.push(encodeApiKey(patch.apiKey))
+    params.push(encodeSecret(patch.apiKey))
     sets.push(`api_key = $${params.length}`)
   }
   if (patch.defaultModel !== undefined) {

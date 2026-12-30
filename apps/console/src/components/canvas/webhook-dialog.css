@@ -1,0 +1,178 @@
+/* WebhookDialog —— 画布「Webhook」对话框（2026-11 后台工作流）。
+ * 被 webhook-dialog.tsx 显式 import。外壳复用 dialog.css 的 modal-dialog
+ * 与 shell.css 的 .switch / .select / .field / .btn 原语；这里只写状态行、
+ * token 揭示面板与危险区。颜色一律走 tokens。 */
+
+.wh-head-text {
+  min-width: 0;
+}
+.wh-subtitle {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.wh-error-detail {
+  margin-top: 4px;
+  font-size: var(--text-xs);
+  opacity: 0.85;
+  word-break: break-word;
+}
+.wh-section {
+  margin-bottom: 0;
+}
+
+/* ── 状态行 ─────────────────────────────────────────────────────────── */
+.wh-state-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.wh-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--muted);
+}
+.wh-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--meta);
+  flex-shrink: 0;
+}
+.wh-state.is-on {
+  color: var(--success-text);
+}
+.wh-state.is-on .wh-state-dot {
+  background: var(--success);
+}
+.wh-state.is-off {
+  color: var(--warn-text);
+}
+.wh-state.is-off .wh-state-dot {
+  background: var(--warn);
+}
+.wh-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--meta);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── token 揭示面板（只在铸造后出现）─────────────────────────────────── */
+.wh-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+.wh-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--warn-text);
+}
+.wh-warning svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.wh-path {
+  display: block;
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  word-break: break-all;
+  user-select: all;
+}
+.wh-curl {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-xs);
+  background: var(--bg);
+  color: var(--fg-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+.wh-reveal-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+/* 未配置 / 未揭示时的说明块 */
+.wh-note {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--fg-2);
+}
+.wh-hint {
+  font-size: var(--text-2xs);
+  line-height: 1.6;
+  color: var(--meta);
+}
+.wh-reveal .wh-hint,
+.wh-section .wh-hint {
+  margin-top: var(--space-2);
+}
+.wh-save-dir {
+  margin-top: var(--space-2);
+}
+
+/* ── 危险区 ─────────────────────────────────────────────────────────── */
+.wh-danger-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+.wh-danger-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.wh-danger-text {
+  min-width: 0;
+}
+.wh-danger-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg);
+}
+.wh-danger-desc {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .wh-danger-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

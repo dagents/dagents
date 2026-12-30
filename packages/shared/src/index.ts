@@ -1,5 +1,4 @@
 export * from './logger.js'
-export * from './errors.js'
 export * from './trace.js'
 
 // otel.ts is intentionally NOT re-exported here — it is exposed via the

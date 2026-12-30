@@ -1,0 +1,23 @@
+/* DirectorySelect（2026-12-29，项目目录在用的地方就能加）：下拉 + 「添加目录」同一行；
+   窄屏放不下时按钮换到下一行，不挤成一个字一行。
+   .input / .select 基座在 shell.css（width:100%）；这里 flex-basis 不为 auto，
+   width 不参与主轴计算——下拉按剩余空间伸展，按钮保持本宽。 */
+.dir-select-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dir-select-row > select {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+/* .btn-sm 比 .input 矮一截（--ctl-sm 对 --ctl-lg）：同一行里拉齐到输入框的高度 */
+.dir-select-row > .dir-select-add {
+  flex: 0 0 auto;
+  height: var(--ctl-lg);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}

@@ -1,16 +1,16 @@
 /**
- * Console → gateway agents-list proxy (M5a.2 / P1.10.T4).
+ * Console → gateway agents-list proxy.
  *
  * The browser agents view GETs `/api/agents`; this route forwards to the
  * gateway's unified agents route
- * (`${gatewayUrl()}/api/v1/agents`), which queries the `agents` table (LEFT
- * JOIN agent_daemons + daemons + dispatch_tasks) and returns a design-aligned
- * DTO. Keeping the gateway URL server-side matches the chat proxy's posture
- * (see api/chat/route.ts): no CORS, no origin leak, one consistent proxy layer.
+ * (`${gatewayUrl()}/api/v1/agents`), which reads the `agents` table and
+ * returns a design-aligned DTO. Keeping the gateway URL server-side matches
+ * the other proxies' posture: no CORS, no origin leak, one consistent proxy
+ * layer.
  *
  * Query params (`kind`/`status`/`role`/`region`/`q`) are forwarded as-is even
- * though the dispatch route currently filters client-side — the gateway passes
- * them through, and a future server-side filter can consume them without a
+ * though filtering happens client-side today — the gateway passes them
+ * through, and a future server-side filter can consume them without a
  * console change. `x-run-id` is always threaded through (generated if
  * the caller omitted one, so every hop is traceable).
  *

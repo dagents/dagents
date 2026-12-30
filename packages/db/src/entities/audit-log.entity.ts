@@ -25,7 +25,18 @@ export type AuditActorType = 'user' | 'system'
  * same extensibility reason as `actor_type` — new audited resources (workspace,
  * agent_daemon, …) land without a migration.
  */
-export type AuditTargetType = 'token' | 'pipeline_version' | 'llm_provider' | 'workflow'
+/** 与库里 CHECK 约束同词表（agent / chat 是已移除路径留下的历史行；run 是
+ *  2026-12-26 运行页删除运行记录的新目标）。 */
+export type AuditTargetType =
+  | 'token'
+  | 'pipeline_version'
+  | 'llm_provider'
+  | 'workflow'
+  | 'agent'
+  | 'chat'
+  | 'run'
+  | 'app_settings'
+  | 'directory'
 
 /**
  * One durable audit record for a sensitive operation (spec §1.4 gateway 职责 #5;

@@ -13,6 +13,11 @@
 > deepseek-harness、everything-claude-code、AgentSpace、openworker（ai-teams /
 > mil-agents-main 为空壳，无实现），结合业界已知模式（Claude Code、memGPT/Letta、
 > Cline）。结论面向 dagents 的落地建议在 §5。
+>
+> **2026-11-29 更新**：聊天面移除后，上段「两级历史」（chats 滚动摘要 / `lib/chat-context-summary.ts`）与 LLM 节点的
+> `includeChatHistory` 注入已一并删除，P0（聊天会话连续性）失去对象；仍在用的是 LLM 节点总预算分配制（`utils/context-budget.ts`，
+> 已无历史层）、flow 级 `context_md`、persona 预算（`DAGENTS_PERSONA_CONTEXT_CAP`）与 `/metrics` 组装三指标。下文关于 chat 会话的
+> 调研内容保留作资料。
 
 ## 0. 一页结论
 

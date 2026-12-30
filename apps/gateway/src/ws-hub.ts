@@ -1,67 +1,46 @@
 /**
- * ws-hub — gateway WebSocket hub for chat realtime events.
+ * ws-hub — gateway WebSocket hub for run realtime events.
  *
- * 设计参考 multica server/internal/realtime/hub.go：
- *   - 浏览器连到 /ws，可选在 URL query 带 ?chat=<id> 订阅特定 chat
- *   - hub 维护 WebSocket Set，每个 socket 声明自己订阅的 chatId 集合
- *   - broadcastChat(chatId, event) 只推给订阅了该 chatId 的 sockets
- *   - 未声明订阅的 socket 不收到任何 chat 事件（避免噪音）
+ *   - 浏览器连到 /ws，可选在 URL query 带 ?run=<id> 订阅特定 run
+ *   - hub 维护 WebSocket Set，每个 socket 声明自己订阅的 runId 集合
+ *   - broadcastRun(runId, frame) 只推给订阅了该 runId 的 sockets
+ *   - 未声明订阅的 socket 不收任何帧（避免噪音）
  *
- * 事件协议（参考 multica protocol.EventChatMessage 等）：
- *   - chat:message  — 流式 token 片段（streaming=true）
- *   - chat:done     — 任务完成，携带完整内容
- *   - chat:error    — 执行失败
- *   - chat:session_updated — chat 状态变化（可选）
+ * 事件协议：
+ *   - run-updated — run 生命周期（状态终态/挂起等），发射单点在
+ *     lib/run-notify.ts（幂等 claim + superseded 抑制），本模块只负责定向投递
  *
- * 每个 frame 是 JSON 字符串：{ type, chatId, runId, role, content, ... }
- * 浏览器端用 useWsClient hook 订阅。
+ * 每个 frame 是 JSON 字符串：{ type: 'run-updated', runId, status, flowId?, stopReason? }
+ * 客户端可发 { type: 'subscribe'|'unsubscribe', runId } 动态切换订阅；
+ * `runId: '*'`（或 `?run=*`）为通配订阅——全局运行页收任意 run 的帧。
+ * （2026-11：chat 维度的事件与订阅随聊天面移除一并删除。）
  */
 import { WebSocketServer, WebSocket } from 'ws'
 import { createLogger } from '@dagents/shared'
-import type { TokenUsage } from '@dagents/contracts'
-import type { IncomingMessage } from 'node:http'
+import type { IncomingMessage, Server } from 'node:http'
 import type { Duplex } from 'node:stream'
-import type { Server } from 'node:http'
 import { authConfigured, verifyApiKey, originAllowed } from './auth.js'
 
 const log = createLogger({ svc: 'gateway:ws-hub' })
 
-/** 推送给浏览器的 chat 事件类型。 */
-export type ChatEventType =
-  | 'chat:message'
-  | 'chat:done'
-  | 'chat:error'
-  | 'chat:cancelled'
-  | 'chat:session_updated'
-
-/** 推送给浏览器的 chat 事件 payload。 */
-export interface ChatEvent {
-  type: ChatEventType
-  chatId: string
-  runId?: string
-  role: 'assistant' | 'user' | 'system'
-  content: string
-  /** true 表示这是流式片段（chat:message），false 表示完整消息（chat:done）。 */
-  streaming?: boolean
-  /** 任务状态（仅 chat:done 携带）。 */
-  status?: string
-  /** 错误信息（仅 chat:error 携带）。 */
-  error?: string
-  /** 取消原因（仅 chat:cancelled 携带）。 */
-  reason?: string
-  /** Token 用量（chat:done 由内部回调携带；Task 4.1 将正式纳入协议）。 */
-  usage?: TokenUsage
-  /** 运行耗时毫秒（chat:done 携带）。 */
-  durationMs?: number
-  /** 运行成本（chat:done 携带）。 */
-  cost?: number
+/** run 生命周期帧（R9b）。 */
+export interface RunUpdatedFrame {
+  type: 'run-updated'
+  runId: string
+  status: string
+  flowId?: string
+  stopReason?: string
 }
+
+/**
+ * 通配订阅：全局运行页订阅 `*`，收到任意 run 的 run-updated 帧（据此即时刷新
+ * 列表与「运行中」角标）。按 runId 的定向订阅（画布旁观）不受影响。
+ */
+export const WILDCARD_RUN_SUBSCRIPTION = '*'
 
 interface ClientConn {
   ws: WebSocket
-  /** 该 socket 订阅的 chatId 集合。空集合 = 不收任何 chat 事件。 */
-  subscribedChats: Set<string>
-  /** 订阅的 runId 集合（2026-10-07 R9b）：run-updated 帧的定向广播维度。 */
+  /** 订阅的 runId 集合：run-updated 帧的定向广播维度。空集合 = 不收任何帧。 */
   subscribedRuns: Set<string>
 }
 
@@ -90,7 +69,7 @@ class WsHub {
 
       // 浏览器 WebSocket 握手不受同源策略约束（cross-site WebSocket
       // hijacking）：本机模式下任何网页都能连 ws://127.0.0.1:8080/ws 偷看
-      // 聊天流。Origin 校验默认模式也生效（同源/环回/GATEWAY_ALLOWED_ORIGINS，
+      // 运行事件流。Origin 校验默认模式也生效（同源/环回/GATEWAY_ALLOWED_ORIGINS，
       // 见 auth.ts originAllowed —— 非浏览器客户端无 Origin 不受影响）；
       // 配置了 GATEWAY_API_KEY 时额外要求 token（query 或 header）。
       const origin = req.headers.origin
@@ -116,19 +95,16 @@ class WsHub {
 
     this.wss.on('connection', (ws, req) => {
       const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
-      // 初始订阅：从 ?chat=id1&id2 query 解析（支持多个）；?run=<id> 同款
-      // （R9b run-updated 帧的订阅维度——画布旁观/执行卡按 runId 订阅）。
-      const initialChats = url.searchParams.getAll('chat')
+      // 初始订阅：从 ?run=<id> query 解析（支持多个）——画布旁观 / 运行页
+      // 按 runId 订阅。
       const initialRuns = url.searchParams.getAll('run')
       const conn: ClientConn = {
         ws,
-        subscribedChats: new Set(initialChats),
         subscribedRuns: new Set(initialRuns),
       }
       this.clients.add(conn)
       log.info('ws client connected', {
         count: this.clients.size,
-        initialChats: initialChats.length,
         initialRuns: initialRuns.length,
       })
 
@@ -136,18 +112,7 @@ class WsHub {
         // 客户端可发 subscribe/unsubscribe 帧动态切换订阅
         try {
           const msg = JSON.parse(raw.toString())
-          if (msg.type === 'subscribe' && typeof msg.chatId === 'string') {
-            conn.subscribedChats.add(msg.chatId)
-            log.info('ws subscribe', {
-              chatId: msg.chatId,
-              clientSubs: [...conn.subscribedChats],
-              totalClients: this.clients.size,
-            })
-          } else if (msg.type === 'unsubscribe' && typeof msg.chatId === 'string') {
-            conn.subscribedChats.delete(msg.chatId)
-            log.info('ws unsubscribe', { chatId: msg.chatId })
-          } else if (msg.type === 'subscribe' && typeof msg.runId === 'string') {
-            // R9b：run 维度订阅（对称 chat 维度）
+          if (msg.type === 'subscribe' && typeof msg.runId === 'string') {
             conn.subscribedRuns.add(msg.runId)
             log.info('ws subscribe run', { runId: msg.runId, totalClients: this.clients.size })
           } else if (msg.type === 'unsubscribe' && typeof msg.runId === 'string') {
@@ -171,39 +136,16 @@ class WsHub {
     })
   }
 
-  /** 广播 chat 事件给所有订阅了该 chatId 的客户端。 */
-  broadcastChat(chatId: string, event: ChatEvent): void {
-    const frame = JSON.stringify(event)
-    const subscribedClients = []
-    for (const conn of this.clients) {
-      if (conn.subscribedChats.has(chatId) && conn.ws.readyState === WebSocket.OPEN) {
-        subscribedClients.push(conn)
-      }
-    }
-    if (subscribedClients.length === 0) {
-      log.warn('broadcastChat: no subscribed client', {
-        chatId,
-        eventType: event.type,
-        totalClients: this.clients.size,
-      })
-    }
-    for (const conn of subscribedClients) {
-      try {
-        conn.ws.send(frame)
-      } catch (err) {
-        log.warn('ws send failed', { error: String(err) })
-      }
-    }
-  }
-
-  /** 广播 run 生命周期帧给所有订阅了该 runId 的客户端（R9b，对称
-   *  broadcastChat）。发射单点在 lib/run-notify.ts（幂等 claim + superseded
-   *  抑制），本方法只负责定向投递。 */
-  broadcastRun(runId: string, frame: { type: 'run-updated'; runId: string; status: string; flowId?: string; stopReason?: string }): void {
+  /** 广播 run 生命周期帧给所有订阅了该 runId 的客户端。发射单点在
+   *  lib/run-notify.ts（幂等 claim + superseded 抑制），本方法只负责定向投递。 */
+  broadcastRun(runId: string, frame: RunUpdatedFrame): void {
     const payload = JSON.stringify(frame)
     let delivered = 0
     for (const conn of this.clients) {
-      if (conn.subscribedRuns.has(runId) && conn.ws.readyState === WebSocket.OPEN) {
+      if (
+        (conn.subscribedRuns.has(runId) || conn.subscribedRuns.has(WILDCARD_RUN_SUBSCRIPTION)) &&
+        conn.ws.readyState === WebSocket.OPEN
+      ) {
         try {
           conn.ws.send(payload)
           delivered += 1
@@ -229,7 +171,7 @@ class WsHub {
 
   /** 优雅停机：给每个客户端发一帧关门通知后统一关闭（幂等）。 */
   shutdown(): void {
-    const bye = JSON.stringify({ type: 'chat:error', chatId: '', role: 'system', content: 'gateway shutting down', error: 'gateway_shutting_down' })
+    const bye = JSON.stringify({ type: 'gateway-shutdown' })
     for (const conn of this.clients) {
       try {
         if (conn.ws.readyState === WebSocket.OPEN) conn.ws.send(bye)
@@ -243,5 +185,5 @@ class WsHub {
   }
 }
 
-/** 全局单例。inline-executor 和 routes 都用它广播事件。 */
+/** 全局单例。lib/run-notify 经它定向投递 run-updated 帧。 */
 export const wsHub = new WsHub()

@@ -12,8 +12,8 @@
  * superseded 抑制（衔接 R3，AC-R9-3 后半）：stopReason === 'superseded'
  * 直接 return 零发射——服务端为主（客户端过滤是兜底）。
  *
- * 发射范围 = 画布直跑 / resume / answer / trial 路径；chat @flow 走既有
- * chat:done 帧不重复接（chat 域通知已存在，避免双通知）。
+ * 发射范围 = 画布直跑 / resume / answer / trial 路径；另有无 claim 的
+ * notifyRunUpdated / notifyRunStarted 承载非终态变化（2026-11 全局运行页）。
  */
 import { wsHub } from '../ws-hub.js'
 
@@ -39,12 +39,34 @@ export function resetRunNotifyClaimForTests(): void {
   notifiedRuns.clear()
 }
 
-export interface RunFinishedParams {
+export interface RunUpdatedParams {
   runId: string
   flowId?: string
   status: string
   /** 与 R3 runEnd 帧同词表（user/interrupted/superseded/model/provider）。 */
   stopReason?: string
+}
+
+/** 终态通知的入参（R9b 语义：幂等 claim + superseded 抑制）。 */
+export type RunFinishedParams = RunUpdatedParams
+
+/**
+ * 非终态的运行态变化（起跑 / 挂起）——不进完成 claim，纯广播：订阅了该 run
+ * 或通配（`runId: '*'`，全局运行页）的客户端据此即时刷新。终态仍只走
+ * notifyRunFinished（同 run 至多一次完成信号）。
+ */
+export function notifyRunUpdated(params: RunUpdatedParams): void {
+  wsHub.broadcastRun(params.runId, {
+    type: 'run-updated',
+    runId: params.runId,
+    ...(params.flowId ? { flowId: params.flowId } : {}),
+    status: params.status,
+  })
+}
+
+/** 运行起跑（status=running）。 */
+export function notifyRunStarted(params: { runId: string; flowId?: string }): void {
+  notifyRunUpdated({ ...params, status: 'running' })
 }
 
 /**

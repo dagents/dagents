@@ -1,6 +1,6 @@
 {
   "name": "Bug 分诊：根因假设 → 修复与验证",
-  "description": "输入 bug 现象/报错/复现步骤，产出：可能的根因排序（含判别方法）→ 推荐修复方案与验证步骤。纯 LLM 节点零依赖。",
+  "description": "描述一个 bug 的现象、报错或复现步骤，得到：可能原因的排序（附判别方法）、推荐的修复方案和验证步骤。",
   "icon": "🐞",
   "category": "dev",
   "flowData": {
@@ -14,7 +14,9 @@
         },
         "data": {
           "name": "startAgentflow",
-          "label": "Start"
+          "label": "任务输入",
+          "inputHint": "描述 bug 现象、报错信息与复现步骤",
+          "inputExample": "提交订单时偶发 500，日志报 TypeError: Cannot read properties of undefined (reading 'price')，只在用优惠券时出现。"
         }
       },
       {
@@ -26,6 +28,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "根因分析",
           "model": "",
           "systemPrompt": "你是调试专家。根据上游输入的 bug 现象/报错/复现步骤，列出按可能性排序的根因假设，每个假设附上「如何判别真伪」的最小实验。"
@@ -40,6 +43,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "修复与验证",
           "model": "",
           "systemPrompt": "针对上游最可能的根因，给出推荐修复方案（改动点、边界情况）与修复后的验证步骤；对次可能根因给出简略预案。"

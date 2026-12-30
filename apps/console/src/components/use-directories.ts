@@ -8,6 +8,8 @@ export interface UseDirectoriesResult {
   loading: boolean
   error: string | null
   reload: () => Promise<void>
+  /** 就地添加的目录并进本地清单（同 id 替换、否则放最前），不重拉——下拉立刻能选到它。 */
+  upsert: (dir: Directory) => void
 }
 
 // 模块级 in-flight promise 缓存：多个组件 mount 时复用同一个请求，
@@ -41,9 +43,13 @@ export function useDirectories(): UseDirectoriesResult {
     }
   }, [])
 
+  const upsert = useCallback((dir: Directory): void => {
+    setDirectories((prev) => [dir, ...prev.filter((d) => d.id !== dir.id)])
+  }, [])
+
   useEffect(() => {
     void reload()
   }, [reload])
 
-  return { directories, loading, error, reload }
+  return { directories, loading, error, reload, upsert }
 }

@@ -192,6 +192,28 @@ describe('projectDeliverableRows（纯函数）', () => {
     expect(projectDeliverableRows([])).toEqual([])
   })
 
+  it('start 节点不入清单：它的产出只是运行输入的透传（2026-12-28 产品走查）', () => {
+    const items = projectDeliverableRows([
+      {
+        node_id: 's1',
+        ordinal: 0,
+        status: 'done',
+        node_type: 'startAgentflow',
+        output: { input: 'go' },
+      },
+      {
+        node_id: 'd1',
+        ordinal: 0,
+        status: 'done',
+        node_type: 'directReplyAgentflow',
+        output: { text: '产物' },
+      },
+      // 类型名缺席（借不到 span 元数据）：不猜，照旧入清单
+      { node_id: 'legacy', ordinal: 0, status: 'done', node_type: null, output: { text: '存量' } },
+    ])
+    expect(items.map((i) => i.nodeId)).toEqual(['d1', 'legacy'])
+  })
+
   it('子流程归属：is_subflow 且有 name 才挂 subflowName（缺名/根图不挂）', () => {
     const items = projectDeliverableRows([
       { node_id: 's1', ordinal: 0, status: 'done', is_subflow: true, subflow_name: '子流程甲' },
@@ -233,6 +255,33 @@ describe('buildRunDeliverables（终态响应体纯函数）', () => {
       ordinal: 0,
     })
     expect(items[1]!.ordinal).toBe(1)
+  })
+
+  it('start 节点即使引擎终态 success 也不入清单（按注册名或类型查找表判）', () => {
+    const items = buildRunDeliverables(
+      [
+        {
+          nodeId: 's',
+          nodeName: 'startAgentflow',
+          status: 'success',
+          ordinal: 0,
+          output: { input: 'go' },
+        },
+        {
+          nodeId: 'a',
+          nodeName: 'llmAgentflow',
+          status: 'success',
+          ordinal: 0,
+          output: { text: 'A' },
+        },
+      ],
+      undefined,
+      new Map([
+        ['s', 'startAgentflow'],
+        ['a', 'llmAgentflow'],
+      ]),
+    )
+    expect(items.map((i) => i.nodeId)).toEqual(['a'])
   })
 
   it('inheritedFromRunId/subflowName 恒 null；label/type 经查找表（缺表退 nodeName）', () => {
@@ -465,30 +514,20 @@ describe('交付面接线（真实 HTTP 栈，directReply 流零外部依赖）'
     // 读面：node-spans 信封同一 runId 也携带（spans 兜底路——journal 写侧
     // 未接线时自动降级，行为可用）。span-writer 增量链是异步 fire-and-forget，
     // 同步响应后毫秒级最终一致 —— 轮询断言（真实消费方即 700ms 轮询）。
-    await expect
-      .poll(
-        async () => {
-          const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
-          const spansBody = (await spansRes.json()) as {
-            data?: {
-              deliverables?: Array<{
-                nodeId: string
-                output: Record<string, unknown> | string | null
-              }>
-            }
-          }
-          return (spansBody.data?.deliverables ?? []).find((d) => d.nodeId === 'd1') ?? null
-        },
-        { timeout: 5000, interval: 100 },
-      )
-      .not.toBeNull()
-    const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
-    const spansBody = (await spansRes.json()) as {
-      data?: {
-        deliverables?: Array<{ nodeId: string; output: Record<string, unknown> | string | null }>
-      }
+    type SpanDeliverable = { nodeId: string; output: Record<string, unknown> | string | null }
+    // 轮询到「d1 在清单里且带产出」为止，并且**就断言轮询到的那一份**（不再另读一次——
+    // 两次读之间清单可能仍在收敛；慢机器上 span 行先落、产出随后回填，2026-12-29 CI 红：
+    // expected undefined to be true）
+    let d1: SpanDeliverable | null = null
+    for (let i = 0; i < 50 && !d1; i++) {
+      const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
+      const spansBody = (await spansRes.json()) as { data?: { deliverables?: SpanDeliverable[] } }
+      d1 =
+        (spansBody.data?.deliverables ?? []).find(
+          (d) => d.nodeId === 'd1' && d.output && typeof d.output === 'object',
+        ) ?? null
+      if (!d1) await new Promise((r) => setTimeout(r, 100))
     }
-    const d1 = (spansBody.data?.deliverables ?? []).find((d) => d.nodeId === 'd1')
     // directReply 的产出形状是 { content }（direct-reply.node.ts:69）
     expect(d1?.output && typeof d1.output === 'object' && 'content' in d1.output).toBe(true)
   })
@@ -557,19 +596,19 @@ describe('交付面接线（真实 HTTP 栈，directReply 流零外部依赖）'
     }
     const runId = runRes.headers.get('x-run-id') as string
     createdRunIds.push(runId)
-    // 引擎视角：success 节点入清单（start 也真实执行、终态 success），
+    // 引擎视角：success 节点入清单，start 不算（产出只是输入透传，2026-12-28），
     // boom(failed) / after(未跑) 剔除
     const fromBody = runBody.deliverables ?? []
-    expect(fromBody.map((d) => d.nodeId)).toEqual(['s1', 'ok'])
+    expect(fromBody.map((d) => d.nodeId)).toEqual(['ok'])
     expect(fromBody.find((d) => d.nodeId === 'ok')).toMatchObject({ nodeLabel: '抢救产出' })
 
-    // 读面（spans 兜底路）：ok + start 都有 done span → 都在清单；boom 不在
+    // 读面（spans 兜底路）：ok + start 都有 done span，但 start 不入清单；boom 不在
     const spansRes = await app.request(`/api/v1/workflows/runs/${runId}/node-spans`)
     const spansBody = (await spansRes.json()) as {
       data?: { runStatus?: string; deliverables?: Array<{ nodeId: string }> }
     }
     expect(spansBody.data?.runStatus).toBe('failed')
-    expect((spansBody.data?.deliverables ?? []).map((d) => d.nodeId).sort()).toEqual(['ok', 's1'])
+    expect((spansBody.data?.deliverables ?? []).map((d) => d.nodeId).sort()).toEqual(['ok'])
 
     // runs.output 语义不变：失败 run 无产出（清单是第二交付物，不回写 runs 行）。
     // 注意落库形态：outputJson = JSON.stringify(null) 即字符串 'null' →

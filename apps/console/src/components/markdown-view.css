@@ -1,0 +1,38 @@
+/**
+ * markdown-view.css —— MarkdownView（markdown-view.tsx 专属，2026-12-26）。
+ *
+ * 元素级排版（标题 / 列表 / 代码 / 引用 / 表格 / 分隔线 / 链接）用全局的
+ * `.prose`（styles/shell.css，聊天面时代留下的成套规则，一直没有渲染器来用）。
+ * 这里只补两样 prose 没有的：宽表格的横向滚动容器，与单元格对齐。
+ */
+
+.md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+.md-align-left {
+  text-align: left;
+}
+.md-align-center {
+  text-align: center;
+}
+.md-align-right {
+  text-align: right;
+}
+/* prose 里的 pre 自带内边距与边框；围栏代码块的语言标签不显示，只留在 data-lang 上 */
+.prose pre code {
+  display: block;
+  min-width: 0;
+  white-space: pre;
+}
+
+/* 报告版面（运行现场页的终稿）：给足内边距的底板，正文用常规字号——
+   .prose 的缺省是聊天气泡里的 13px，放到整页读太小。 */
+.md-report {
+  padding: var(--space-5) var(--space-6);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-md);
+  line-height: 1.75;
+}

@@ -2,8 +2,9 @@ packages:
   - apps/*
   - packages/*
 
-onlyBuiltDependencies:
-  - node-pty
+# 构建脚本一律不跑（.npmrc ignore-scripts=true）；曾经唯一的例外 node-pty 已随
+# 浏览器终端移除。新增确需构建脚本的依赖时在此登记。
+onlyBuiltDependencies: []
 
 patchedDependencies:
   next@15.5.20: patches/next@15.5.20.patch

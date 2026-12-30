@@ -1,66 +1,67 @@
 import { describe, it, expect, vi } from 'vitest'
 import { executionRegistry, type ExecutionHandle } from '../execution-registry.js'
 
-/** 造一个可观测的假句柄。 */
-function fakeHandle(chatId: string, runId: string): ExecutionHandle & { abortMock: ReturnType<typeof vi.fn> } {
-  const abortMock = vi.fn()
-  let resolveDone: () => void
+type FakeHandle = ExecutionHandle & { abortMock: ReturnType<typeof vi.fn> }
+
+/** 造一个可观测的假句柄：abort 时 done 随之 settle（模拟执行站点的收尾）。 */
+function fakeHandle(runId: string): FakeHandle {
+  let resolveDone!: () => void
   const done = new Promise<void>((r) => {
     resolveDone = r
   })
+  const abortMock = vi.fn(() => resolveDone())
   return {
-    chatId,
     runId,
-    kind: 'chat-agent',
+    kind: 'workflow-run',
     startedAt: Date.now(),
     abort: abortMock,
     done,
-    get abortMock() {
-      return abortMock
-    },
-    ...({ settle: () => resolveDone!() } as object),
-  } as ExecutionHandle & { abortMock: ReturnType<typeof vi.fn> }
+    abortMock,
+  } as FakeHandle
 }
 
-describe('execution-registry：one-execution-per-chat（2026-09-17 修复的行为）', () => {
-  it('同 chat 二次注册会 abort 旧句柄（latest-wins，旧执行不再无主并行）', () => {
-    const first = fakeHandle('chat-1', 'run-1')
-    executionRegistry.register(first)
+describe('execution-registry（run 维度索引：进程内 = 控制通道）', () => {
+  it('register / getByRun / unregister：注销只移除仍指向本句柄的条目', () => {
+    const a = fakeHandle('run-a')
+    executionRegistry.register(a)
+    expect(executionRegistry.getByRun('run-a')?.runId).toBe('run-a')
 
-    const second = fakeHandle('chat-1', 'run-2')
-    executionRegistry.register(second)
+    // 同 runId 被新句柄接管后，旧句柄的迟到注销不得清掉新句柄
+    const b = fakeHandle('run-a')
+    executionRegistry.register(b)
+    executionRegistry.unregister(a)
+    expect(executionRegistry.getByRun('run-a')).toBe(b)
 
-    expect(first.abortMock).toHaveBeenCalledTimes(1)
-    expect(second.abortMock).not.toHaveBeenCalled()
-    expect(executionRegistry.getByChat('chat-1')?.runId).toBe('run-2')
-    expect(executionRegistry.getByRun('run-1')).toBeUndefined()
-    expect(executionRegistry.getByRun('run-2')?.runId).toBe('run-2')
-
-    // 清场
-    executionRegistry.unregister(first)
-    executionRegistry.unregister(second)
+    executionRegistry.unregister(b)
+    expect(executionRegistry.getByRun('run-a')).toBeUndefined()
   })
 
-  it('不同 chat 互不干扰', () => {
-    const a = fakeHandle('chat-a', 'run-a')
-    const b = fakeHandle('chat-b', 'run-b')
+  it('cancelRun：命中 → abort 并等其 settle；未命中 → found=false', async () => {
+    const a = fakeHandle('run-cancel')
     executionRegistry.register(a)
-    executionRegistry.register(b)
-    expect(a.abortMock).not.toHaveBeenCalled()
+    const result = await executionRegistry.cancelRun('run-cancel', 'test cancel')
+    expect(result).toMatchObject({ found: true, settled: true, kind: 'workflow-run' })
+    expect(a.abortMock).toHaveBeenCalledWith('test cancel')
     executionRegistry.unregister(a)
-    executionRegistry.unregister(b)
+
+    expect(await executionRegistry.cancelRun('run-missing')).toEqual({
+      found: false,
+      settled: false,
+    })
   })
 
   it('abortAll 触发全部句柄并返回清单（优雅停机用）', () => {
-    const a = fakeHandle('chat-x', 'run-x')
-    const b = fakeHandle('chat-y', 'run-y')
+    const a = fakeHandle('run-x')
+    const b = fakeHandle('run-y')
     executionRegistry.register(a)
     executionRegistry.register(b)
+    expect(executionRegistry.activeCount()).toBeGreaterThanOrEqual(2)
     const handles = executionRegistry.abortAll('test shutdown')
     expect(handles).toHaveLength(2)
     expect(a.abortMock).toHaveBeenCalledWith('test shutdown')
     expect(b.abortMock).toHaveBeenCalledWith('test shutdown')
     executionRegistry.unregister(a)
     executionRegistry.unregister(b)
+    expect(executionRegistry.activeCount()).toBe(0)
   })
 })

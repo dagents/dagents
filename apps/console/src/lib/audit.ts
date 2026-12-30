@@ -39,9 +39,13 @@ export interface AuditListResponse {
 }
 
 /** Query params for `fetchAudit`. All optional; absent filters are omitted. */
+/** 动作动词（网关按 action 的动词归类筛；判据与审计页徽章同源）。 */
+export type AuditVerb = 'create' | 'update' | 'delete' | 'other'
+
 export interface AuditQuery {
   actorType?: string
   action?: string
+  verb?: AuditVerb
   targetType?: string
   targetId?: string
   before?: string
@@ -86,6 +90,7 @@ export async function fetchAudit(
   const search = new URLSearchParams()
   if (params.actorType) search.set('actorType', params.actorType)
   if (params.action) search.set('action', params.action)
+  if (params.verb) search.set('verb', params.verb)
   if (params.targetType) search.set('targetType', params.targetType)
   if (params.targetId) search.set('targetId', params.targetId)
   if (params.before) search.set('before', params.before)

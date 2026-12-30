@@ -1,6 +1,6 @@
 {
   "name": "技术选型：三路并行调研 → 对比推荐",
-  "description": "输入待选型的技术问题与候选（可写「帮我比较 A / B / C」），三路并行调研各候选 → 汇总为对比矩阵与推荐结论。纯 LLM 节点零依赖，并行波次执行。",
+  "description": "把几个候选技术放在一起比较：每个候选各调研一路，最后给出对比矩阵和推荐结论。可以直接写「帮我比较 A / B / C」。",
   "icon": "⚖️",
   "category": "research",
   "flowData": {
@@ -14,7 +14,9 @@
         },
         "data": {
           "name": "startAgentflow",
-          "label": "Start"
+          "label": "任务输入",
+          "inputHint": "写明要选型的问题和候选技术，以及你看重的方面",
+          "inputExample": "帮我比较 PostgreSQL / MySQL / SQLite：单人维护的小型 SaaS，看重运维简单和数据可靠。"
         }
       },
       {
@@ -26,6 +28,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "候选一调研",
           "model": "",
           "systemPrompt": "从上游选型问题中提取第一个候选技术，围绕适用场景、优势、劣势、生态与成本做深度调研，输出结构化小结。"
@@ -40,6 +43,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "候选二调研",
           "model": "",
           "systemPrompt": "从上游选型问题中提取第二个候选技术，用与候选一相同的维度（适用场景/优势/劣势/生态/成本）调研，输出结构化小结，便于后续对齐比较。"
@@ -54,6 +58,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "候选三调研",
           "model": "",
           "systemPrompt": "从上游选型问题中提取第三个候选技术（若不足三个则调研「不引入新技术的现状方案」），用相同维度调研并输出结构化小结。"
@@ -68,6 +73,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "对比与推荐",
           "model": "",
           "systemPrompt": "汇总三路调研，产出对比矩阵（维度 × 候选）与推荐结论：明确首选、何时选其他、迁移/退出成本。"

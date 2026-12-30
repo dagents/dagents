@@ -384,9 +384,10 @@ describe('assertAllowedHttpDomain 守卫判定表（design §2.3 直测）', () 
         ).toThrow(
           /h：目标域名 api\.gitlab\.com 未在 allowedDomains 声明（已声明：api\.github\.com）/,
         )
+        // 空集说人话（挑刺客户第 4 轮）：不再摆「（已声明：）」的空括号
         expect(() =>
           assertAllowedHttpDomain(url('https://any.test/x'), DECLARED_EMPTY, 'HTTP 节点 h'),
-        ).toThrow(/未在 allowedDomains 声明（已声明：）/)
+        ).toThrow(/未在 allowedDomains 声明——声明为空集（\[\] = 当前全部拒绝）/)
       })
     }
   })

@@ -153,5 +153,3 @@ export function playSoftBeep(): void {
   const g = envelope(t0, 80, MAX_VOLUME * 0.8)
   if (g) playTone(800, 800, 80, t0, g)
 }
-
-export const NOTIFICATION_SOUND_STORAGE_KEY = SOUND_ENABLED_KEY

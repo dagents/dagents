@@ -173,6 +173,8 @@ interface ClaudeModelUsage {
   outputTokens?: number
   cacheReadInputTokens?: number
   cacheCreationInputTokens?: number
+  /** Vendor-computed cost for this model (USD); `costBasis` tells e.g. "list". */
+  costUSD?: number
 }
 
 export interface ClaudeStreamMessage {
@@ -186,6 +188,8 @@ export interface ClaudeStreamMessage {
   is_error?: boolean
   usage?: ClaudeUsage
   modelUsage?: Record<string, ClaudeModelUsage>
+  /** result frame: session-wide cost in USD (claude CLI computes it server-side). */
+  total_cost_usd?: number
   log?: { level?: string; message?: string }
 }
 
@@ -308,6 +312,12 @@ export function accumulateAssistantUsage(
  *
  * Exported for direct unit testing of the multi-model aggregation invariants
  * (per-model independence, zero-token filtering, modelUsage→usage fallback).
+ *
+ * Vendor-reported cost (`costUSD` per model, or the frame-level
+ * `total_cost_usd` on the fallback path) rides along on `costUsd` so the host
+ * can bill the exact model instead of guessing from a hand-kept price table.
+ * A reported zero alongside non-zero tokens is treated as "not reported" —
+ * some third-party gateways emit 0, and a fake $0 is worse than unpriced.
  */
 export function resultUsage(
   msg: ClaudeStreamMessage,
@@ -318,6 +328,7 @@ export function resultUsage(
     for (const [model, u] of Object.entries(msg.modelUsage)) {
       if (!model) continue
       if (!modelUsageHasTokens(u)) continue
+      const costUsd = reportedCost(u.costUSD)
       out[model] = {
         inputTokens: u.inputTokens ?? 0,
         outputTokens: u.outputTokens ?? 0,
@@ -327,6 +338,7 @@ export function resultUsage(
         // zero-default and keeping downstream usage persistence type-stable.
         cacheReadTokens: u.cacheReadInputTokens ?? 0,
         cacheWriteTokens: u.cacheCreationInputTokens ?? 0,
+        ...(costUsd !== undefined ? { costUsd } : {}),
       }
     }
     if (Object.keys(out).length > 0) return out
@@ -335,14 +347,21 @@ export function resultUsage(
   const u = msg.usage
   if (!model || !u) return null
   if (!usageHasTokens(u)) return null
+  const costUsd = reportedCost(msg.total_cost_usd)
   return {
     [model]: {
       inputTokens: u.input_tokens ?? 0,
       outputTokens: u.output_tokens ?? 0,
       cacheReadTokens: u.cache_read_input_tokens ?? 0,
       cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
+      ...(costUsd !== undefined ? { costUsd } : {}),
     },
   }
+}
+
+/** A finite positive vendor amount, else undefined (see `resultUsage`). */
+function reportedCost(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 }
 
 /** True if a result-frame per-model entry carries any token activity at all. */

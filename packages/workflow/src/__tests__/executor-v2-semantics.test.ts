@@ -451,3 +451,80 @@ describe('json-schema-lite', () => {
     expect(() => extractJsonFromText('没有任何结构')).toThrow()
   })
 })
+
+describe('start 的透传不是终稿（挑刺客户第 4 轮 P1）', () => {
+  let registry: NodeRegistry
+  beforeEach(() => {
+    registry = new NodeRegistry()
+    registry.register(new StartNode())
+  })
+
+  it('工作节点全被隔离失败 → partial_success 且终稿为空（不端出输入回声）', async () => {
+    registry.register(makeFailNode('badNode', 'boom'))
+    const executor = new DagExecutor(registry)
+    const flow: FlowData = {
+      nodes: [n('s', 'startAgentflow'), n('a', 'badNode', { isolateFailure: true })],
+      edges: [e('s', 'a')],
+    }
+    const result = await executor.execute(flow, 'go', { ...baseOpts })
+    expect(result.status).toBe('partial_success')
+    // 此前唯一的已执行节点是 start，run.output 就成了输入「go」——现场页「终稿」、
+    // 首页「上次产出」、卡片绿徽章三处把一次拒绝说成一次成功交付
+    expect(result.finalOutput).toBeNull()
+  })
+
+  it('成功分支照常给出终稿（来自工作节点，不是 start）', async () => {
+    registry.register(makeEchoNode('okNode', 'OK'))
+    registry.register(makeFailNode('badNode', 'boom'))
+    const executor = new DagExecutor(registry)
+    const flow: FlowData = {
+      nodes: [
+        n('s', 'startAgentflow'),
+        n('a', 'okNode'),
+        n('b', 'badNode', { isolateFailure: true }),
+      ],
+      edges: [e('s', 'a'), e('s', 'b')],
+    }
+    const result = await executor.execute(flow, 'go', { ...baseOpts })
+    expect(result.status).toBe('partial_success')
+    expect(result.finalOutput).toMatchObject({ content: expect.stringContaining('OK') })
+  })
+
+  it('只有 start 的流程保持既有契约：终稿 = 输入回显（空流程照常起跑）', async () => {
+    const executor = new DagExecutor(registry)
+    const flow: FlowData = { nodes: [n('s', 'startAgentflow')], edges: [] }
+    const result = await executor.execute(flow, 'go', { ...baseOpts })
+    expect(result.status).toBe('success')
+    expect(result.finalOutput).toMatchObject({ content: 'go' })
+  })
+
+  it('续跑种子里的 start 同样不抢终稿：种子只有 start、新节点又被隔离失败 → 空', async () => {
+    registry.register(makeFailNode('badNode', 'boom'))
+    const executor = new DagExecutor(registry)
+    const flow: FlowData = {
+      nodes: [n('s', 'startAgentflow'), n('a', 'badNode', { isolateFailure: true })],
+      edges: [e('s', 'a')],
+    }
+    const result = await executor.execute(flow, 'go', {
+      ...baseOpts,
+      resume: { seedOutputs: { s: { output: 'go' } } },
+    })
+    expect(result.status).toBe('partial_success')
+    expect(result.finalOutput).toBeNull()
+  })
+
+  it('显式声明 finalOutput 的 start 说了算（用户意图压过透传规则）', async () => {
+    registry.register(makeFailNode('badNode', 'boom'))
+    const executor = new DagExecutor(registry)
+    const flow: FlowData = {
+      nodes: [
+        n('s', 'startAgentflow', { finalOutput: true }),
+        n('a', 'badNode', { isolateFailure: true }),
+      ],
+      edges: [e('s', 'a')],
+    }
+    const result = await executor.execute(flow, 'go', { ...baseOpts })
+    expect(result.status).toBe('partial_success')
+    expect(result.finalOutput).toMatchObject({ content: 'go' })
+  })
+})

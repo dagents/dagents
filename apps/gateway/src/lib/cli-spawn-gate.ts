@@ -4,13 +4,13 @@
  * 背景：PTY 会话有上限 8，但 CLI spawn（claude/codex…）没有总量护栏 ——
  * 并发 run × 分支节点并行，一次画布矩阵就能拉起几十个真进程把本机打爆。
  * 本模块是 gateway 侧所有 CLI spawn 的单一闸口（workflow-clients 的 LLM/
- * Agent 节点、inline-executor 的聊天路径、agent-invoke 的单发调用）。
+ * Agent 节点、controlled-exec 的受控命令通道）。
  *
  * 语义：FIFO 排队等待（不拒绝——CLI 是基线执行引擎，等待优于失败）；
  * 等待超 5s 打 warn（背压可见）。每个 agent 进程自带 inactivity 看门狗
  * （300s 无输出收敛），闸内等待者不会永久排队——上游 run 总会结束。
  *
- * daemon / remote 型执行不经本闸（进程不在 gateway 侧起）。
+ * 所有本机 CLI 执行都经本闸。
  */
 
 import { createLogger } from '@dagents/shared'

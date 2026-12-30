@@ -142,12 +142,9 @@ function openSocket(url: string): void {
     connected = true
     notifyStore()
     // Re-arm subscriptions on every (re)connect: the server forgets the
-    // socket's subscription set on close, so a reconnect would silently
-    // stop receiving chat frames for any chatId registered before the drop.
-    for (const chatId of chatSubscriptionCounts.keys()) {
-      sendControlFrame({ type: 'subscribe', chatId })
-    }
-    // R9b：run 维度同款 re-arm（run-updated 帧订阅集）。
+    // socket's subscription set on close, so a reconnect would silently stop
+    // receiving run-updated frames for any runId registered before the drop
+    // (R9b).
     for (const runId of runSubscriptionCounts.keys()) {
       sendControlFrame({ type: 'subscribe', runId })
     }
@@ -164,18 +161,49 @@ function openSocket(url: string): void {
   }
   ws.onmessage = (ev: MessageEvent) => {
     const parsed = parseFrame(ev.data)
-    if (parsed != null) emitFrame(parsed)
+    if (parsed == null) return
+    // 关门帧（网关优雅停机前的最后一帧）：先重拨再转发 —— 转发时订阅方读到的
+    // `connected` 已是重连中的真实值，而不是旧连接遗留的 true。
+    if (parsed.type === 'gateway-shutdown') reconnectAfterShutdown(ws, url)
+    emitFrame(parsed)
+  }
+}
+
+/**
+ * 关门帧后的立即重连（2026-11 通配订阅）：网关发完 `{type:'gateway-shutdown'}`
+ * 随即 terminate 这条连接，等 onclose 的退避定时器（1s 起）只是白等。主动拆掉
+ * 当前 socket 并即刻重拨；网关若还没起来，新连接的 onclose 照走常规退避
+ * （1s → 2s → 4s 封顶）—— 最差情形与不处理时一致，快速重启时省掉一个周期。
+ * 幂等：只对「当前 socket」生效一次（被取代的旧连接迟到的帧直接忽略）。
+ */
+function reconnectAfterShutdown(closing: WebSocket, url: string): void {
+  if (socket !== closing) return
+  detachSocket(closing)
+  socket = null
+  connected = false
+  notifyStore()
+  // 竞态护栏同 ensureSocket：最后一个订阅者已离开就不拨号，避免悬挂连接
+  if (refCount <= 0) return
+  openSocket(url)
+}
+
+/** 拆掉一条 socket：先摘回调（close 不再触发 onclose 的重连排程），再关闭。 */
+function detachSocket(ws: WebSocket): void {
+  ws.onclose = null
+  ws.onopen = null
+  ws.onmessage = null
+  ws.onerror = null
+  try {
+    ws.close()
+  } catch {
+    // already closed
   }
 }
 
 /** Send a control frame (subscribe/unsubscribe) to the server. No-ops when
  *  the socket isn't OPEN; `ensureSocket` + onopen re-arm handles re-subscribe
  *  on reconnect, so a drop here is recoverable. */
-function sendControlFrame(
-  msg:
-    | { type: 'subscribe' | 'unsubscribe'; chatId: string }
-    | { type: 'subscribe' | 'unsubscribe'; runId: string },
-): void {
+function sendControlFrame(msg: { type: 'subscribe' | 'unsubscribe'; runId: string }): void {
   if (socket == null) return
   if (socket.readyState !== WebSocket.OPEN) return
   try {
@@ -186,46 +214,24 @@ function sendControlFrame(
   }
 }
 
-// --- chat subscription registry -------------------------------------------
+// --- run subscription registry（R9b）--------------------------------------
 
-/** Refcounted chat subscriptions. Multiple hooks (floating chat + chat-detail
- *  tab + a test stub) can subscribe to the same chatId; we only send one
- *  `subscribe` frame to the server on the first caller, and only send
- *  `unsubscribe` when the last caller goes away. Reconnects re-arm by
- *  iterating `counts` keys. */
-const chatSubscriptionCounts = new Map<string, number>()
-
-/** Subscribe to chat:* frames for `chatId`. Idempotent + refcounted — safe
- *  to call from multiple hooks for the same chatId. */
-export function subscribeChat(chatId: string): void {
-  const count = chatSubscriptionCounts.get(chatId) ?? 0
-  if (count === 0) {
-    chatSubscriptionCounts.set(chatId, 1)
-    sendControlFrame({ type: 'subscribe', chatId })
-  } else {
-    chatSubscriptionCounts.set(chatId, count + 1)
-  }
-}
-
-/** Unsubscribe from chat:* frames for `chatId`. Decrements the refcount;
- *  only sends `unsubscribe` when the last consumer goes away. */
-export function unsubscribeChat(chatId: string): void {
-  const count = chatSubscriptionCounts.get(chatId) ?? 0
-  if (count <= 1) {
-    chatSubscriptionCounts.delete(chatId)
-    sendControlFrame({ type: 'unsubscribe', chatId })
-  } else {
-    chatSubscriptionCounts.set(chatId, count - 1)
-  }
-}
-
-// --- run subscription registry（R9b，对称 chat 维度） ----------------------
-
+/** Refcounted run subscriptions, keyed by runId. Only the first caller for a
+ *  runId sends `subscribe` and only the last one leaving sends `unsubscribe`;
+ *  reconnects re-arm by iterating the map's keys. (The chat subscription
+ *  registry that used to sit beside it retired with the chat surface.) */
 const runSubscriptionCounts = new Map<string, number>()
 
+/**
+ * 通配订阅键（与 gateway ws-hub 的 `WILDCARD_RUN_SUBSCRIPTION` 同值）：订阅它
+ * 即收到**任意** run 的 run-updated 帧 —— 全局运行页与侧栏「进行中」角标据此
+ * 即时刷新（2026-11）。对注册表而言它只是普通的一个键：refcount、断线重连
+ * 的 onopen re-arm 全部复用按 runId 订阅的既有路径。
+ */
+export const WILDCARD_RUN_ID = '*'
+
 /** Subscribe to run-updated frames for `runId`（R9b run 完成通知）。
- *  Idempotent + refcounted — 与 subscribeChat 同模式（复制其 refcount 语义，
- *  design-sharp §2.2 console 侧第 1 条）。 */
+ *  Idempotent + refcounted（design-sharp §2.2 console 侧第 1 条）。 */
 export function subscribeRun(runId: string): void {
   const count = runSubscriptionCounts.get(runId) ?? 0
   if (count === 0) {
@@ -295,18 +301,8 @@ export function useWsFrame(listener?: FrameListener): UseWsFrameResult {
       if (refCount <= 0) {
         refCount = 0
         clearReconnect()
-        if (socket != null) {
-          socket.onclose = null
-          socket.onopen = null
-          socket.onmessage = null
-          socket.onerror = null
-          try {
-            socket.close()
-          } catch {
-            // already closed
-          }
-          socket = null
-        }
+        if (socket != null) detachSocket(socket)
+        socket = null
         connected = false
         notifyStore()
       }
@@ -341,6 +337,6 @@ export const __testing = {
     reconnectAttempt = 0
     wsUrlPromise = null
     clearReconnect()
-    chatSubscriptionCounts.clear()
+    runSubscriptionCounts.clear()
   },
 }

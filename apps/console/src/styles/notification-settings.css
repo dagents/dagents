@@ -157,6 +157,42 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--border-soft);
 }
+/* 「测试通知」右侧的结果提示：动作行是 flex，竖向 margin 在这里只是为了让
+ * 提示在窄屏折行时与按钮拉开距离。 */
+.notif-test-hint { margin-top: var(--space-2); }
+/* 站外通知块（案例盈利轮 R3）：与桌面通知卡片之间一条分隔线 */
+.notif-outbound {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--border-soft);
+}
+.notif-outbound .notif-settings-desc {
+  margin-bottom: var(--space-3);
+}
+/* 站外通知表单（2026-12-26）：地址 + 签名密钥 + 动作行。此前这一段只有一行
+   「去改网关 .env 并重启」的提示——桌面形态下用户碰不到那个文件，等于配不了。 */
+.notif-outbound-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+.notif-outbound-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-width: 56ch;
+}
+.notif-outbound-field > span {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+/* 表单内的动作行不重复画分隔线（基座 .notif-settings-actions 自带一条） */
+.notif-outbound-actions {
+  border-top: none;
+  padding-top: 0;
+}
 
 .notif-test-btn {
   /* secondary button with an accent-tinted hover so it reads as a

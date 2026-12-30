@@ -2,11 +2,9 @@
  * Execution types — runtime state and result shapes.
  *
  * `IExecutionContext` replaces Flowise's `ICommonObject` bag — it's a typed
- * container for everything a node needs at runtime (state, chatId, SSE streamer,
+ * container for everything a node needs at runtime (state, chatId,
  * plus host-injected resolvers.
  */
-
-import type { IServerSideEventStreamer } from './stream.js'
 
 /** Execution status for a node or the overall flow run. */
 /** 'awaiting'：HumanInput 持久挂起（断点续跑 §6.3）—— 非终态，可应答回流续跑。
@@ -33,12 +31,45 @@ export type ExecutionStatus =
   | 'cached'
   | 'rejected'
 
-/** Token usage reported by an LLM call. */
+/**
+ * Token usage reported by an LLM call.
+ *
+ * 计数器双命名并存（`prompt_tokens`/`inputTokens` 等）——HTTP 路径只有
+ * snake_case，CLI 路径两套都写；读侧按「任一命名」取值，加总走
+ * `utils/token-usage.ts` 的 `addTokenUsage`（单源，不要手写相加）。
+ * 除计数器外还承载：
+ *   - `cacheReadTokens` / `cacheWriteTokens`：缓存读/写 token（不计入
+ *     inputTokens / total_tokens——预算口径不变，只用于计价与对账）；
+ *   - `cost`：本次用量的成本（USD），**全部模型都有价格时才出现**；
+ *     缺席 = 未计价（引擎据此落 `IExecutedNode.cost = null`）；
+ *   - `models`：按真实模型的用量明细（`ITokenModelUsage`）——CLI 一次调用
+ *     可能跨多个模型（主模型 + 辅助小模型），计价与对账都要按模型拆。
+ */
 export interface ITokenUsage {
   prompt_tokens?: number
   completion_tokens?: number
   total_tokens?: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  cost?: number
+  models?: Record<string, ITokenModelUsage>
   [key: string]: unknown
+}
+
+/** 成本来源（`ITokenModelUsage.basis`）：厂商上报 / 用户覆写 / 内置价格表估算。 */
+export type ITokenCostBasis = 'reported' | 'override' | 'table' | 'mixed'
+
+/** 单个模型的用量明细（`ITokenUsage.models` 的值）。 */
+export interface ITokenModelUsage {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** 该模型的成本（USD）；缺席 = 未计价。 */
+  cost?: number
+  basis?: ITokenCostBasis
 }
 
 /** A single chat message — supports the tool-calling message roles. */
@@ -160,19 +191,17 @@ export type IStreamDelta =
  * Runtime context passed to every `INode.run`.
  *
  * This is the typed replacement for Flowise's `ICommonObject` options bag.
- * Nodes access state, chatId, and the SSE streamer through this object.
+ * Nodes access state and chatId through this object.
  */
 export interface IExecutionContext {
-  /** The chat id this execution belongs to (for SSE streaming + persistence). */
+  /** The chat id this execution belongs to (generic run metadata; feeds `$flow.chatId`). */
   chatId: string
   /** The run id (for trace correlation). */
   runId: string
   /** Mutable runtime state — nodes can read/write via `state`. */
   state: Record<string, unknown>
-  /** Whether this is the last node in the DAG (enables streaming). */
+  /** Whether this is the last executable node of its branch (no outgoing edges). */
   isLastNode: boolean
-  /** SSE streamer — present when the client subscribed to /stream. */
-  sseStreamer?: IServerSideEventStreamer
   /** The user's question/input that started the flow (from Start node). */
   startInput?: string
   /** Session id for memory continuity (Plan B: LLM/Agent memory). */
@@ -251,6 +280,13 @@ export interface IExecutionContext {
        * 降级基线（CLI 第一性）。
        */
       modelPinned?: boolean
+      /**
+       * 思考档位（案例盈利轮 R9）：'low' | 'medium' | 'high' | 'xhigh' | 'max'；
+       * 缺省 = 运行时默认。来源 = 节点输入 `thinkingLevel`（LLM / PlatformAgent
+       * 节点，经 resolveThinkingLevel 归一）。CLI 宿主映射成 `--effort`；HTTP
+       * 路径可忽略。
+       */
+      thinkingLevel?: string
     }): Promise<{
       text: string
       tool_calls?: IToolCall[]
@@ -285,6 +321,8 @@ export interface IExecutionContext {
       ordinal?: number
       /** 同 chat.modelPinned（2026-10-07 R8.4）：pin 调用禁降级。 */
       modelPinned?: boolean
+      /** 同 chat.thinkingLevel（案例盈利轮 R9）：思考档位，缺省 = 运行时默认。 */
+      thinkingLevel?: string
     }): AsyncIterable<IChatStreamChunk>
   }
   /** Tool registry for Agent / Platform Agent nodes' tool-calling loop. */
@@ -293,19 +331,6 @@ export interface IExecutionContext {
   agentFetcher?: (agentId: string) => Promise<PlatformAgentConfig | null>
   /** Human input resolver for HumanInputNode. */
   humanInputResolver?: (prompt: string, inputType: string, options?: unknown[]) => Promise<string>
-  /**
-   * 会话上下文检索器（2026-10-04 混合检索；P1b 升级两级契约）：
-   * `summary` = 滚动会话摘要（更早对话的浓缩 checkpoint，可空）；
-   * `messages` = 按相关性排序的近期原文消息。引擎只定义契约，排序/摘要
-   * 策略在宿主（gateway）。
-   */
-  historyRetriever?: (
-    query: string,
-    opts: { chatId: string; limit: number },
-  ) => Promise<{
-    summary?: string | null
-    messages: Array<{ role: string; content: string; createdAt?: string }>
-  }>
   /**
    * flow 级上下文文件（P2a，2026-10-04）：宿主把 flows.context_md 按字节
    * 预算预裁后注入——LLM/Agent 节点编进 system 前部（特定上下文，牺牲序
@@ -369,7 +394,7 @@ export interface PlatformAgentConfig {
   instructions: string
   /** LLM model identifier. */
   model: string
-  /** Agent kind (prompt, claude, codex, remote). */
+  /** Agent kind (claude / openclaw; legacy rows may carry other values). */
   kind: string
   /** Skills / tools the agent has. */
   skills?: unknown[]

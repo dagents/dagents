@@ -1,13 +1,12 @@
 /**
- * run-gate —— run/chat 执行的并发上限闸（稳定性专项 2026-10-04）。
+ * run-gate —— run 执行的并发上限闸（稳定性专项 2026-10-04）。
  *
  * 与 cli-spawn-gate 的分工：那边管「真子进程数」（排队等待），这边管
  * 「执行条目数」——Honest 429：新 run 达上限直接拒绝并明说，不排队。
  * 理由：异步 run 立即返回 runId，排队的 run 在用户视角是「已启动却永远
  * running」的谎言；拒绝 + 提示取消闲置运行，才是诚实背压。
  *
- * 覆盖路径：画布直跑（POST /workflows/:id/run）、chat @flow、chat inline
- * agent、断点续跑。gate 计数与 execution-registry 分离——registry 是控制
+ * 覆盖路径：画布直跑（POST /workflows/:id/run）、试运行、断点续跑。gate 计数与 execution-registry 分离——registry 是控制
  * 通道真相源，gate 只管准入。
  */
 

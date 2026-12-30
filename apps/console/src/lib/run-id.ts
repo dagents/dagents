@@ -6,7 +6,7 @@
  * gateway's OTel run-entry span (M6.1) and the audit trail (M6.6) can
  * correlate every request end-to-end. Before M5b.4 only the chat path
  * generated a run id (client-side, in `chat-client.ts`); the read paths
- * (agents / flows / fleet-stats / tokens) forwarded a caller-supplied id only
+ * (agents / flows / usage / tokens) forwarded a caller-supplied id only
  * and sent none when the browser omitted it — so their gateway hops had no
  * `x-run-id` at all and were untraceable.
  *

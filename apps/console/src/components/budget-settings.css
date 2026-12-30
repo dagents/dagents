@@ -1,0 +1,163 @@
+/* BudgetSettings —— 设置 → 用量与成本 里的「花费上限」卡（2026-12-26 产品走查）。
+ * 被 budget-settings.tsx 显式 import。复用 shell.css 的 .card-title / .field /
+ * .input / .btn 原语；这里只写横幅、两个窗口读数、表单排布与说明列表。
+ * 颜色一律走 tokens。 */
+
+.budget-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
+  padding: var(--space-5);
+  background: var(--bg);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-lg);
+}
+
+/* ── 超限横幅 ───────────────────────────────────────────────────────── */
+.budget-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-soft);
+  border-radius: var(--radius-md);
+  color: var(--danger-text);
+}
+.budget-banner .ic-16 {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.budget-banner-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.budget-banner-body {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+/* ── 标题与说明 ─────────────────────────────────────────────────────── */
+.budget-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.budget-desc {
+  max-width: 72ch;
+  font-size: var(--text-sm);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+/* ── 两个窗口的读数 ─────────────────────────────────────────────────── */
+.budget-windows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.budget-window {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.budget-window.is-over {
+  border-color: var(--danger-text);
+}
+.budget-window-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.budget-window-label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+.budget-window-nums {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.budget-window-spent {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--fg);
+}
+.budget-window.is-over .budget-window-spent {
+  color: var(--danger-text);
+}
+.budget-window-limit {
+  margin-left: 4px;
+  font-size: var(--text-xs);
+  color: var(--meta);
+}
+.budget-track {
+  display: block;
+  width: 100%;
+  height: 6px;
+}
+.budget-track-bg {
+  fill: var(--border-soft);
+}
+.budget-track-fill {
+  fill: var(--accent);
+}
+.budget-track-fill.is-over {
+  fill: var(--danger-text);
+}
+.budget-window-when {
+  font-size: var(--text-2xs);
+}
+
+/* ── 表单 ───────────────────────────────────────────────────────────── */
+.budget-form {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.budget-form .field {
+  flex: 0 1 14rem;
+}
+.budget-save {
+  margin-left: auto;
+}
+.budget-inline-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger-soft);
+  border-radius: var(--radius-sm);
+  color: var(--danger-text);
+  font-size: var(--text-sm);
+}
+.budget-loading {
+  font-size: var(--text-sm);
+}
+
+/* ── 口径说明 ───────────────────────────────────────────────────────── */
+.budget-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+@media (max-width: 720px) {
+  .budget-windows {
+    grid-template-columns: 1fr;
+  }
+}

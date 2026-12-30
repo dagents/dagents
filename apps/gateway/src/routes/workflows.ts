@@ -11,7 +11,12 @@ import {
   validatePermissionDeclarations,
   extractFlowPermissions,
   httpDomainPolicy,
+  validateFlowTopology,
+  isExecutionFatalError,
 } from '@dagents/workflow'
+import { displayNameSchema } from '../lib/display-text.js'
+import { trustedRunSource } from '../lib/run-triggers.js'
+import { notifyRunStarted, notifyRunUpdated } from '../lib/run-notify.js'
 // R4 指标（metrics.ts 统一声明；warn 过渡期缺席放行计数）
 import { permissionUndeclaredHttpRunsTotal } from '../lib/metrics.js'
 import { sendToRunNode, runHasLiveSinks } from './workflow-clients.js'
@@ -25,6 +30,7 @@ import { buildWarmCacheSeed } from './warm-cache.js'
 import { runLineageChain, lineageTokensSpent } from '../lineage.js'
 import { collectRunSessions } from './workflow-clients.js'
 import { makePersistentHumanInputResolver, makeCheckpointHook } from './resume-execution.js'
+import { checkpointAwaitingWindowMs } from '../repositories/run-checkpoints.repo.js'
 import { recordAudit } from '../audit.js'
 import { executionRegistry, type ExecutionHandle } from '../execution-registry.js'
 import {
@@ -45,6 +51,7 @@ import {
   type FlowRow,
 } from '../repositories/workflows.repo.js'
 import { getDirectoryPath } from '../repositories/directories.repo.js'
+import { emptyFlowEconomics, getFlowEconomics } from '../repositories/flow-economics.repo.js'
 import {
   getRunDeliverables,
   buildRunDeliverables,
@@ -59,9 +66,13 @@ import {
   insertNodeSpansBatch,
   stampRunSpansTraceId,
   toNodeSpanStatus,
+  listTerminalRunIdsByFlow,
+  countActiveRunsByFlow,
+  getRunResultSource,
 } from '../repositories/runs.repo.js'
 import { ok, fail, UUID_RE } from '../lib/http.js'
 import { notifyRunFinished } from '../lib/run-notify.js'
+import { emitRunEvent } from '../lib/run-events-webhook.js'
 import { runQuery } from '@dagents/db'
 import {
   tryAcquireRunSlot,
@@ -69,30 +80,42 @@ import {
   runGateStats,
   MAX_CONCURRENT_RUNS,
 } from '../lib/run-gate.js'
+import { budgetGateRejection } from '../lib/run-budget.js'
+import { deleteRunsByIds } from '../retention.js'
 import {
   snapshotFlowVersion,
   listFlowVersions,
   restoreFlowVersion,
 } from '../repositories/flow-versions.repo.js'
+import { reviseFlow } from './flow-generator.js'
+import { toResultText } from './runs.js'
 
 export const workflowsRoutes = new Hono()
 
 const log = createLogger({ svc: 'gateway:workflows' })
 
 const createBodySchema = z.object({
-  name: z.string().min(1),
+  name: displayNameSchema(),
   description: z.string().optional(),
   flowData: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(['draft', 'published', 'archived']).optional(),
 })
 
 const updateBodySchema = z.object({
-  name: z.string().min(1).optional(),
+  name: displayNameSchema().optional(),
   description: z.string().optional(),
   flowData: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(['draft', 'published', 'archived']).optional(),
   /** flow 级上下文（P2a）：null = 清空。 */
   contextMd: z.string().max(131_072).nullable().optional(),
+})
+
+/** 按意见修改的请求体（对结果提意见，2026-12-26）。 */
+const reviseBodySchema = z.object({
+  feedback: z.string().trim().min(1).max(4000),
+  /** 反馈针对的那次运行——它的产出会连同意见一起交给模型；必须是本流程的运行。 */
+  basedOnRunId: z.string().uuid().optional(),
+  selectedChatModel: z.string().optional(),
 })
 
 workflowsRoutes.get('/', async (c) => {
@@ -271,6 +294,114 @@ workflowsRoutes.put('/:id', async (c) => {
   return ok(c, { flow: normalizeFlowDetail(row) })
 })
 
+// ── 按意见修改（2026-12-26：说需求 → 直接出结果 → 对结果提意见） ──────────
+
+/**
+ * POST /:id/revise —— 用户对一次运行的结果提意见，按意见修改**这个流程**
+ * （不是另建一个），随后由控制台用同一个输入 + 暖缓存重跑：没改的节点复用
+ * 上次结果，只有受意见影响的节点重新执行。
+ *
+ * 与 PUT 同一套保存纪律：结构变更前先给旧结构存版本快照（画布的版本历史里
+ * 可回滚），权限声明门在管线的结构校验里已经过。图没变就如实回 unchanged，
+ * 不存空版本。模型失败 / 校验不过 → 流程一字不动。
+ */
+workflowsRoutes.post('/:id/revise', async (c) => {
+  const id = c.req.param('id')
+  if (!UUID_RE.test(id)) return fail(c, 400, 'invalid flow id', { id })
+  const parsed = reviseBodySchema.safeParse(await c.req.json().catch(() => null))
+  if (!parsed.success) {
+    return fail(c, 400, 'invalid body', { detail: parsed.error.message })
+  }
+  const { feedback, basedOnRunId, selectedChatModel } = parsed.data
+
+  let existing: FlowRow | null
+  try {
+    existing = await getFlowById(id)
+  } catch (err) {
+    log.error('workflow detail query failed', { id, error: String(err) })
+    return fail(c, 502, 'workflow update failed')
+  }
+  if (!existing) return fail(c, 404, 'flow not found', { id })
+  const flowData = existing.flow_data
+  if (!flowData || typeof flowData !== 'object' || !Array.isArray((flowData as FlowData).nodes)) {
+    return fail(c, 422, '流程结构读不出来——请先到画布里保存一次', { id })
+  }
+
+  // 反馈针对的那次运行：产出正文（截断）连同意见一起交给模型，它才知道「结果」是什么
+  let resultText: string | null = null
+  if (basedOnRunId) {
+    const source = await getRunResultSource(basedOnRunId).catch(() => null)
+    if (!source) return fail(c, 404, 'run not found', { runId: basedOnRunId })
+    if (source.pipeline_id !== id) {
+      return fail(c, 422, '这次运行不属于该流程', { runId: basedOnRunId })
+    }
+    resultText = toResultText(source.output)?.text ?? null
+  }
+
+  const result = await reviseFlow({
+    flowId: id,
+    flowName: existing.name,
+    currentFlow: flowData as FlowData,
+    feedback,
+    resultText,
+    selectedChatModel,
+  })
+
+  if (result.status === 'failed') {
+    if (result.stage === 'validation') {
+      return fail(c, 422, result.error, {
+        stage: result.stage,
+        validationErrors: result.validationErrors,
+        engine: result.engineUsed,
+        repairRounds: result.repairRounds,
+      })
+    }
+    if (result.stage === 'too_large') return fail(c, 422, result.error, { stage: result.stage })
+    return fail(c, 502, `按意见修改失败: ${result.error}`, {
+      stage: result.stage,
+      engine: result.engineUsed,
+    })
+  }
+  if (result.status === 'unchanged') {
+    return ok(c, {
+      status: 'unchanged',
+      changes: result.changes,
+      engine: result.engineUsed,
+      repairRounds: result.repairRounds,
+      flow: normalizeFlowDetail(existing),
+    })
+  }
+
+  try {
+    await snapshotFlowVersion(id, existing.name, existing.flow_data, existing.context_md ?? null)
+    const row = await updateFlowFields(id, { flowDataJson: JSON.stringify(result.flowData) })
+    if (!row) return fail(c, 404, 'flow not found', { id })
+    await recordAudit(c, {
+      action: 'workflow.revise',
+      target: { type: 'workflow', id },
+      detail: {
+        feedback,
+        basedOnRunId: basedOnRunId ?? null,
+        changes: result.changes,
+        changedNodeIds: result.changedNodeIds,
+        engine: result.engineUsed,
+      },
+    })
+    return ok(c, {
+      status: 'revised',
+      flow: normalizeFlowDetail(row),
+      changes: result.changes,
+      changedNodeIds: result.changedNodeIds,
+      warnings: result.warnings,
+      engine: result.engineUsed,
+      repairRounds: result.repairRounds,
+    })
+  } catch (err) {
+    log.error('workflow revise save failed', { id, error: String(err) })
+    return fail(c, 502, 'workflow update failed')
+  }
+})
+
 /**
  * 布局自动保存（2026-09-06 画布优化）：拖拽停/视口停后 debounce 静默
  * PATCH —— 只 merge `flow_data` 里已有节点的 position 与顶层 viewport，
@@ -355,31 +486,61 @@ workflowsRoutes.delete('/:id', async (c) => {
     return fail(c, 400, 'invalid flow id', { id })
   }
 
-  let deletedId: string | null
+  let deleted: { id: string; name: string } | null
   try {
-    deletedId = await deleteFlow(id)
+    deleted = await deleteFlow(id)
   } catch (err) {
     log.error('workflow delete failed', { id, error: String(err) })
     return fail(c, 502, 'workflow delete failed')
   }
-  if (!deletedId) {
+  if (!deleted) {
     return fail(c, 404, 'flow not found', { id })
+  }
+  const deletedId = deleted.id
+
+  // 级联删除运行记录（2026-12-26）：`?deleteRuns=1` 时把这个流程下已收尾的
+  // 运行一并删掉——runs.pipeline_id 没有外键，不删就永远留在运行页里顶着
+  // 「已删除的 Flow」。账单 usage_events 不动；在途的运行也留着（收尾后可在
+  // 运行页删），响应里如实报留下的条数。级联失败不回滚流程删除（流程已经
+  // 没了），记日志并把 runsDeleted 报成 0——用户在运行页还看得到这些行。
+  const deleteRuns = c.req.query('deleteRuns') === '1'
+  let runsDeleted = 0
+  let runsKept = 0
+  if (deleteRuns) {
+    try {
+      runsDeleted = await deleteRunsByIds(await listTerminalRunIdsByFlow(deletedId))
+      runsKept = await countActiveRunsByFlow(deletedId)
+    } catch (err) {
+      log.warn('workflow runs cascade delete failed — flow deleted, runs kept', {
+        id: deletedId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   }
 
   await recordAudit(c, {
     action: 'workflow.delete',
     target: { type: 'workflow', id: deletedId },
-    detail: {},
+    // 被删流程的名字进审计（2026-12-31 产品经理走查第 2 轮 P3-1）：删除是「最需要知道是哪一个」
+    // 的事件，此前详情里只有 runsDeleted / runsKept，目标列只有一个 UUID 前缀。
+    detail: {
+      name: deleted.name,
+      ...(deleteRuns ? { deleteRuns: true, runsDeleted, runsKept } : {}),
+    },
   })
 
-  return ok(c, { deleted: true, id: deletedId })
+  return ok(c, {
+    deleted: true,
+    id: deletedId,
+    ...(deleteRuns ? { runsDeleted, runsKept } : {}),
+  })
 })
 
 const runBodySchema = z.object({
   input: z.unknown().optional(),
   chatId: z.string().optional(),
   state: z.record(z.string(), z.unknown()).optional(),
-  /** 项目目录 —— CLI 兜底执行的工作目录（画布运行必选语境，chat 路径用会话绑定目录）。 */
+  /** 项目目录 —— CLI 兜底执行的工作目录（画布运行必选语境）。 */
   directoryId: z.string().uuid().optional(),
   /** run 级 token 预算（2026-10-04）：累计用量越线即停，终态 budget_exceeded。 */
   tokenBudget: z.number().int().positive().max(100_000_000).optional(),
@@ -436,6 +597,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
     return fail(c, 400, 'invalid flow data', { id })
   }
 
+  // 触发来源（2026-11 后台工作流）：调度 / Webhook 经进程内请求携带内部口令
+  // （lib/run-triggers.ts）时记为对应来源；外部请求一律按手动运行 canvas。
+  const triggerSource = trustedRunSource(c.req) ?? 'canvas'
+
   // R4 运行门（2026-10-07）：① 声明非法 → 422（invalid = deny-all 的提前
   // 失败；节点层守卫是最终不变量，这里把「跑到才炸」提前到提交时）；
   // ② enforce 策略下存在未声明 allowedDomains 的 http 节点 → 400（缺席即拒
@@ -456,6 +621,31 @@ workflowsRoutes.post('/:id/run', async (c) => {
     }
     permissionUndeclaredHttpRunsTotal.inc()
   }
+  // 运行前拓扑预检（2026-11 协作收敛）：只拦**执行必然失败**的结构错误——
+  // 环 / 悬空边 / 节点类型缺失或未知（isExecutionFatalError）。此前这类 flow
+  // 要进执行器才以「零 span 失败」收场；现在提前到提交时，错误带节点/边定位，
+  // 与保存面同一校验器。编辑约定类诊断（空流程 / 缺 start / 多个 start）
+  // 不拦——引擎从入度 0 的源节点起跑、空流程确定性空跑，都是既有契约
+  // （e2e ED-01b / WF-01），保存面照常标红提示。定时 / Webhook 触发的无人
+  // 值守运行同样经此门。
+  const topology = validateFlowTopology(flowData)
+  const fatalErrors = topology.ok ? [] : topology.errors.filter(isExecutionFatalError)
+  if (fatalErrors.length > 0) {
+    return fail(c, 422, '工作流结构无法执行——请先在画布修正（成环 / 悬空连线 / 未知节点类型）', {
+      errors: fatalErrors.map((e) => ({
+        code: e.code,
+        message: e.message,
+        ...(e.node ? { node: e.node } : {}),
+        ...(e.edge ? { edge: e.edge } : {}),
+      })),
+    })
+  }
+  // 全局花费刹车（2026-12-26）：日 / 月上限花到了就不再起新的运行——手动、
+  // 续跑、定时、Webhook 走到这里的都一样；在途的运行不杀。放在审计之前：
+  // 没起跑的 run 不该留下 workflow.run 的审计行。响应 402 + code 供调用方分流。
+  const budgetRejection = await budgetGateRejection(c)
+  if (budgetRejection) return budgetRejection
+
   // 审计（只记闭合集非空的 run，低频不淹审计日志）：声明了命令/域名清单的
   // run 是权限敏感操作，留档「谁在何时以什么声明面跑了哪个 flow」。
   if (flowPermissions.commandNodes.length > 0 || flowPermissions.domainNodes.length > 0) {
@@ -534,9 +724,9 @@ workflowsRoutes.post('/:id/run', async (c) => {
       flowContextMd: row.context_md ?? null,
       ...(frozenAgents ? { frozenAgents } : {}),
     })
-  // Non-interactive run: HumanInput answers must be pre-supplied via the
+  // Non-interactive run: HumanInput answers may be pre-supplied via the
   // request's state.humanInputs map (keyed by prompt); a missing answer
-  // fails the node with guidance to use the chat path instead.
+  // suspends the run (awaiting_input) until answered on the canvas.
   const humanInputsRaw = (data.state ?? {}).humanInputs
   const humanInputs: Record<string, string> =
     typeof humanInputsRaw === 'object' && humanInputsRaw !== null && !Array.isArray(humanInputsRaw)
@@ -586,7 +776,6 @@ workflowsRoutes.post('/:id/run', async (c) => {
     resolveDone = resolve
   })
   const execHandle: ExecutionHandle = {
-    chatId,
     runId,
     kind: 'workflow-run',
     startedAt: startedAt.getTime(),
@@ -598,6 +787,8 @@ workflowsRoutes.post('/:id/run', async (c) => {
     done,
   }
   executionRegistry.register(execHandle)
+  // 运行页实时刷新：起跑即发一帧 run-updated（非终态，不触发完成通知）。
+  notifyRunStarted({ runId, flowId: id })
 
   /** 执行 + 全部落库（runs 终态行 / usage / 批量 spans / Langfuse）。
    *  同步路径 await 它；异步路径（?async=1）void 它 —— 客户端靠轮询
@@ -638,21 +829,24 @@ workflowsRoutes.post('/:id/run', async (c) => {
       // 2026-10-07 R3：经 toRunStatus 单源（cancelled→stopped 写新，指标
       // 标签自动带新词——recordRunFinished 的 status 字符串透传）。
       recordRunFinished(
-        result.status === 'awaiting'
-          ? 'awaiting_input'
-          : toRunStatus(result.status).status,
+        result.status === 'awaiting' ? 'awaiting_input' : toRunStatus(result.status).status,
       )
       // journal 收口（R7）：flush delta 微批（write-behind 尾部落库）。
       journal.close()
     }
+    // 节点终态先于 run 终态落库（span-writer.flush 的契约）：通知点开的人
+    // 看到的 spans 必须与 runs 行同一刻——否则出错节点还亮着「运行中」
+    await spanWriter.flush()
     // 持久挂起（P2 §6.3）：不判失败 —— checkpoint awaiting + runs awaiting_input
     if (result.status === 'awaiting' && result.awaiting) {
-      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖
-      const deadlineAt = new Date(
-        Date.now() + Number(process.env.HUMAN_INPUT_TIMEOUT_MS ?? 300_000),
-      ).toISOString()
+      // 经钩子串行链写 awaiting —— 直连 upsert 会被在途波次快照后发覆盖。
+      // 应答窗用持久轨专属缺省 24h（checkpointAwaitingWindowMs）——人工验收
+      // 要给人充分时间；过短会进死胡同（answer 409 + resume 拒绝 awaiting 态）。
+      const deadlineAt = new Date(Date.now() + checkpointAwaitingWindowMs()).toISOString()
       checkpointHook.suspend({ ...result.awaiting, deadlineAt })
       runStatus = 'awaiting_input'
+      // 运行页即时翻「待输入」（终态完成通知不走这条：awaiting 不算完成）
+      notifyRunUpdated({ runId, flowId: id, status: 'awaiting_input' })
     }
 
     // 终态 checkpoint 收敛（经钩子串行链：快照 failedAt 与 status 合并一次写，
@@ -717,7 +911,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
         directoryId: data.directoryId ?? null,
         // 2026-10-07 R10：触发来源实写（此前读面按 chat_id 派生——迁移后
         // source 列成为真相源，读面派生退位为 COALESCE 兜底）。
-        source: 'canvas',
+        source: triggerSource,
         // 2026-10-07 R3（§3.3(c)）：stop_reason 落库（stopped: user/superseded）。
         stopReason: stopReason ?? null,
         // 2026-10-07 R2（§3.7(a)）：暖缓存重跑写谱系指向被重跑 run——
@@ -729,14 +923,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
           ? JSON.stringify({ ...frozenAgents, sessions: collectRunSessions(runId) })
           : null,
         // 2026-10-07 R8（§3.6(c)）：run 级模型快照 { [nodeId]: resolvedModel }。
-        modelsJson:
-          (() => {
-            const modelsMap: Record<string, string> = {}
-            for (const en of result.executedNodes) {
-              if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
-            }
-            return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
-          })(),
+        modelsJson: (() => {
+          const modelsMap: Record<string, string> = {}
+          for (const en of result.executedNodes) {
+            if (en.resolvedModel) modelsMap[en.nodeId] = en.resolvedModel
+          }
+          return Object.keys(modelsMap).length > 0 ? JSON.stringify(modelsMap) : null
+        })(),
       })
     } catch (err) {
       log.warn('persist runs row failed, spans still written below', {
@@ -751,7 +944,6 @@ workflowsRoutes.post('/:id/run', async (c) => {
     // 账单页每节点实际模型可查（AC-R8-4；此前 workflow 路径恒空）。
     await recordUsageEvent({
       source: 'workflow_run',
-      chatId,
       runId,
       flowId: id,
       usage: usageRollup.usage,
@@ -820,15 +1012,13 @@ workflowsRoutes.post('/:id/run', async (c) => {
         // Langfuse 导出器的 status 是四词联合（观测侧历史形状）：R3 新词
         // 就近归一（stopped→cancelled；awaiting_input→running；有产出的
         // 非纯成功→failed——Langfuse 只是观测投影，终态真相在 runs 行）。
-        status: (
-          runStatus === 'stopped'
-            ? 'cancelled'
-            : runStatus === 'awaiting_input'
-              ? 'running'
-              : runStatus === 'completed'
-                ? 'completed'
-                : 'failed'
-        ) as 'running' | 'completed' | 'failed' | 'cancelled',
+        status: (runStatus === 'stopped'
+          ? 'cancelled'
+          : runStatus === 'awaiting_input'
+            ? 'running'
+            : runStatus === 'completed'
+              ? 'completed'
+              : 'failed') as 'running' | 'completed' | 'failed' | 'cancelled',
         startedAt: startedAt.toISOString(),
         finishedAt: finishedAt.toISOString(),
         input: data.input ?? null,
@@ -845,6 +1035,10 @@ workflowsRoutes.post('/:id/run', async (c) => {
         log.warn('langfuse export failed', { id, runId, error: langfuse.error })
       }
     }
+
+    // 站外事件（案例盈利轮 R3「值守」）：落库**之后**发——载荷从库里读终值
+    // （状态 / 成本 / 错误）。挂起也算事件：无人应答的交付会一直停在这里。
+    emitRunEvent(runId, runStatus === 'awaiting_input' ? 'run.awaiting_input' : 'run.finished')
   } // ← runAndPersist 闭包结束
 
   // ── 异步模式：立即返回，后台执行（画布/长流程用） ──
@@ -862,7 +1056,7 @@ workflowsRoutes.post('/:id/run', async (c) => {
             : JSON.stringify(data.input ?? null),
         startedAt,
         directoryId: data.directoryId ?? null,
-        source: 'canvas',
+        source: triggerSource,
       })
     } catch (err) {
       log.warn('async runs row init failed', { id, runId, error: String(err) })
@@ -882,15 +1076,11 @@ workflowsRoutes.post('/:id/run', async (c) => {
   // 清单（含挂起分支——HumanInput 中断也交付已完成部分；R6 需求 3）。
   // 引擎视角投影（success 过滤、无 flow 语境 → subflowName 恒 null）；
   // 读面（node-spans 投影）与 runs.output 语义均不变（§①-5 / §⑤-6）。
-  const deliverables = buildRunDeliverables(
-    result.executedNodes,
-    nodeLabelById,
-    nodeTypeById,
-  )
+  const deliverables = buildRunDeliverables(result.executedNodes, nodeLabelById, nodeTypeById)
   deliverablesCounter.inc(deliverables.length, { source: 'response' })
 
   if (runStatus === 'awaiting_input' && result.awaiting) {
-    // 持久挂起（P2）：非失败 —— 返回挂起载荷（应答端点/聊天回复续跑）
+    // 持久挂起（P2）：非失败 —— 返回挂起载荷（应答端点回流续跑）
     return ok(c, {
       status: 'awaiting_input',
       awaiting: result.awaiting,
@@ -1026,6 +1216,8 @@ workflowsRoutes.post('/:id/versions/:versionId/restore', async (c) => {
  * 数据全部来自既有 run_node_spans / runs（只读聚合，零新表）：
  *  - nodeTypes：每类节点的执行次数 / 失败率 / 平均与 P95 耗时 / token 总量
  *  - runs：最近 30 次运行的状态 / 耗时 / 成本 趋势
+ *  - economics：案例账本（案例盈利轮 R5）——成品率 / 总花销 / 单位成品成本 / 浪费，
+ *    口径单源 flow-economics.repo（与卡片面的 POST /runs/summary 同一段 SQL）
  */
 workflowsRoutes.get('/:id/analytics', async (c) => {
   const id = c.req.param('id')
@@ -1065,7 +1257,9 @@ workflowsRoutes.get('/:id/analytics', async (c) => {
         LIMIT 30`,
       [id],
     )
+    const economics = (await getFlowEconomics([id])).get(id) ?? emptyFlowEconomics()
     return ok(c, {
+      economics,
       nodeTypes: typeRows.map((r) => ({
         nodeType: r.node_type ?? 'unknown',
         executions: Number(r.executions),

@@ -7,8 +7,8 @@ import { defineConfig, devices } from '@playwright/test'
  * These are **true end-to-end** tests, not the in-process `app.request()`
  * suites under `__tests__/`. They need the dagents dev stack up: Postgres
  * (:15432 本机；CI 用 fresh 服务容器直建 `dagents_e2e`) and the gateway
- * (:8080 —— dispatch/scheduler/workflow 引擎均已并入 gateway，无独立服务，
- * Redis 依赖已废弃). The `webServer` array owns exactly two processes:
+ * (:8080 —— workflow 引擎内聚在 gateway，无独立服务；dispatch / daemon
+ * 舰队 2026-11 退役，Redis 依赖已废弃). The `webServer` array owns exactly two processes:
  *  1. Mock LLM Provider（:4010，`E2E_MOCK_LLM_PORT` 可覆盖；OpenAI 兼容 +
  *     `/__control/*` 控制面，docs/e2e-test-plan.md §4.4）—— 执行态用例的
  *     确定性地基；
@@ -18,7 +18,7 @@ import { defineConfig, devices } from '@playwright/test'
  * Auth: none — login was removed (本机模式), the gateway runs open. No login
  * bootstrap is needed.
  *
- * Browsers: Chromium only（viewport-matrix 的 10 屏 × 9 视口矩阵是同目录的
+ * Browsers: Chromium only（viewport-matrix 的 11 屏 × 9 视口矩阵是同目录的
  * `viewport-matrix.spec.ts`，同一 config 覆盖）.
  */
 export default defineConfig({

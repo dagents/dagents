@@ -1,0 +1,12 @@
+/* run-error-title.css —— 失败原因的一句话结论（run-error-title.tsx 专属，2026-12-28）。
+   结论加粗：它替代 / 领头一段机器错，要一眼读得到；原文退为次要色。 */
+.run-error-why {
+  display: block;
+  font-weight: 600;
+  line-height: 1.5;
+}
+.run-error-raw {
+  display: block;
+  color: var(--fg-muted);
+  font-weight: 400;
+}

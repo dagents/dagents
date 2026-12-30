@@ -1,0 +1,77 @@
+/* answer-suggestions.css —— 挂起应答的可点选项 / 推荐回答（answer-suggestions.tsx 专属，2026-12-29）。
+   现场页与画布应答条共用：卡片左对齐、允许多行（推荐回答是一段完整的答案，不是一个词），
+   短的选项自然并排、长的自己占满一行。 */
+.ans-suggestions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.ans-suggestions-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-3);
+}
+.ans-suggestions-label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--fg-2);
+}
+.ans-suggestions-hint {
+  font-size: var(--text-xs);
+}
+.ans-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ans-chip {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+.ans-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ans-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ans-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* 单选点：空心 → 实心，与「填入输入框」同步 */
+.ans-chip-dot {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.ans-chip.active .ans-chip-dot {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.ans-chip-text {
+  min-width: 0;
+}

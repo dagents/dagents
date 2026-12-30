@@ -2,6 +2,8 @@
 
 > 状态：**已实施**（2026-09-05 当日全量落地：D8 节点精简 + Canvas Kit + vendor/依赖/BFF 拆除；本页保留为决策记录，实施偏差见文末「实施记录」）
 > 目标：删除 `vendor/agentflow`（Flowise `@flowiseai/agentflow` 的 fork），用系统自己的画布模块承接 `/workflows/[id]/canvas` 的全部能力；节点体系围绕 CLI Agent 精简为 9 类（D8）。
+>
+> **2026-11-29 更新**（本文是 2026-09-05 的决策记录，以下事实此后有变）：① D8 的 9 类节点之后又加回 `executeFlowAgentflow`（子流程，2026-10-04 复活），现行节点体系为 **10 类**；② D8 表 HITL 一行与删除策略表提到的「悬浮副驾应答条」「chat `@workflow` 路径」已随聊天面移除——AI 建流入口现为画布「一句话生成」（及流程页空态），HumanInput 应答面为画布与运行中心 `/runs`；③ D8 表称 `IExecutionContext` 删除 `flowExecutor` / `historyRetriever` 两个字段：`historyRetriever` 此后曾以 LLM 节点 `includeChatHistory` 补位、现已再次移除，`flowExecutor` 则随子流程复活恢复。运行入口与触发源（手动 / 续跑·应答 / 试运行 / 定时 / Webhook）见 [`background-workflows.md`](background-workflows.md)。
 
 ---
 

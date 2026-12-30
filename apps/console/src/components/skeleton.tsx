@@ -6,9 +6,10 @@
  * 布局跳动)：
  *
  *   - 'list'      avatar + title 40% + subtitle + right meta chips (default,
- *                 daemons/skills/usage 行式列表)
+ *                 skills/usage 行式列表)
  *   - 'flow-card' chev + glyph 方块 + 标题 40% + meta 圆点短条 + 右侧按钮块
- *   - 'agent-card' 头像圆 + 标题 40% + 描述条 + meta 圆点短条
+ *   - 'agent-card' 头像圆 + 标题 40% + 描述条（卡片底部的状态 meta 行已于
+ *                 2026-11-30 随生命周期状态模型下线，骨架同步收口）
  *
  * Shimmer 基座（.skeleton/.skeleton-text）在 shell.css；形状行样式与
  * 800ms shimmer 收紧在 flows.css 的 PX-F09 分区（本组件 import）。
@@ -61,10 +62,6 @@ function SkeletonShapeRow({ shape }: { shape: 'list' | 'flow-card' | 'agent-card
         <div className="skel-info">
           <div className="skeleton-text" style={{ width: '40%', maxWidth: '220px' }} />
           <div className="skeleton-text" style={{ width: '100%', height: '10px' }} />
-          <div className="skel-meta">
-            <span className="skeleton dot" />
-            <span className="skeleton-text" style={{ width: '20%', maxWidth: '140px', height: '10px' }} />
-          </div>
         </div>
       </div>
     )
@@ -93,57 +90,6 @@ export function SkeletonList({ rows = 5, shape, variant = 'list' }: SkeletonList
     <div className="skeleton-list">
       {Array.from({ length: rows }, (_, i) => (
         <SkeletonShapeRow key={i} shape={resolved} />
-      ))}
-    </div>
-  )
-}
-
-/** Skeleton for the daemons 3-column layout. */
-export function DaemonSkeleton(): React.ReactElement {
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 'var(--space-4)', flex: 1, minHeight: 0 }}>
-      {/* Queue column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="skeleton" style={{ height: 48, borderRadius: 'var(--radius-sm)' }} />
-        ))}
-      </div>
-      {/* Timeline column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-        {Array.from({ length: 3 }, (_, i) => (
-          <div key={i} style={{ display: 'flex', gap: 'var(--space-3)' }}>
-            <div className="skeleton" style={{ width: 16, height: 16, borderRadius: '50%', flexShrink: 0 }} />
-            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <div className="skeleton-text" style={{ width: '60%' }} />
-              <div className="skeleton-text" style={{ width: '40%', height: '10px' }} />
-            </div>
-          </div>
-        ))}
-      </div>
-      {/* Stats column */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-        {Array.from({ length: 4 }, (_, i) => (
-          <div key={i} className="skeleton" style={{ height: 56, borderRadius: 'var(--radius-sm)' }} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
-/** Skeleton for the chat detail loading state. */
-export function ChatDetailSkeleton(): React.ReactElement {
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', padding: 'var(--space-4)' }}>
-      <div className="skeleton" style={{ height: 32, width: 200, borderRadius: 'var(--radius-sm)' }} />
-      {Array.from({ length: 3 }, (_, i) => (
-        <div key={i} style={{ display: 'flex', gap: 'var(--space-3)', maxWidth: '70%' }}>
-          <div className="skeleton" style={{ width: 28, height: 28, borderRadius: '50%', flexShrink: 0 }} />
-          <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '6px' }}>
-            <div className="skeleton-text" style={{ width: '90%' }} />
-            <div className="skeleton-text" style={{ width: '70%' }} />
-            <div className="skeleton-text" style={{ width: '80%', height: '10px' }} />
-          </div>
-        </div>
       ))}
     </div>
   )

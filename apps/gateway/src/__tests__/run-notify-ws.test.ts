@@ -11,7 +11,13 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest'
 import http from 'node:http'
 import { WebSocket } from 'ws'
 import { wsHub } from '../ws-hub.js'
-import { notifyRunFinished, resetRunNotifyClaimForTests } from '../lib/run-notify.js'
+import {
+  notifyRunFinished,
+  notifyRunStarted,
+  notifyRunUpdated,
+  resetRunNotifyClaimForTests,
+} from '../lib/run-notify.js'
+import { WILDCARD_RUN_SUBSCRIPTION } from '../ws-hub.js'
 
 /** 起真 wsHub 并返回基础 URL；收帧收集器按 runId 过滤。 */
 async function startHub(): Promise<{ url: () => string; close: () => Promise<void> }> {
@@ -181,5 +187,49 @@ describe('R9b run 完成通知（ws-hub 全链路 + claim + superseded 抑制）
       status: 'partial_success',
     })
     ws.close()
+  })
+
+  it('通配订阅（?run=*，全局运行页）：收到任意 run 的帧，含起跑 / 挂起这类非终态帧', async () => {
+    const all = connect(`${hub.url()}?run=${WILDCARD_RUN_SUBSCRIPTION}`)
+    await all.ready
+    notifyRunStarted({ runId: 'run-wc-a', flowId: 'flow-a' })
+    notifyRunUpdated({ runId: 'run-wc-b', flowId: 'flow-b', status: 'awaiting_input' })
+    notifyRunFinished({ runId: 'run-wc-a', flowId: 'flow-a', status: 'completed' })
+    expect(await until(() => all.frames.length === 3)).toBe(true)
+    expect(all.frames.map((f) => [f.runId, f.status])).toEqual([
+      ['run-wc-a', 'running'],
+      ['run-wc-b', 'awaiting_input'],
+      ['run-wc-a', 'completed'],
+    ])
+    all.close()
+    await all.waitClose
+  })
+
+  it('通配订阅不影响终态 claim，也不改变按 runId 的定向投递', async () => {
+    resetRunNotifyClaimForTests()
+    const all = connect(`${hub.url()}?run=${WILDCARD_RUN_SUBSCRIPTION}`)
+    const one = connect(`${hub.url()}?run=run-wc-target`)
+    await all.ready
+    await one.ready
+    notifyRunFinished({ runId: 'run-wc-target', status: 'completed' })
+    notifyRunFinished({ runId: 'run-wc-target', status: 'completed' }) // claim：零新帧
+    notifyRunFinished({ runId: 'run-wc-other', status: 'failed' })
+    expect(await until(() => all.frames.length === 2)).toBe(true)
+    await new Promise((r) => setTimeout(r, 150))
+    expect(all.frames).toHaveLength(2)
+    expect(one.frames.map((f) => f.runId)).toEqual(['run-wc-target'])
+    for (const c of [all, one]) {
+      c.close()
+      await c.waitClose
+    }
+  })
+
+  it('优雅停机：shutdown() 先给每个在线客户端发 gateway-shutdown 关门帧', async () => {
+    const local = await startHub()
+    const client = connect(local.url())
+    await client.ready
+    await local.close()
+    await client.waitClose
+    expect(client.frames.some((f) => f.type === 'gateway-shutdown')).toBe(true)
   })
 })

@@ -47,8 +47,8 @@ export interface LlmProviderFormInput {
 }
 
 const STATUS_CN: Record<LlmProviderStatus, string> = {
-  active: '启用',
-  disabled: '禁用',
+  active: '已启用',
+  disabled: '已禁用',
 }
 
 export function llmProviderStatusText(s: LlmProviderStatus): string {

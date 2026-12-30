@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from 'vitest'
-import { computeCost, MODEL_PRICES, parsePriceOverrides } from '../pricing.js'
+import {
+  computeCost,
+  MODEL_PRICES,
+  modelKeyCandidates,
+  parsePriceOverrides,
+  priceModelUsage,
+} from '../pricing.js'
 
 describe('MODEL_PRICES baseline', () => {
   it('covers anthropic + openai + deepseek + moonshot + qwen entries', () => {
@@ -123,5 +129,73 @@ describe('DAGENTS_PRICE_OVERRIDES env', () => {
       vi.resetModules()
       await import('../pricing.js')
     }
+  })
+})
+
+describe('priceModelUsage — 三档取值与缓存档位（案例盈利轮接通生产）', () => {
+  const M = 1_000_000
+
+  it('厂商上报金额优先于内置价格表（reported）', () => {
+    // claude CLI 2.1.326 实测帧：12035 入 / 2 出 → $0.060225
+    const priced = priceModelUsage('claude-opus-5', {
+      inputTokens: 12035,
+      outputTokens: 2,
+      costUsd: 0.060225,
+    })
+    expect(priced).toEqual({ cost: 0.060225, basis: 'reported' })
+  })
+
+  it('没有厂商金额时落内置价格表（table）；表里没有 → 未计价', () => {
+    expect(priceModelUsage('sonnet', { inputTokens: M, outputTokens: M })).toEqual({
+      cost: 18,
+      basis: 'table',
+    })
+    expect(priceModelUsage('some-future-model', { inputTokens: M, outputTokens: M })).toBeUndefined()
+  })
+
+  it('用户覆写压过厂商上报（override）——订阅 / 第三方网关用户的校正旋钮', () => {
+    const usage = { inputTokens: M, outputTokens: M, costUsd: 99 }
+    expect(
+      priceModelUsage('claude-opus-5', usage, { 'claude-opus-5': { input: 0, output: 0 } }),
+    ).toEqual({ cost: 0, basis: 'override' })
+  })
+
+  it('上报的 0 与非正数不当金额用（防第三方网关的假 $0）', () => {
+    // (10×3 + 10×15) / 1e6
+    expect(priceModelUsage('sonnet', { inputTokens: 10, outputTokens: 10, costUsd: 0 })).toEqual({
+      cost: 0.00018,
+      basis: 'table',
+    })
+  })
+
+  it('缓存读 / 写按各自档位计价；表里没给缓存价的模型按输入价兜底', () => {
+    // sonnet-4：读 $0.3/M、写 $3.75/M
+    expect(
+      priceModelUsage('sonnet', { inputTokens: 0, outputTokens: 0, cacheReadTokens: M, cacheWriteTokens: M }),
+    ).toEqual({ cost: 4.05, basis: 'table' })
+    // claude-opus-5 只实测了输入/输出价：缓存按输入价（$5）估算
+    expect(priceModelUsage('claude-opus-5', { cacheReadTokens: M })).toEqual({
+      cost: 5,
+      basis: 'table',
+    })
+  })
+
+  it('无 token / 无模型身份 → 未计价', () => {
+    expect(priceModelUsage('sonnet', { inputTokens: 0, outputTokens: 0 })).toBeUndefined()
+    expect(priceModelUsage(undefined, { inputTokens: 5, outputTokens: 5 })).toBeUndefined()
+    expect(priceModelUsage('sonnet', undefined)).toBeUndefined()
+  })
+
+  it('快照日期 / 上下文窗口 / 厂商前缀后缀不漏价', () => {
+    expect(modelKeyCandidates('anthropic/claude-sonnet-4[1m]')).toEqual([
+      'anthropic/claude-sonnet-4[1m]',
+      'anthropic/claude-sonnet-4',
+      'claude-sonnet-4',
+    ])
+    expect(priceModelUsage('claude-sonnet-4-20250514', { inputTokens: M })).toMatchObject({ basis: 'table' })
+    expect(priceModelUsage('claude-sonnet-4-20250514[1m]', { inputTokens: M })!.cost).toBeCloseTo(3)
+    // 日期只剥末尾一段：带数字段但不是日期的模型名不被误改
+    expect(modelKeyCandidates('gpt-4o-mini')).toEqual(['gpt-4o-mini'])
+    expect(modelKeyCandidates('deepseek-chat')).toEqual(['deepseek-chat'])
   })
 })

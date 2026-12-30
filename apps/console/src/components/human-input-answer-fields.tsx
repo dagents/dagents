@@ -59,7 +59,7 @@ export function HumanInputAnswerFields({ specs, answers, onAnswer }: HumanInputA
       ))}
       {unanswerable.length > 0 ? (
         <div className="modal-hint hint-xs hint-warn">
-          {t('另有 {n} 个提示含模板变量或为空 —— 其答案需走聊天运行路径', { n: String(unanswerable.length) })}
+          {t('另有 {n} 个提示含模板变量或为空，无法在运行前预填 —— 运行到这些节点时会挂起，在运行面板里应答后继续', { n: String(unanswerable.length) })}
         </div>
       ) : null}
     </div>

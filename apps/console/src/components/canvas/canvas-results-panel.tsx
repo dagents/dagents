@@ -16,10 +16,11 @@
  * DOM 类名（.canvas-results-panel 等）原样保留 —— e2e 选择器契约不变。
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
-import Link from 'next/link'
 import { Icon, type IconName } from '@/components/icon'
 import { detectRefusal } from '@/lib/refusal-detect'
-import type { RunNodeSpan } from '@/lib/node-spans'
+import { runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
+import { RunErrorTitle } from '@/components/run-error-title'
+import { formatDuration } from '@/lib/format'
 import { RunTerminal, type TerminalSendResult } from '@/components/run-terminal'
 import {
   spanToTerminalSection,
@@ -31,10 +32,11 @@ import type { DeliverableItem } from '@dagents/contracts'
 import { buildTraceFromSpans, type RunTraceModel } from '@/lib/run-trace-model'
 import { CanvasTraceView } from '@/components/canvas/canvas-trace-view'
 import type { RunLiveMode } from '@/lib/use-run-live'
-import { terminalHrefForDir } from '@/lib/terminal-links'
 import { ResultViewer } from '@/components/result-viewer'
 import { useI18n } from '@/i18n'
-import { dualBasisTokens } from '@/lib/run-tokens'
+import { dualBasisTokens, runFreshCost } from '@/lib/run-tokens'
+import { formatUsdPrecise } from '@/lib/usage-summary'
+import { AnswerSuggestionChips, useAnswerSuggestions } from '@/components/answer-suggestions'
 import './canvas-results.css'
 
 /** 页面 runState 的共享联合（页面 useState 与本组件 props 同一形状）。
@@ -59,6 +61,9 @@ export interface CanvasResultsPanelProps {
   runState: CanvasRunState
   /** 本轮 run 的节点 spans（增量刷新由页面轮询驱动）。 */
   spans: RunNodeSpan[]
+  /** 信封里的 runs.duration_ms（终态才有；与顶栏摘要同一个数，2026-12-28）。
+   *  缺席 = 老网关 / 在途 → 头部耗时退回 spans 时间窗（runDurationMsOf）。 */
+  runDurationMs?: number | null
   /** run 级失败原因（2026-09-22）：零 span 的整体失败（拓扑成环 / 启动即挂）
    *  唯一的失败线索 —— 顶部横幅展示；成功 / 旧网关为 null。 */
   runError?: string | null
@@ -80,8 +85,6 @@ export interface CanvasResultsPanelProps {
   runLive: { mode: RunLiveMode; sections: TerminalSection[]; trace: RunTraceModel | null }
   /** 运行中插话能力位（node-spans inputSupported）。 */
   inputSupported: boolean
-  /** 失败深链终端的目录锚（本会话发起或旁观回传），null 不渲染入口。 */
-  terminalDirId: string | null
   resumeInfo: CanvasResumeInfo | null
   awaitingInfo: CanvasAwaitingInfo | null
   /** 谱系继承累计 token（R2.3 双口径）：null = 根运行（不渲染双口径行）。 */
@@ -458,7 +461,13 @@ export function DeliverablesCard({
                           {t('第 {k}/{n} 项', { k: idx + 1, n: g.items.length })}
                         </span>
                       ) : null}
-                      <ResultViewer title={`${g.label} · ${t('产出')}`} text={full} mono={text == null}>
+                      {/* 内联只留一行预览（面板空间局促）；全屏查看时 Markdown 文档按渲染读 */}
+                      <ResultViewer
+                        title={`${g.label} · ${t('产出')}`}
+                        text={full}
+                        mono={text == null}
+                        markdown={text != null}
+                      >
                         <span className='canvas-delv-item-text'>
                           {text ? oneLine(text, 160) : full ? oneLine(full, 160) : t('（无产出）')}
                         </span>
@@ -479,7 +488,9 @@ export function DeliverablesCard({
                   ? t('等待输入')
                   : st === 'running'
                     ? t('执行中')
-                    : t('未执行')
+                    : st === 'stopped'
+                      ? t('已停止')
+                      : t('未执行')
               return (
                 <div className='canvas-delv-pending-row' key={n.id}>
                   <span className='canvas-delv-name'>{n.label}</span>
@@ -499,6 +510,7 @@ export function DeliverablesCard({
 export function CanvasResultsPanel({
   runState,
   spans,
+  runDurationMs = null,
   runError,
   totalNodes,
   topoOrder,
@@ -507,7 +519,6 @@ export function CanvasResultsPanel({
   deliverables,
   runLive,
   inputSupported,
-  terminalDirId,
   resumeInfo,
   awaitingInfo,
   lineageTokens = null,
@@ -578,9 +589,31 @@ export function CanvasResultsPanel({
     },
     [switchResultView],
   )
+  // 已结束的运行（2026-12-26 产品走查）：摘要视图首次渲染时把视线带到产出——
+  // 有产出清单卡滚到卡，没有（小 run 不出卡）就滚到最后一行（终稿多半在最深
+  // 的那个节点）。运行中的行为不变（上面的跟随 running 行）；每个 run 只做
+  // 一次，用户随后自己滚动不会被抢回。block: nearest —— 已经在视口里就不动。
+  const settledJumpForRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (runState !== 'done' && runState !== 'failed' && runState !== 'stopped') return
+    if (resultView !== 'summary') return
+    const key = runId ?? 'current'
+    if (settledJumpForRef.current === key) return
+    const root = panelRootRef.current
+    if (!root) return
+    const rows = root.querySelectorAll('.canvas-result-row')
+    const target = root.querySelector('.canvas-deliverables-card') ?? rows[rows.length - 1] ?? null
+    if (!target) return
+    settledJumpForRef.current = key
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'nearest' })
+  }, [spans, runState, resultView, runId, deliverables])
   // 挂起应答输入态（awaiting bar 受控）：提交回执 true 才清空
   const [answerText, setAnswerText] = useState('')
   const [answerBusy, setAnswerBusy] = useState(false)
+  // 可点的选项 / 推荐回答（2026-12-29）：节点自带 options 立刻给，没有就按需生成
+  // （网关存进 checkpoint；现场页先打开过的话这里就是缓存）
+  const { suggestions: answerSuggestions, loading: suggestionsLoading, source: suggestionsSource } =
+    useAnswerSuggestions(runId, runState === 'awaiting' ? awaitingInfo : null)
   const submitAnswer = useCallback(async (): Promise<void> => {
     const answer = answerText.trim()
     if (!answer || answerBusy) return
@@ -598,10 +631,9 @@ export function CanvasResultsPanel({
   // 谱系继承（暖缓存时）。完成态用户最想看的三个数字第一眼可见——
   // 此前散落在各行 meta 里要自己加总。
   const runSummary = (() => {
-    const times = latestSpans
-      .flatMap((sp) => [sp.startedAt ? Date.parse(sp.startedAt) : NaN, sp.finishedAt ? Date.parse(sp.finishedAt) : NaN])
-      .filter((n) => !Number.isNaN(n))
-    const totalMs = times.length >= 2 ? Math.max(...times) - Math.min(...times) : null
+    // 耗时单源（2026-12-28）：网关的 runs.duration_ms 优先，退回 spans 时间窗——
+    // 与顶栏摘要、运行页同一个数、同一种写法（formatDuration）
+    const totalMs = runDurationMsOf(latestSpans, runDurationMs)
     let inputTokens = 0
     let outputTokens = 0
     let hasTokens = false
@@ -614,13 +646,16 @@ export function CanvasResultsPanel({
       }
     }
     const fmt = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n))
+    // 本次新增成本（案例盈利轮）：非 cached 节点的 cost 合计；未计价如实标注
+    const freshCost = runFreshCost(latestSpans)
     return {
-      duration:
-        totalMs != null && totalMs > 0
-          ? totalMs >= 100_000
-            ? `${Math.round(totalMs / 60_000)}m ${Math.round((totalMs % 60_000) / 1000)}s`
-            : `${(totalMs / 1000).toFixed(1)}s`
-          : null,
+      cost: freshCost
+        ? freshCost.unpriced
+          ? '未计价'
+          : formatUsdPrecise(freshCost.cost)
+        : null,
+      costUnpriced: freshCost?.unpriced ?? false,
+      duration: totalMs != null && totalMs > 0 ? formatDuration(totalMs) : null,
       tokens: hasTokens ? `↑${fmt(inputTokens)} ↓${fmt(outputTokens)}` : null,
       dual: dualBasisTokens(latestSpans, lineageTokens),
     }
@@ -637,30 +672,27 @@ export function CanvasResultsPanel({
       {runState === 'awaiting' && awaitingInfo ? (
         <div className='canvas-awaiting-bar'>
           <span className='canvas-awaiting-prompt'>{awaitingInfo.prompt}</span>
-          {awaitingInfo.options.length > 0 ? (
-            <select
-              className='input canvas-awaiting-input'
-              value={answerText}
-              onChange={(e) => setAnswerText(e.target.value)}
-              aria-label={awaitingInfo.prompt}
-            >
-              <option value=''>{t('（待选择）')}</option>
-              {awaitingInfo.options.map((o) => (
-                <option key={o} value={o}>{o}</option>
-              ))}
-            </select>
-          ) : (
-            <input
-              className='input canvas-awaiting-input'
-              type='text'
-              value={answerText}
-              placeholder={t('输入答案后继续')}
-              onChange={(e) => setAnswerText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void submitAnswer()
-              }}
+          <div className='canvas-awaiting-suggestions'>
+            <AnswerSuggestionChips
+              suggestions={answerSuggestions}
+              active={answerText.trim()}
+              onPick={setAnswerText}
+              disabled={answerBusy}
+              loading={suggestionsLoading}
+              source={suggestionsSource}
             />
-          )}
+          </div>
+          <input
+            className='input canvas-awaiting-input'
+            type='text'
+            value={answerText}
+            placeholder={answerSuggestions.length > 0 ? t('其他（自己写）…') : t('输入答案后继续')}
+            aria-label={awaitingInfo.prompt}
+            onChange={(e) => setAnswerText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void submitAnswer()
+            }}
+          />
           <button
             type='button'
             className='btn btn-primary btn-compact'
@@ -701,6 +733,22 @@ export function CanvasResultsPanel({
             <>
               <span className='canvas-results-meta-sep'>·</span>
               <span className='canvas-results-meta-num tnum'>{runSummary.tokens}</span>
+            </>
+          ) : null}
+          {runSummary.cost ? (
+            <>
+              <span className='canvas-results-meta-sep'>·</span>
+              <span
+                className={`canvas-results-meta-num tnum${runSummary.costUnpriced ? ' unpriced' : ''}`}
+                data-testid="results-cost"
+                title={
+                  runSummary.costUnpriced
+                    ? t('有 token 用量但单价未知')
+                    : t('本次新增成本（不含复用的缓存节点）')
+                }
+              >
+                {runSummary.costUnpriced ? t(runSummary.cost) : runSummary.cost}
+              </span>
             </>
           ) : null}
           {runSummary.dual && runSummary.dual.inherited > 0 ? (
@@ -803,17 +851,6 @@ export function CanvasResultsPanel({
                 {t('全新重跑')}
               </button>
             </>
-          ) : null}
-          {/* 双锚点 P1（2026-09-19）：失败 + 目录锚 → 深链终端排查；
-              本会话发起用输入面板目录，旁观 run 用 node-spans 回传锚；
-              解析不到目录不渲染（不回落主目录）。 */}
-          {runState === 'failed' && terminalDirId ? (
-            <Link
-              href={terminalHrefForDir(terminalDirId)}
-              className='canvas-results-rerun'
-            >
-              {t('在项目目录打开终端')}
-            </Link>
           ) : null}
           </span>
         </div>
@@ -980,10 +1017,11 @@ export function CanvasResultsPanel({
       <>
       {/* 产出清单聚合区（R6 渐进产物）：只在有聚合增益时渲染（2026-10-09
           设计重构）——小 run 上它与逐节点行 1:1 重复，白占 40% 高度。门槛：
-          ≥4 项 / 失败停止挂起（未执行标注有价值）/ 聚合条目（迭代 ordinal /
-          子流程归属 / 谱系继承）。 */}
+          ≥3 项 / 失败停止挂起（未执行标注有价值）/ 聚合条目（迭代 ordinal /
+          子流程归属 / 谱系继承）。2026-12-28 起清单不含 start（它只是输入透传），
+          门槛从 4 降到 3——「三路汇总」这类流程照旧出卡，体感与此前一致。 */}
       {deliverables != null &&
-      (deliverables.length >= 4 ||
+      (deliverables.length >= 3 ||
         runState === 'failed' ||
         runState === 'stopped' ||
         runState === 'awaiting' ||
@@ -1081,7 +1119,13 @@ export function CanvasResultsPanel({
                     </span>
                   </summary>
                   <div className='canvas-result-body'>
-                    {sp.error ? <div className='canvas-result-error'>{sp.error}</div> : null}
+                    {sp.error ? (
+                      // 人话结论领头（2026-12-28），原文留在下面
+                      <div className='canvas-result-error'>
+                        <RunErrorTitle error={sp.error} />
+                        {sp.error ? <span className='run-error-raw'>{sp.error}</span> : null}
+                      </div>
+                    ) : null}
                     {display?.activity && display.activity.length > 0 ? (
                       <div className='canvas-result-activity' aria-label={t('执行活动')}>
                         {display.activity.slice(-6).map((a, idx) => (

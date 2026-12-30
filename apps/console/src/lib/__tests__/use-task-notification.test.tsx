@@ -11,9 +11,14 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { useTaskNotification } from '@/lib/use-task-notification'
+import {
+  rememberFlowNames,
+  resetFlowNameCacheForTests,
+  useTaskNotification,
+} from '@/lib/use-task-notification'
 import { resetRunNotifyClaimForTests, sharedRunNotifyClaim } from '@/lib/run-notify-claim'
 import { playSuccessSound, playErrorSound } from '@/lib/notification-sound'
+import { runPageHref } from '@/lib/runs'
 import { ToastProvider } from '@/components/toast'
 import { I18nProvider } from '@/i18n'
 
@@ -24,7 +29,7 @@ vi.mock('@/lib/notification-sound', () => ({
 
 /** 包 ToastProvider + I18nProvider 的渲染（toast.success/error 落 DOM 才可断言）。 */
 function renderNotifier() {
-  return renderHook(() => useTaskNotification({ chatId: null, chatTitle: null }), {
+  return renderHook(() => useTaskNotification(), {
     wrapper: ({ children }: { children: React.ReactNode }) => (
       <I18nProvider>
         <ToastProvider>{children}</ToastProvider>
@@ -49,14 +54,19 @@ async function flushBroadcast(): Promise<void> {
 }
 
 describe('notifyOnRunUpdated（R9b 客户端半）', () => {
+  let originalFetch: typeof globalThis.fetch
+
   beforeEach(() => {
     vi.clearAllMocks()
     resetRunNotifyClaimForTests()
+    resetFlowNameCacheForTests()
     localStorage.removeItem('dagents:notification-settings')
     document.querySelectorAll('.toast-item').forEach((el) => el.remove())
+    originalFetch = globalThis.fetch
   })
   afterEach(() => {
     resetRunNotifyClaimForTests()
+    globalThis.fetch = originalFetch
   })
 
   it('终态 completed → 成功 toast + 成功声音（正文含 runId 短码与状态词）', async () => {
@@ -82,6 +92,78 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
     expect(msg).toContain('失败')
   })
 
+  it('正文写流程名（2026-12-28）：「周报生成」已完成，不是「运行 a1b2c3d4 已完成」；同一个流程只查一次名字', async () => {
+    const asked: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response(JSON.stringify({ success: true, data: { flow: { name: '周报生成' } } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    })
+    const { result } = renderNotifier()
+    const frame = { flowId: 'flow-1', runId: 'abcd1234-0000' }
+    // 起跑帧：不通知，但把名字预热进缓存
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'running', ...frame }))
+    await waitFor(() => expect(asked).toHaveLength(1))
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'completed', ...frame }))
+    await waitFor(() => {
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '「周报生成」已完成',
+      )
+    })
+    expect(document.querySelector('.toast-item .toast-message')?.textContent).not.toContain(
+      'abcd1234',
+    )
+    // 失败 / 等待输入同一个写法；名字都来自缓存
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'failed', runId: 'efgh5678-0000', flowId: 'flow-1' }),
+    )
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'ijkl9012-0000', flowId: 'flow-1' }),
+    )
+    await waitFor(() =>
+      expect(
+        [...document.querySelectorAll('.toast-item .toast-message')].map((el) => el.textContent),
+      ).toEqual(expect.arrayContaining(['「周报生成」失败', '「周报生成」等待输入'])),
+    )
+    expect(asked).toHaveLength(1)
+  })
+
+  it('名字查不到时退回 runId 短码：流程已删（404，结论缓存、不反复问）/ 读失败（不缓存，下次再试）', async () => {
+    let status = 404
+    const asked: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      asked.push(String(input))
+      return new Response('{}', { status })
+    })
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'completed', runId: 'abcd1234-0000', flowId: 'flow-gone' }),
+    )
+    await waitFor(() =>
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '运行 abcd1234 已完成',
+      ),
+    )
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'failed', runId: 'efgh5678-0000', flowId: 'flow-gone' }),
+    )
+    await waitFor(() => expect(playErrorSound).toHaveBeenCalledTimes(1))
+    expect(asked).toHaveLength(1) // 404 的结论缓存了
+    status = 500
+    // 第一次：请求失败 → 不缓存；等它落定后下一帧还会再问
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'stopped', runId: 'ijkl9012-0000', flowId: 'flow-500' }),
+    )
+    await waitFor(() => expect(asked.filter((u) => u.includes('flow-500'))).toHaveLength(1))
+    await flushBroadcast()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'stopped', runId: 'mnop3456-0000', flowId: 'flow-500' }),
+    )
+    await waitFor(() => expect(asked.filter((u) => u.includes('flow-500'))).toHaveLength(2))
+  })
+
   it('superseded 帧零通知（AC-R3-6 最小实现客户端路径）', async () => {
     const { result } = renderNotifier()
     result.current.notifyOnRunUpdated(
@@ -93,14 +175,45 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
     expect(document.querySelector('.toast-item')).toBeNull()
   })
 
-  it('非终态（awaiting_input/running）零通知', async () => {
+  it('running 零通知（既不是终态也不是等待输入）', async () => {
     const { result } = renderNotifier()
-    result.current.notifyOnRunUpdated(terminalFrame({ status: 'awaiting_input' }))
     result.current.notifyOnRunUpdated(terminalFrame({ status: 'running' }))
     await flushBroadcast()
     expect(playSuccessSound).not.toHaveBeenCalled()
     expect(playErrorSound).not.toHaveBeenCalled()
     expect(document.querySelector('.toast-item')).toBeNull()
+  })
+
+  it('等待输入（awaiting_input）→ 警示 toast + 提示音（案例盈利轮 R3：无人应答的挂起就是漏发）', async () => {
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'wait1234-0000' }),
+    )
+    await waitFor(() => {
+      expect(playErrorSound).toHaveBeenCalledTimes(1)
+    })
+    expect(playSuccessSound).not.toHaveBeenCalled()
+    const msg = document.querySelector('.toast-item .toast-message')?.textContent ?? ''
+    expect(msg).toContain('wait1234')
+    expect(msg).toContain('等待输入')
+    // 同一 run 的等待输入帧重复到达只通知一次
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'wait1234-0000' }),
+    )
+    await flushBroadcast()
+    expect(playErrorSound).toHaveBeenCalledTimes(1)
+  })
+
+  it('同一个 run 先等待输入、后到终态：两次都通知（claim 键分开）', async () => {
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ status: 'awaiting_input', runId: 'gate-run-1' }),
+    )
+    result.current.notifyOnRunUpdated(terminalFrame({ status: 'completed', runId: 'gate-run-1' }))
+    await waitFor(() => {
+      expect(playErrorSound).toHaveBeenCalledTimes(1)
+      expect(playSuccessSound).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('同 runId 重复帧只通知一次（claim 幂等）；不同 runId 各自通知', async () => {
@@ -138,70 +251,80 @@ describe('notifyOnRunUpdated（R9b 客户端半）', () => {
   })
 })
 
-// ── 可恢复性 R3.6（design-recover §4.4，AC-R3-6 最小实现的 chat 帧半）──
-// notifyOnFrame 的 superseded 早退：chat:done / chat:error / chat:cancelled
-// 终态帧携带 stopReason='superseded' 时零通知（toast/声音/桌面全链）；同形状
-// 无 stopReason 的帧正常通知（对照）；非 superseded 来源（user）不误伤。
-// sharp 的上方 describe 钉的是 run-updated 半（R9b），本段钉 chat WS 帧——
-// 设计原文「实弹验证面 = chat 路径通知链 + 画布 toast 链」的前者。
-describe('notifyOnFrame：chat 帧 superseded 抑制（可恢复性 AC-R3-6）', () => {
+// ── 通知点击落点 ──
+// Chat 会话面退役前，桌面通知的点击回落到 /chats/:id（run 分支甚至把
+// flowId 当 chatId 用 → 必 404）。现在 run 的唯一家是画布旁观，点击落点
+// 必须与 flows-view / flow-runs-panel 构造的「画布旁观」链接同形。
+describe('run 通知的点击落点 = 运行现场页（挑刺客户第 3 轮：此前落画布旁观）', () => {
+  it('桌面通知的 href 是 /runs/:runId（终态与等待输入都一样）', () => {
+    // 见上面各用例对 showDesktop 第三参的断言；这里只钉住单源函数本身
+    expect(runPageHref('run-1')).toBe('/runs/run-1')
+    expect(runPageHref('r 1')).toBe('/runs/r%201')
+  })
+})
+
+describe('通知的应用内 toast 可点 + 名字缓存预热（2026-12-31 产品经理走查第 2 轮 P2-1）', () => {
+  let originalFetch: typeof globalThis.fetch
+
   beforeEach(() => {
     vi.clearAllMocks()
     resetRunNotifyClaimForTests()
+    resetFlowNameCacheForTests()
     localStorage.removeItem('dagents:notification-settings')
     document.querySelectorAll('.toast-item').forEach((el) => el.remove())
+    originalFetch = globalThis.fetch
+  })
+  afterEach(() => {
+    resetRunNotifyClaimForTests()
+    globalThis.fetch = originalFetch
   })
 
-  /** chat 终态帧（chatId 不同于挂载 chat → shouldNotify 成立）。 */
-  const chatFrame = (over: {
-    type: 'chat:done' | 'chat:error' | 'chat:cancelled'
-    stopReason?: string
-  }) =>
-    ({
-      type: over.type,
-      chatId: 'chat-somewhere-else',
-      runId: 'run-recover-1',
-      role: 'assistant',
-      content: over.type === 'chat:done' ? '正文' : '（已取消）',
-      streaming: false,
-      ...(over.type === 'chat:error' ? { error: 'boom' } : {}),
-      ...(over.type === 'chat:cancelled' ? { reason: 'superseded by a new execution' } : {}),
-      ...(over.stopReason != null ? { stopReason: over.stopReason } : {}),
-    }) as Parameters<ReturnType<typeof useTaskNotification>['notifyOnFrame']>[0]
-
-  it('对照：无 stopReason 的 chat:done → 成功 toast + 声音（通知链健康）', async () => {
+  it('终态 toast 带「查看结果」按钮；等待输入 toast 带「去应答」按钮（此前只有桌面通知可点）', async () => {
     const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done' }))
+    result.current.notifyOnRunUpdated(terminalFrame({ runId: 'done-0001-0000', status: 'failed' }))
     await waitFor(() => {
-      expect(playSuccessSound).toHaveBeenCalledTimes(1)
+      expect(document.querySelector('.toast-item .toast-action')?.textContent).toBe('查看结果')
     })
-    expect(document.querySelector('.toast-item .toast-message')?.textContent ?? '').toContain(
-      '正文',
+    resetRunNotifyClaimForTests()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'wait-0001-0000', status: 'awaiting_input' }),
     )
-  })
-
-  it('chat:done + stopReason=superseded → 通知链零触发（AC-R3-6）', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done', stopReason: 'superseded' }))
-    await flushBroadcast()
-    expect(playSuccessSound).not.toHaveBeenCalled()
-    expect(playErrorSound).not.toHaveBeenCalled()
-    expect(document.querySelector('.toast-item')).toBeNull()
-  })
-
-  it('chat:error + superseded → 失败通知链零触发', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:error', stopReason: 'superseded' }))
-    await flushBroadcast()
-    expect(playErrorSound).not.toHaveBeenCalled()
-    expect(document.querySelector('.toast-item')).toBeNull()
-  })
-
-  it('非 superseded 来源（user）不误伤——照常通知', async () => {
-    const { result } = renderNotifier()
-    result.current.notifyOnFrame(chatFrame({ type: 'chat:done', stopReason: 'user' }))
     await waitFor(() => {
-      expect(playSuccessSound).toHaveBeenCalledTimes(1)
+      expect(
+        Array.from(document.querySelectorAll('.toast-item .toast-action')).map(
+          (el) => el.textContent,
+        ),
+      ).toContain('去应答')
     })
+  })
+
+  it('rememberFlowNames：列表页见过的流程，通知正文直接用名字（不探详情、不会退成 runId 短码）', async () => {
+    let fetches = 0
+    globalThis.fetch = (async () => {
+      fetches += 1
+      return new Response('{}', { status: 500 })
+    }) as typeof globalThis.fetch
+    rememberFlowNames([
+      { id: 'flow-known', name: '周报生成' },
+      { id: 'flow-unnamed', name: null },
+    ])
+    const { result } = renderNotifier()
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'abcd1234-0000', flowId: 'flow-known' }),
+    )
+    await waitFor(() => {
+      expect(document.querySelector('.toast-item .toast-message')?.textContent).toContain(
+        '周报生成',
+      )
+    })
+    expect(document.querySelector('.toast-item .toast-message')?.textContent).not.toContain(
+      'abcd1234',
+    )
+    // 名字没进缓存的流程仍会去查一次
+    result.current.notifyOnRunUpdated(
+      terminalFrame({ runId: 'efgh5678-0000', flowId: 'flow-unnamed' }),
+    )
+    await flushBroadcast()
+    expect(fetches).toBeGreaterThanOrEqual(1)
   })
 })

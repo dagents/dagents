@@ -6,6 +6,8 @@ import { flow, startNode, directReplyNode, edge } from './helpers/flow-builder'
  * AgentFlows module e2e — UC-FLW-01 ~ UC-FLW-07.
  *
  * Module: AgentFlows (`/flows`, `/flows/{id}/edit`).
+ * 2026-11：`/flows` 已降为 `/`（Flows 工作台）的别名重定向 —— 列表断言落在
+ * 工作台路由 `/` 上，UC-FLW-01 顺带钉住别名契约。
  *
  * UC range covered: UC-FLW-01 ~ 07.
  *
@@ -103,26 +105,25 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     const res = await request.get('/api/workflows')
     expect([200, 502, 503]).toContain(res.status())
 
+    // 2026-11：`/flows` 降为 `/`（Flows 工作台）的别名重定向 —— 旧链接/书签
+    // 仍可达，但落点是 `/`。本用例顺带钉住这条别名契约。
     await page.goto('/flows')
+    await expect(page).toHaveURL(/\/$/)
 
-    // Scope tabs (全部 / 已归档) — 「我的」已按产品裁决删除（单机无账户
-    // 体系，flows-view 内注释），断言与 UI 对齐。
-    // role=tablist aria-label="flow 范围". The tab accessible name includes
-    // the count span, so use a RegExp for partial matching.
-    const scopeTabs = page.getByRole('tablist', { name: 'flow 范围' })
-    await expect(scopeTabs).toBeVisible()
-    await expect(scopeTabs.getByRole('tab', { name: /全部/ })).toBeVisible()
-    await expect(scopeTabs.getByRole('tab', { name: /已归档/ })).toBeVisible()
+    // Scope tabs 已整体删除（挑刺客户第 5 轮 P2-2）：「我的」恒 0 是伪概念（FR-14），
+    // 「已归档」同样是——控制台没有归档入口、archived 硬编码 false。别再冒出来。
+    await expect(page.getByRole('tablist', { name: '工作流范围' })).toHaveCount(0)
+    await expect(page.getByRole('tab', { name: /已归档/ })).toHaveCount(0)
 
     // Search input — flows-view.tsx:368-375, <input type="search"
-    // aria-label="搜索 flow">.
-    await expect(page.getByRole('searchbox', { name: '搜索 flow' })).toBeVisible()
+    // aria-label="搜索工作流">.
+    await expect(page.getByRole('searchbox', { name: '搜索工作流' })).toBeVisible()
 
     // 2026-08-19：状态筛选 chips（假筛选）已在全库审计中移除，不再断言。
 
-    // Result count — "<n> / <m> 个 flow"（精确到 .result-count，避免
+    // Result count — "<n> / <m> 个工作流"（精确到 .result-count，避免
     // 命中空状态文案「选择一个 flow 查看概览」的 strict violation）
-    await expect(page.locator('.result-count')).toContainText('个 flow')
+    await expect(page.locator('.result-count')).toContainText('个工作流')
 
     // The flow-cards container renders. When the workflow engine has AGENTFLOW
     // chatflows, .flow-card rows appear here; when empty, an empty-state
@@ -132,10 +133,12 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
 
   // ── UC-FLW-02: 查看单个 flow 详情/DAG (✅ implemented) ──────────────────
 
-  test('UC-FLW-02: run button jumps to canvas watch (detail page retired)', async ({ page, request }) => {
+  test('UC-FLW-02: run button lands on the run page, which links back to the canvas', async ({ page, request }) => {
     // 2026-08-30 三方协商：详情页退役，一次运行一个家 = 画布旁观。
     // hash 深链 #flow=&run= 通道随之删除 —— 本用例改为钉住 /flows 路由上
-    // 「运行 → 画布旁观」的新契约（/ 路由的同款旅程由 WF-12/UI-01 覆盖）。
+    // 「运行 → 落点」的契约（/ 路由的同款旅程由 WF-12/UI-01 覆盖）。
+    // 2026-12-29 产品经理走查第 1 轮 P1-1：落点改为运行现场页 /runs/:runId
+    // （在卡片上点运行的人要的是结果；画布退为「查看是怎么做的」，现场页页头有链接）。
     // 2026-09-17：自给自足播种 —— 此前依赖更早 spec 的环境残留 flow，
     // 全新库（CI / 隔离栈）下列表为空、首卡不存在而必挂。
     const flowId = await seedFlow(ctx!, request, {
@@ -145,18 +148,25 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
         [edge('start', 'reply')],
       ),
     })
-    await page.goto('/flows')
+    await page.goto('/')
     await expect(page.locator('.flow-cards')).toBeVisible({ timeout: 15_000 })
     const card = page.locator('.flow-card', { hasText: 'e2e-flw02-run-jump' }).first()
-    await card.getByTitle('运行此 flow').click()
+    await card.getByTitle('运行此工作流').click()
     const dialog = page.locator('.modal-dialog.open')
     await expect(dialog).toBeVisible()
     await dialog.getByRole('button', { name: '开始运行' }).click()
-    // dev 模式画布路由首次访问有冷编译 —— 放宽（15s 在有存量卡片的
-    // dev 库上偶发超时，实测全程可达 16s+，放到 30s）
-    await page.waitForURL(/\/canvas\?run=/, { timeout: 30_000 })
-    // 跳到的旁观对象就是刚播种的 flow
-    await expect(page).toHaveURL(new RegExp(`/workflows/${flowId}/canvas\\?run=`))
+    // dev 模式路由首次访问有冷编译 —— 放宽（15s 在有存量卡片的 dev 库上偶发
+    // 超时，实测全程可达 16s+，放到 30s）
+    await page.waitForURL(/\/runs\/[0-9a-f-]+$/, { timeout: 30_000 })
+    // 现场页跑到终态：直接回复节点的文本就是终稿
+    await expect(page.getByTestId('run-detail-status')).toHaveText('已完成', { timeout: 30_000 })
+    await expect(page.getByTestId('run-detail')).toContainText('FLW-02 ok')
+    // 「查看是怎么做的」指向刚播种的 flow 的画布旁观
+    const runId = page.url().split('/runs/')[1]!
+    await expect(page.getByTestId('run-detail-canvas')).toHaveAttribute(
+      'href',
+      `/workflows/${flowId}/canvas?run=${runId}`,
+    )
   })
 
   test('UC-FLW-03 (partial): /workflows/:id/canvas renders an honest error state for an unknown id', async ({ page }) => {
@@ -165,8 +175,12 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
     // 2026-08-26：加载失败/不存在不再渲染空画布（名为 Untitled 的空编辑器
     // 会诱导用户保存空流程、覆盖真实数据）——改为显式错误卡 + 返回入口。
     // 真实 flow 的画布渲染由 spec 15/17（save-as-template 旅程）覆盖。
-    await expect(page.getByText(/找不到这个 Flow|工作流加载失败/).first()).toBeVisible({ timeout: 20_000 })
-    await expect(page.getByRole('link', { name: '返回 Flow 列表' })).toBeVisible()
+    // 2026-12-28：错误态是居中空态卡（CanvasFlowError，过 i18n）——不再是压着侧栏的裸文本。
+    const errorState = page.getByTestId('canvas-flow-error')
+    await expect(errorState).toBeVisible({ timeout: 20_000 })
+    await expect(errorState).toContainText('找不到这个工作流')
+    await expect(errorState).toContainText('它可能已被删除，或链接不对。')
+    await expect(errorState.getByRole('link', { name: '回到工作流' })).toHaveAttribute('href', '/')
   })
 
   test.fixme('UC-FLW-03 (workflow engine): PUT /api/v1/workflows/:id persists flow definition', async ({
@@ -225,7 +239,8 @@ test.describe('AgentFlows module (UC-FLW-01 ~ 07)', () => {
   test('UC-FLW-06 (partial): /flows run-button affordance renders on flow cards', async ({
     page,
   }) => {
-    await page.goto('/flows')
+    // `/flows` 已是 `/` 的别名重定向（2026-11）—— 直接走工作台路由。
+    await page.goto('/')
 
     // The run button (运行) is part of each flow card's action row
     // (flows-view.tsx:469-482, data-action="run"). When the workflow engine has

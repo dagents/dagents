@@ -1,0 +1,46 @@
+/* run-awaiting-answer.css —— 运行现场页的挂起应答（run-awaiting-answer.tsx 专属，2026-12-28）。
+   与画布的挂起应答条同一个意思，但现场页给足版面：问题在上、输入居中、动作在下。 */
+.rd-awaiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-md);
+}
+.rd-awaiting-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.rd-awaiting-badge {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+.rd-awaiting-prompt {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.rd-awaiting-input {
+  width: 100%;
+  font-size: var(--text-sm);
+}
+.rd-awaiting-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.rd-awaiting-hint {
+  font-size: var(--text-xs);
+}
+
+.rd-awaiting-deadline {
+  margin-left: auto;
+  font-size: var(--text-xs);
+}

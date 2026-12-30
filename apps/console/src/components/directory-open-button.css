@@ -1,0 +1,41 @@
+/**
+ * directory-open-button.css —— 「打开目录」菜单按钮（directory-open-button.tsx 专属，
+ * 2026-12-26）。触发钮复用页面既有的 .btn / .mini-btn，这里只写菜单本身；
+ * 菜单 portal 到 body，位置由组件按按钮的几何在打开那一刻算好（top / left 走
+ * DOM 赋值）。
+ */
+
+.dir-open-menu {
+  position: fixed;
+  z-index: 1100;
+  min-width: 220px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--elev-raised);
+}
+.dir-open-item {
+  padding: 7px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.dir-open-item:hover:not(:disabled),
+.dir-open-item:focus-visible {
+  background: var(--surface);
+  outline: none;
+}
+.dir-open-item:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

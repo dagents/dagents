@@ -1,4 +1,4 @@
-import { Hono, type Context } from 'hono'
+import { Hono } from 'hono'
 import { createLogger } from '@dagents/shared'
 import { decryptSecret } from '../crypto.js'
 import {
@@ -6,6 +6,7 @@ import {
   getFirstActiveProviderProxyConfig,
   type LlmProviderProxyRow,
 } from '../repositories/llm-providers.repo.js'
+import { fail } from '../lib/http.js'
 import { LLM_HTTP_TIMEOUT_MS } from './workflow-clients.js'
 
 export const llmRoutes = new Hono()
@@ -40,9 +41,6 @@ const connectionListedFields = (connectionHeader: string | null | undefined): st
     .map((s) => s.trim().toLowerCase())
     .filter((s) => s.length > 0 && s !== 'close' && s !== 'keep-alive')
 }
-
-const fail = (c: Context, status: 400 | 502, error: string, extra?: Record<string, unknown>) =>
-  c.json({ success: false, error, ...extra }, status)
 
 function decodeApiKey(encoded: string): string {
   return decryptSecret(encoded)

@@ -1,224 +1,150 @@
 /**
- * 英文词典 — 核心界面（侧栏 / 导航 / 首页 / composer / 目录选择）。
+ * 英文词典 — 跨模块共用词条（应用壳 / 导航 / 空态入口 / 运行动作 / 错误边界）。
  * key 为现有中文文案（自然键）；zh-CN 模式直接显示 key，无需中文词典。
+ *
+ * 词典 spread 合并、同名键静默覆盖 —— 一个 key 只能在一个词典里出现
+ * （i18n-dict-hygiene.test.ts 把守）。模块专属词条放各自词典，别往这里加。
  */
 
-export const common = {
-  // ── 侧栏 ──
-  '新建对话': 'New chat',
-  '搜索对话…': 'Search chats…',
+export const common: Record<string, string> = {
+  // ── 应用壳（侧栏 / ⌘K 面板） ──
   '搜索…': 'Search…',
   '搜索或跳转': 'Search or jump to',
-  '搜索对话': 'Search chats',
-  '清空搜索': 'Clear search',
-  '显示更多': 'Show more',
-  '对话': 'Chats',
   '展开侧栏': 'Expand sidebar',
   '折叠侧栏': 'Collapse sidebar',
-  '添加项目目录': 'Add project directory',
   '删除目录': 'Delete directory',
   '目录名称': 'Directory name',
-  '目录操作': 'Directory actions',
   '重命名': 'Rename',
-  删除: 'Delete',
+  '删除': 'Delete',
   '删除中…': 'Deleting…',
-  详情: 'Details',
-  设置: 'Settings',
-  概览: 'Overview',
-  技能: 'Skills',
-  '在「{name}」中新建对话': 'New chat in “{name}”',
-  '本机模式 — 无需登录': 'Local mode — no login',
-  本地工作台: 'Local workbench',
-  本机模式: 'Local mode',
-
-  // ── 导航（nav.ts 的 label 经 t() 包裹） ──
-  Agent: 'Agents',
-  Flow: 'Flows',
-  Daemon: 'Daemons',
-
-  // ── 首页 ──
-  '开始对话': 'Start a conversation',
-  '选择项目目录，输入指令，Agent 会理解你的意图并执行。':
-    'Pick a project directory and type an instruction — the agent will understand and execute.',
-  '开始前，请先添加一个项目目录': 'Add a project directory to get started',
-  'DAgent 需要知道在哪里运行 Agent。添加一个本地目录即可开始对话。':
-    'DAgent needs to know where to run agents. Add a local directory to start chatting.',
-  '浏览本地目录…': 'Browse local directory…',
-  '或前往目录管理页 →': 'Or open directory management →',
-  '创建 Agent': 'Create an agent',
-  '开始对话 ': 'Start chatting',
-  '请先添加项目目录': 'Please add a project directory first',
-  '等待选择…': 'Waiting for selection…',
-
-  // ── Composer ──
-  '发送消息…（输入 @ 触发命令）': 'Send a message… (type @ for commands)',
-  发送消息: 'Send message',
-  '停止生成': 'Stop generating',
-  '消息输入框': 'Message input',
-  '命令选择': 'Command picker',
-  '插入 @ 命令': 'Insert @ command',
-  '⏎ 发送 · ⇧⏎ 换行 · @ 命令': '⏎ Send · ⇧⏎ New line · @ Commands',
+  '详情': 'Details',
+  '设置': 'Settings',
+  '概览': 'Overview',
+  '技能': 'Skills',
   '打开导航': 'Open navigation',
   '关闭导航': 'Close navigation',
-  '选择 ↑↓ · 确认 Tab · 关闭 Esc': 'Navigate ↑↓ · Confirm Tab · Close Esc',
-
-  // ── 目录选择器 ──
-  '选择目录': 'Select directory',
-  '自动选择': 'Auto select',
-  未绑定: 'Not bound',
-
-  // ── 相对时间 ──
-  刚刚: 'now',
-  '{n}分': '{n}m',
-  '{n}时': '{n}h',
-  '{n}天': '{n}d',
-  '{n}月': '{n}mo',
-  '{n}年': '{n}y',
-
-  // ── 通用状态 ──
-  空闲: 'Idle',
-  运行中: 'Running',
-  已完成: 'Completed',
-  失败: 'Failed',
-  复制: 'Copy',
-  已复制: 'Copied',
-  '复制标题': 'Copy title',
-  取消: 'Cancel',
-  保存: 'Save',
-  刷新: 'Refresh',
-
-  // ── 建议卡片 ──
-  '帮我理解这个项目的架构': 'Help me understand this project\'s architecture',
-  '写一个单元测试': 'Write a unit test',
-  '审查最近的代码变更': 'Review recent code changes',
-  '帮我重构一个函数': 'Refactor a function for me',
-  '如何添加我的第一个项目目录？': 'How do I add my first project directory?',
-  '帮我创建第一个 Agent': 'Help me create my first agent',
-  '什么是 AgentFlow？': 'What is an AgentFlow?',
-  '这个平台能做什么？': 'What can this platform do?',
-  // ⚠️ @workflow 前缀必须原样保留：onPick 发送的是翻译后文本，前缀丢了
-  // 命令解析（parseCommand）就匹配不上生成管线。
-  '@workflow 帮我生成一个代码审查工作流': '@workflow Generate a code-review workflow for me',
-  '这个项目有哪些可以改进的地方？': 'What could be improved in this project?',
-
-  // ── 侧栏补充 ──
-  新对话: 'New chat',
   '加载中…': 'Loading…',
-  '暂无项目目录，点击上方按钮添加': 'No project directories yet — click the button above to add one',
-  '「{name}」目录操作': 'Directory actions for “{name}”',
-  '删除此对话？': 'Delete this chat?',
-  '重命名 {name}': 'Rename {name}',
-  '删除 {name}': 'Delete {name}',
-  '显示更多 {n} 个对话': 'Show {n} more chats',
-  收起: 'Show less',
-  '重命名目录': 'Rename directory',
-  '删除目录…': 'Delete directory…',
-  '删除目录「{name}」？': 'Delete directory “{name}”?',
-  '将同时删除其中 {n} 个对话，此操作不可撤销。': 'This will also delete {n} chats inside it. This cannot be undone.',
 
-  // ── @ 命令菜单 ──
-  '指定 Agent 执行': 'Run with a specific agent',
-  '触发工作流': 'Trigger a workflow',
-  'AI 创建工作流': 'AI-generate a workflow',
-  '发送 Daemon 命令': 'Send a daemon command',
-  '覆盖当前默认 Agent，用指定 Agent 执行任务': 'Override the default agent for this task',
-  '运行一个 AgentFlow 工作流，支持多步骤 DAG 编排': 'Run an AgentFlow workflow (multi-step DAG)',
-  '用自然语言描述需求，AI 自动生成工作流画布': 'Describe your need — AI generates the workflow canvas',
-  '向 Daemon 发送原始命令（如 shell 指令）': 'Send raw commands to a daemon (e.g. shell)',
+  // ── 主导航（nav.ts 的 label 经 t() 包裹） ──
+  '工作流': 'Workflows',
+  '智能体': 'Agents',
+  '主导航': 'Main navigation',
+  // 英文源串：用量表「Flow」列头（zh.ts 把它映射回「工作流」）
 
-  // ── 主题/通知/搜索/悬浮窗 ──
-  跟随系统: 'Follow system',
-  浅色: 'Light',
-  深色: 'Dark',
-  '主题：{label}（点击切换 · Shift+点击跟随系统）': 'Theme: {label} (click to toggle · Shift+click for system)',
-  '切换主题，当前：{label}': 'Toggle theme, current: {label}',
-  通知: 'Notifications',
+  // ── 通用状态与动作 ──
+  '刚刚': 'now',
+  '运行中': 'Running',
+  '已完成': 'Completed',
+  '失败': 'Failed',
+  '已取消': 'Cancelled',
+  '复制': 'Copy',
+  '已复制': 'Copied',
+  '取消': 'Cancel',
+  '保存': 'Save',
+  '已保存': 'Saved',
+  '刷新': 'Refresh',
+  '关闭': 'Close',
+  '重跑': 'Rerun',
+  '无': 'None',
+  '预览': 'Preview',
+  '图标': 'Icon',
+  '分类': 'Category',
+  '内容': 'Content',
+  '产出': 'Output',
+
+  // 成本口径（运行页 / 画布结果面板共用）
+  '未计价': 'Unpriced',
+  '有 token 用量但单价未知': 'Tokens were used but the unit price is unknown',
+  // run 通知（应用壳通配订阅：任何 run 的终态 / 等待输入）
+  '✅ 工作流运行完成': '✅ Workflow run completed',
+  // 运行通知的应用内 toast 也可点（2026-12-31 产品经理走查第 2 轮 P2-1）
+  '查看结果': 'View result',
+  '❌ 工作流运行失败': '❌ Workflow run failed',
+  '⏸ 工作流等待输入': '⏸ Workflow awaiting input',
+  '运行 {id} {label}': 'Run {id} {label}',
+  '运行 {id} 等待输入': 'Run {id} is awaiting input',
+  // 通知正文查得到流程名时用名字（2026-12-28）
+  '「{name}」{label}': '“{name}” {label}',
+  '「{name}」等待输入': '“{name}” is awaiting input',
+  '预算超限停机': 'Stopped: budget exceeded',
+
+  // ── 主题 ──
+  '跟随系统': 'Follow system',
+  '浅色': 'Light',
+  '深色': 'Dark',
+  '通知': 'Notifications',
+  '通知消息': 'Notification toasts',
   '关闭通知': 'Close notification',
-  '搜索失败，请重试': 'Search failed, please retry',
-  '搜索结果': 'Search results',
-  '搜索中…': 'Searching…',
-  '无匹配结果': 'No matches',
-  '仅显示前 {n} 条，输入更精确的关键词可缩小范围': 'Showing first {n} results — refine your keywords to narrow down',
-  '{n} 步骤': '{n} steps',
-  思考中: 'Thinking',
-  思考: 'Thought',
-  '打开聊天': 'Open chat',
-  '请先选择项目目录': 'Select a project directory first',
-  聊天: 'Chat',
-  关闭: 'Close',
-  '实时连接断开，回退到轮询': 'Live connection lost — falling back to polling',
-  实时连接断开: 'Live connection lost',
-  '开始一段对话': 'Start a conversation',
-  '选择目录与 Agent，发送消息即可触发任务': 'Pick a directory and agent, then send a message to trigger a task',
-  '加载历史消息…': 'Loading history…',
-  'Agent 执行中…': 'Agent running…',
-  '发送消息给 Agent…': 'Message the agent…',
+  '思考': 'Thought',
 
-  // ── 2026-08-26 全站 UX 优化新增词条 ──
-  '确认': 'Confirm',
-  '页面不存在或已被移动。': 'This page does not exist or has been moved.',
-  '返回上一页': 'Go back',
-  '查看 Daemon': 'View Daemons',
+  // ── Flows 工作台空态四入口（flows-empty-hero）与一句话生成 ──
+  '把你的 Agent 团队编成一条流程': 'Turn your agent team into a pipeline',
+  '本地 CLI 执行 · 多 Agent 并行 · 运行可旁观': 'Local CLI execution · multi-agent parallel · observable runs',
+  'AI 组队': 'Build an agent team',
+  '圈选智能体，AI 生成协作方案': 'Pick your agents, AI drafts the collaboration plan',
+  '从模板开始': 'Start from a template',
+  '内置多 Agent 模板，一键启用': 'Built-in multi-agent templates, one click to enable',
+  '一句话生成': 'Generate in one sentence',
+  '描述目标，自动编排画布': 'Describe the goal, the canvas is orchestrated for you',
+  '空白画布': 'Blank canvas',
+  '从零搭建节点与连线': 'Build nodes and edges from scratch',
+  '内置模板': 'Built-in templates',
+  '一句话生成工作流': 'Generate a workflow in one sentence',
+  '描述你要的流程': 'Describe the workflow you want',
+  '例如：调研三个竞品的定价策略，给我一份对比报告':
+    'e.g. Research how three competitors price their plans and give me a comparison report',
+  // 说需求 → 直接出结果（2026-12-26）：生成后用这句话直接起跑，落到运行现场页
+  '生成并运行': 'Generate & run',
+  '只生成，先看画布': 'Generate only — open the canvas',
+  '正在起跑…': 'Starting…',
+  '流程已生成，正在起跑…': 'Workflow generated — starting the run…',
+  '流程已生成，但没能自动起跑：{reason} —— 已带你到画布，可调整后手动运行':
+    'The workflow was generated but could not start: {reason} — you are in the canvas; adjust it and run it manually',
+  '生成失败（HTTP {status}）': 'Generation failed (HTTP {status})',
+  // 一句话生成失败的人话层（lib/generate-failure-explain，2026-12-31 产品经理走查第 2 轮 P3-6）
+  '本机没有可用的 CLI 运行时，也没配 LLM Provider——模型根本没被调用。配好任一个再试。':
+    'No usable CLI runtime and no LLM Provider configured — the model was never called. Set up either one and try again.',
+  '模型这次没答上来（限流 / 超时 / 登录态过期都可能）——稍等一下重试；反复失败就去「CLI 运行时」页看状态。':
+    'The model did not answer this time (rate limit, timeout or an expired login are all possible) — wait a moment and retry; if it keeps failing, check the “CLI runtimes” page.',
+  '模型答了，但画不出可用的流程。试试把需求说具体一点：分几步、每步做什么、最后交什么。例如「先搜某主题的最新资料，再整理成对比表，最后写成一份报告」。':
+    'The model answered but could not produce a usable workflow. Try being more specific: how many steps, what each does, what gets delivered. For example: “First search the latest sources on a topic, then organize them into a comparison table, and finally write it up as a report.”',
+  '生成的流程太大被截断了——把需求拆小一点，或分成两个工作流。':
+    'The generated workflow was too large and got truncated — narrow the request or split it into two workflows.',
+  // 一句话生成对话框的提交前预警（产品经理走查第 3 轮 P1：没有模型时生成一定失败）
+  '本机没有可用的 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先装好 CLI 或配一个 LLM Provider。':
+    'No usable CLI runtime and no LLM Provider on this machine — generation will fail right now. Install a CLI or configure an LLM Provider first.',
+  '容器里没有 CLI 运行时，也没配 LLM Provider——现在生成一定失败。先在「设置」里配一个 LLM Provider。':
+    'The container has no CLI runtime and no LLM Provider configured — generation will fail right now. Configure an LLM Provider in Settings first.',
+  '未生成有效的流程节点，请换一种描述重试': 'No valid nodes generated — try another description',
+  '添加目录': 'Add directory',
 
+  // ── 设置 · 外观与语言 ──
+  '通用': 'General',
+  '外观与语言': 'Appearance & language',
+  '主题': 'Theme',
+  '界面主题': 'Interface theme',
+  '浅色 / 深色 / 跟随系统；全站即时生效并跨刷新保留': 'Light / dark / follow system — applies site-wide instantly and survives refresh',
+  '语言': 'Language',
+  '界面语言': 'Interface language',
+  '切换全站文案语言，即时生效（未翻译词条回退中文）': 'Switch UI copy site-wide, instant (untranslated keys fall back to Chinese)',
 
-// ── Workflow-First IA（PRD docs/prd-workflow-first.md，2026-08-29）──
-'工作流': 'Workflows',
-// FR-08（PRD）：主导航门面补译 —— 此前切 EN 后导航混排
-// “Workflow / 智能体 / Skills / 守护进程”
-'智能体': 'Agents',
-'守护进程': 'Daemons',
-'已取消': 'Cancelled',
-'运行历史': 'Run history',
-'主导航': 'Main navigation',
-'最近对话': 'Recent chats',
-'暂无最近对话': 'No recent chats',
-'把你的 Agent 团队编成一条流程': 'Turn your agent team into a pipeline',
-'本地 CLI 执行 · 多 Agent 并行 · 运行可旁观': 'Local CLI execution · multi-agent parallel · observable runs',
-'从团队场景开始': 'Start from a team scenario',
-'内置多 Agent 模板，一键启用': 'Built-in multi-agent templates, one click to enable',
-'一句话生成': 'Generate in one sentence',
-'描述目标，自动编排画布': 'Describe the goal, the canvas is orchestrated for you',
-'空白画布': 'Blank canvas',
-'从零搭建节点与连线': 'Build nodes and edges from scratch',
-'内置模板': 'Built-in templates',
-'一句话生成工作流': 'Generate a workflow in one sentence',
-'描述你要的流程': 'Describe the workflow you want',
-'例如：claude a 做需求规划，claude b 做开发，最后审查': 'e.g. claude a plans, claude b develops, then review',
-'生成中（CLI 实跑可能需要 1-3 分钟）…': 'Generating (a real CLI run may take 1–3 min)…',
-'生成后自动进入画布，可继续编辑节点与连线。': 'You land on the canvas afterwards to refine nodes and edges.',
-'生成并进入画布': 'Generate & open canvas',
-'生成失败（HTTP {status}）': 'Generation failed (HTTP {status})',
-'未生成有效的流程节点，请换一种描述重试': 'No valid nodes generated — try another description',
-
-// ── 2026-09-04 像素级设计修复（PX-S01 技能库工具栏）──
-'添加目录': 'Add directory',
-
-// ── 2026-09-06 外观与语言设置（侧栏切换移入设置页）──
-'通用': 'General',
-'外观与语言': 'Appearance & language',
-'主题': 'Theme',
-'界面主题': 'Interface theme',
-'浅色 / 深色 / 跟随系统；全站即时生效并跨刷新保留': 'Light / dark / follow system — applies site-wide instantly and survives refresh',
-'语言': 'Language',
-'界面语言': 'Interface language',
-'切换全站文案语言，即时生效（未翻译词条回退中文）': 'Switch UI copy site-wide, instant (untranslated keys fall back to Chinese)',
-
-  // ── 2026-09-17 补译（扫描测试补齐的缺项）──
-  '返回首页': 'Back to home',
+  // ── 运行输入 / 人工确认节点预供答案 ──
   '人工确认节点': 'Human confirmation nodes',
   '（待选择）': '(pick one)',
-  '另有 {n} 个提示含模板变量或为空 —— 其答案需走聊天运行路径': '{n} other prompt(s) contain template variables or are empty — answer them via the chat run path',
-  '未检测到任何 CLI 运行时，也未配置 LLM Provider —— LLM/Agent 节点将无法运行': 'No CLI runtime detected and no LLM provider configured — LLM/Agent nodes will not run',
-  '去设置': 'Open settings',
-  '不再提示': "Don't show again",
-  '重跑': 'Rerun',
+  '另有 {n} 个提示含模板变量或为空，无法在运行前预填 —— 运行到这些节点时会挂起，在运行面板里应答后继续':
+    '{n} other prompt(s) contain template variables or are empty and can’t be pre-filled — the run suspends at those nodes; answer in the run panel to continue',
   '用相同输入重跑（可修改后提交）': 'Rerun with the same input (editable before submit)',
   '从此处继续': 'Continue from here',
   '跳过 {n} 个节点': 'skip {n} nodes',
   '跳过 {n} 个已完成节点，从失败处继续': 'Skip {n} completed nodes and continue from the failure point',
   '已从断点继续 —— 跳过 {n} 个已完成节点': 'Resumed from checkpoint — skipped {n} completed nodes',
-  '流程已修改，旧断点失效 —— 已改为全新运行': 'Flow topology changed, the old checkpoint is stale — starting a fresh run instead',
+  '流程已修改，旧断点失效 —— 已改为全新运行': 'Workflow topology changed, the old checkpoint is stale — starting a fresh run instead',
   '输入答案后继续': 'Type an answer to continue',
+  '这是这次运行的输入：流程里的第一个节点会收到它':
+    'This is the input for this run — the first node of the workflow receives it',
+  '高级：在输入里引用别的东西': 'Advanced: reference other things in the input',
+  '可用 {{start.input}} 引用运行输入；节点里可用 {{<节点id>.output}} 引用上游节点的产出':
+    'Use {{start.input}} to reference the run input; inside nodes use {{<node id>.output}} to reference an upstream node’s output',
   '继续运行': 'Continue run',
   '提交答案失败': 'Failed to submit answer',
   '⏸ 待输入': '⏸ Awaiting input',
@@ -227,44 +153,66 @@ export const common = {
   '已请求停止，等待运行收敛…': 'Stop requested — waiting for the run to settle…',
   '中止本次运行': 'Abort this run',
 
-  // ── 终端（ShellTerminal / 浏览器里的真终端）──
-  '终端': 'Terminal',
-  '正在连接…': 'Connecting…',
-  '正在启动 shell…': 'Starting shell…',
-  '主目录': 'Home directory',
-  '新会话的工作目录': 'Working directory for new sessions',
-  '会话进行中': 'Session live',
-  '会话已结束': 'Session ended',
-  '连接断开': 'Connection lost',
-  '终端连接失败': 'Terminal connection failed',
-  '重连': 'Reconnect',
-  '新开会话': 'New session',
-  '在项目目录打开终端': 'Open terminal in project directory',
-  '终端标签': 'Terminal tabs',
-  '关闭终端标签': 'Close terminal tab',
-  '新开终端标签': 'New terminal tab',
-  '新开终端标签（与当前标签同目录）': 'New terminal tab (same directory as current)',
-  '交互式会话': 'Interactive session',
+  // ── 首次运行环境自检（first-run-readiness） ──
+  '未检测到任何 CLI 运行时，也未配置 LLM Provider —— LLM/Agent 节点将无法运行': 'No CLI runtime detected and no LLM provider configured — LLM/Agent nodes will not run',
+  'Dagents 正运行在 Docker 容器里：容器内没有 CLI 运行时，也没有配置 LLM Provider。在「设置」里添加一个 LLM Provider 就能开始；想用 CLI 模式请看 README 的 Docker 一节':
+    'Dagents is running in a Docker container: there is no CLI runtime inside it and no LLM provider configured. Add an LLM provider in Settings to get started; for CLI mode see the Docker section of the README.',
+  '去设置': 'Open settings',
+  // 运行失败的人话层（lib/run-error-explain.ts，2026-12-28）
+  '技术细节': 'Technical details',
+  '查看 CLI 运行时': 'CLI runtimes',
+  '本机没有找到 {name} 命令行': 'The {name} command was not found on this machine',
+  '这个节点靠本机的 {name} CLI 执行（Agent 节点，或没配 Provider 时 LLM 节点的兜底），而网关在 PATH 上找不到它。装好并登录后再运行；或者改走 HTTP 模型服务——在「设置」里配一个 Provider。':
+    'This node runs through the local {name} CLI (Agent nodes, or LLM nodes when no Provider is configured), and the gateway cannot find it on PATH. Install it and sign in, then run again — or switch to an HTTP model service by adding a Provider in Settings.',
+  '模型账户被限速': 'The model account is being rate-limited',
+  '同一时间段请求太多（并行的运行、或你正在用的交互会话也在挤同一个账户）。稍等再试，或把并行数降下来；CLI 模式会自动重试几次，重试耗尽才会停在这里。':
+    'Too many requests in a short window (parallel runs, or an interactive session sharing the same account). Wait a moment and retry, or lower the parallelism; CLI mode retries a few times on its own and only stops here once those retries are used up.',
+  '模型账户额度不足或已欠费': 'The model account is out of quota or in arrears',
+  '到模型服务的控制台看一下余额 / 用量；CLI 模式是订阅或账户额度，HTTP 模式是 Provider 的密钥额度。':
+    'Check the balance / usage on the model service console; in CLI mode it is the subscription or account quota, in HTTP mode the Provider key’s quota.',
+  '{name} CLI 还没登录，或登录已失效': 'The {name} CLI is not signed in, or its session has expired',
+  '在终端里跑一次 {name} 完成登录（或 claude /login），再重新运行。':
+    'Run {name} once in a terminal to sign in (or claude /login), then run again.',
+  '模型服务拒绝了请求：密钥无效或没有权限': 'The model service rejected the request: invalid key or no access',
+  '到「设置 → 模型服务」检查这个 Provider 的密钥，或换一个你有权限的模型。':
+    'Check this Provider’s key under Settings → LLM Provider, or switch to a model you have access to.',
+  'CLI 卡住了：很长时间没有任何输出': 'The CLI stalled: no output for a long time',
+  'CLI 进程活着但一直不说话（卡在工具调用 / 等待确认）。已自动中止；重试一次，还卡就检查这个节点的指令是不是让它陷入了等待。':
+    'The CLI process stayed alive but went silent (stuck in a tool call / waiting for confirmation). It was stopped automatically; retry once, and if it stalls again check whether this node’s instructions leave it waiting.',
+  '应答窗口超时，运行按失败收尾': 'The answer window expired — the run was closed as failed',
+  '这条运行在等人工输入，24 小时内没人应答就自动结束了——无人值守时这是一次漏交付。重跑一次，并在挂起时及时应答；或者把这一步改成自动判定（条件节点）。':
+    'This run was waiting for a human answer and nobody answered within 24 hours, so it was ended automatically — for unattended delivery that is a silently missed delivery. Run it again and answer when it pauses, or replace the step with an automatic check (a Condition node).',
+  '等模型响应超时': 'Timed out waiting for the model',
+  '模型服务长时间没有响应。重试一次；总是超时就换个模型，或检查网络 / 代理。':
+    'The model service did not respond for a long time. Retry once; if it keeps timing out, switch models or check the network / proxy.',
+  '连不上模型服务': 'Cannot reach the model service',
+  '检查网络、代理，以及 Provider 的地址是否可达。':
+    'Check the network, the proxy, and that the Provider’s address is reachable.',
+  '节点被权限规则拒绝': 'The node was rejected by a permission rule',
+  'http 节点要声明允许访问的域名，customFunction 节点要声明允许执行的命令。到画布里打开这个节点补上声明。':
+    'http nodes must declare the domains they may call, and customFunction nodes the commands they may run. Open the node on the canvas and add the declaration.',
+  '节点配置有误': 'The node is misconfigured',
+  '错误指向的节点配置不合法（结构化输出的 schema / 请求头 JSON / URL）。到画布里改这个节点。':
+    'The node the error points to has an invalid setting (structured-output schema / headers JSON / URL). Fix it on the canvas.',
+  '模型返回了空内容': 'The model returned empty content',
+  '检查上游输入是不是空的、模型是不是拒绝了这个指令；把指令写得更具体一些。':
+    'Check whether the upstream input was empty or the model refused the instruction; make the instruction more specific.',
+  '{name} CLI 异常退出（退出码 {code}）': 'The {name} CLI exited abnormally (exit code {code})',
+  '多半是登录态、权限模式或模型账户的问题。原始输出在下面的「技术细节」里；「CLI 运行时」页能看到本机的安装与登录状态。':
+    'Most likely the sign-in state, permission mode, or model account. The raw output is under “Technical details” below; the CLI runtimes page shows the local install and sign-in state.',
+  '模型服务返回了 HTTP {status}': 'The model service returned HTTP {status}',
+  '多半是请求本身的问题（模型名 / 参数 / 上下文过长）。看下面的原始响应；换个模型再试。':
+    'Most likely the request itself (model name / parameters / context too long). See the raw response below; try another model.',
+  '不再提示': "Don't show again",
 
-  // ── 2026-09-19 设计走查补齐（真实缺口；注意 en 词典存在不带引号的中文键，
-  // 正则扫描需同时匹配两种形态，勿再误报大面积缺失）──
-  '无': 'None',
-  '今天': 'Today',
-  '已保存': 'Saved',
-  '预览': 'Preview',
-  '图标': 'Icon',
-  '分类': 'Category',
-  '内容': 'Content',
-  '准备中': 'Preparing',
-  '收尾中': 'Finalizing',
-  '正在执行': 'Executing',
-  '产出': 'Output',
-
-  // ── 2026-10-04 稳定性专项：错误边界文案 ──
+  // ── 404 / 错误边界 ──
+  '页面不存在或已被移动。': 'This page does not exist or has been moved.',
+  '返回上一页': 'Go back',
+  '返回首页': 'Back to home',
+  '回到首页': 'Back to home',
   '此区域渲染出错': 'This section failed to render',
   '画布渲染出错': 'Canvas rendering error',
   '页面出了点问题': 'Something went wrong',
   '渲染这个页面时发生错误。其余界面不受影响，可重试或返回首页。':
     'An error occurred while rendering this page. The rest of the app is unaffected — retry or go back home.',
-  '回到首页': 'Back to home',
-} as const
+}

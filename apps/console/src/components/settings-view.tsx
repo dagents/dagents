@@ -1,19 +1,18 @@
 /**
- * Settings page 6-tab UI (P1.10.T8 / M5a.4 → M8.2 形状对齐 design).
+ * Settings page tabbed UI — a sticky left sub-nav (tabs grouped 通用 / 密钥 /
+ * 治理) switches the visible `<section>`.
  *
- * Ported from design/settings.html: a sticky left sub-nav (6 tabs grouped
- * 密钥/模型/治理/账户) switches the visible `<section>`. The LLM Provider
- * tab is the only one with live wiring — it CRUDs providers via the
- * `/api/llm-providers/*` proxy (browser → gateway → llm_providers table).
+ * Every tab here is live-wired: 外观与语言 / 项目目录（2026-11：目录的
+ * 添加·改名·删除从已退役的 Chat 会话树回迁到这里，DirectoriesTab）/
+ * LLM Provider（CRUD via `/api/llm-providers/*`）/ CLI 运行时 / 用量与成本 /
+ * 通知 / 审计日志。「规划中」是唯一的非功能页 —— 诚实列出延后的领域。
  *
- * M8.2 对齐 design/settings.html 全 690 行：其余 5 tab（默认模型 / 预算配额
- * / 通知 / 账户与团队 / 危险区）按 design 的 DOM 形状逐一回填 — model-row /
- * toggle-row / kv / danger-zone 原语 + design 的占位数据。数据接线延后但形状
- * 在（coverage analysis §2.2/2.3 明确推迟通知与账户/团队，默认模型→workflow
- * 配置、熔断→scheduler、成本→资源面板聚合 API）。
+ * 设计占位 tab（默认模型 / 预算配额 / 账户与团队 / 危险区）与其假数据
+ * 2026-11-30 起全部撤下（方案 F 的收尾）：占位假数据是开源产品的负资产，
+ * 真功能落地再回来开 tab。本文件只渲染接了线的东西。
  *
  * Tab buttons use role="tab" so the fidelity test can `getByRole('tab')`;
- * `aria-current` is the design's active affordance.
+ * `aria-selected` is the active affordance.
  */
 
 'use client'
@@ -22,13 +21,20 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PageShell } from '@/components/page-shell'
 import { Icon } from '@/components/icon'
+import { SecretStorageNotice } from '@/components/secret-storage-notice'
 import { useToast } from '@/components/toast'
 import { NotificationSettings } from '@/components/notification-settings'
 import { AuditLog } from '@/components/audit-log'
 import { UsageTab } from '@/components/usage-tab'
+import { DirectoriesTab } from '@/components/directories-tab'
 import { ThemeSettingControl } from '@/components/theme-toggle'
 import { LocaleSettingControl } from '@/components/locale-toggle'
+import { useRouter } from 'next/navigation'
 import { AGENT_KINDS } from '@/lib/agents-catalog'
+import { peekTemplateResume } from '@/lib/template-resume'
+import type { DeploymentKind } from '@/lib/deployment'
+import { cliInstallHint } from '@/lib/cli-install-hints'
+import { useModelReadinessReport } from '@/lib/use-model-readiness'
 import {
   createLlmProvider,
   deleteLlmProvider,
@@ -45,10 +51,10 @@ import {
 import { useI18n } from '@/i18n'
 import '@/styles/settings.css'
 
-/** The settings tabs, grouped as the design's sub-nav renders them. */
-type TabId = 'appearance' | 'keys' | 'runtimes' | 'models' | 'usage' | 'notify' | 'audit' | 'planned'
+/** The settings tabs, grouped as the sub-nav renders them. */
+type TabId = 'appearance' | 'directories' | 'keys' | 'runtimes' | 'usage' | 'notify' | 'audit' | 'planned'
 
-type TabGroupKey = '通用' | '密钥' | '模型' | '治理' | '账户'
+type TabGroupKey = '通用' | '密钥' | '治理'
 
 interface TabDef {
   id: TabId
@@ -56,50 +62,49 @@ interface TabDef {
   label: string
   /**
    * Short form for the tab button's aria-label. The fidelity test keys tabs
-   * by their short design name (API Key / 默认模型 / 预算配额 / 通知 /
-   * 账户团队 / 危险区); the visible button text carries the longer design
-   * label, so aria-label carries the short form. Defaults to `label` when
-   * the short and long forms are identical.
+   * by this short name (LLM Provider); the visible button text carries the
+   * longer label, so aria-label carries the short form. Defaults to `label`
+   * when the short and long forms are identical.
    */
   a11y?: string
-  /** Sub-nav group label. */
-  group: TabGroupKey
-  /**
-   * Placeholder tab whose content is not wired to a backend (design shape
-   * only). ST01: dimmed to 40% opacity + an 11px 「未接入」 suffix so it
-   * doesn't carry the same visual weight as live tabs.
-   */
-  stub?: boolean
+  /** Sub-nav group label; omitted for the trailing ungrouped 「规划中」 tab. */
+  group?: TabGroupKey
 }
 
 /**
- * Single source of truth for the six settings tabs. Both the sub-nav
- * grouping (TAB_GROUPS) and the per-tab accessible name (TAB_A11Y) derive
- * from this array, so the long visible label and the short aria-label
- * can never drift apart — adding or renaming a tab only touches this list.
+ * Single source of truth for the settings tabs. Both the sub-nav grouping
+ * (TAB_GROUPS) and the per-tab accessible name (TAB_A11Y) derive from this
+ * array, so the long visible label and the short aria-label can never drift
+ * apart — adding or renaming a tab only touches this list.
  */
 const TABS: readonly TabDef[] = [
   { id: 'appearance', label: '外观与语言', a11y: '外观与语言', group: '通用' },
+  { id: 'directories', label: '项目目录', group: '通用' },
   { id: 'keys', label: 'LLM Provider 管理', a11y: 'LLM Provider', group: '密钥' },
   { id: 'runtimes', label: 'CLI 运行时', a11y: 'CLI 运行时', group: '密钥' },
-  { id: 'models', label: '默认模型', group: '模型', stub: true },
   { id: 'usage', label: '用量与成本', a11y: '用量与成本', group: '治理' },
   { id: 'notify', label: '通知', group: '治理' },
   { id: 'audit', label: '审计日志', a11y: '审计日志', group: '治理' },
-  { id: 'planned', label: '规划中', group: '账户', stub: true },
+  { id: 'planned', label: '规划中' },
 ] as const
+
+type TabRef = { id: TabId; label: string }
 
 interface TabGroup {
   label: TabGroupKey
-  tabs: { id: TabId; label: string; stub?: boolean }[]
+  tabs: TabRef[]
 }
 
-const TAB_GROUPS: TabGroup[] = (
-  ['通用', '密钥', '模型', '治理', '账户'] as const
-).map((g) => ({
-  label: g,
-  tabs: TABS.filter((t) => t.group === g).map((t) => ({ id: t.id, label: t.label, stub: t.stub })),
-}))
+/** Grouped tabs in sub-nav order; a group with no tabs is not rendered. */
+const TAB_GROUPS: TabGroup[] = (['通用', '密钥', '治理'] as const)
+  .map((g) => ({
+    label: g,
+    tabs: TABS.filter((t) => t.group === g).map((t) => ({ id: t.id, label: t.label })),
+  }))
+  .filter((g) => g.tabs.length > 0)
+
+/** Tabs rendered after the groups, without a group heading. */
+const UNGROUPED_TABS: TabRef[] = TABS.filter((t) => !t.group).map((t) => ({ id: t.id, label: t.label }))
 
 const TAB_A11Y: Record<TabId, string> = TABS.reduce(
   (acc, t) => {
@@ -131,9 +136,27 @@ const EMPTY_FORM: LlmProviderFormInput = {
   remark: '',
 }
 
-export function SettingsView(): React.ReactElement {
+export function SettingsView({
+  initialTab,
+}: {
+  /** URL 上的 ?tab=（settings/page.tsx 读）；不在清单里 / 缺省 → 'keys'。 */
+  initialTab?: string
+} = {}): React.ReactElement {
   const { t } = useI18n()
-  const [tab, setTab] = useState<TabId>('keys')
+  const [tab, setTab] = useState<TabId>(() =>
+    TABS.some((it) => it.id === initialTab) ? (initialTab as TabId) : 'keys',
+  )
+
+  // 手机上 tab 行横向滚动：切 tab（含 ?tab= 深链）时把选中的那个滚进视野——从运行失败的
+  // 「去设置」深链进「CLI 运行时」时，选中的 tab 多半在视口外，用户不知道自己落在哪一页
+  // （2026-12-31 产品经理走查第 2 轮 P3-2）。
+  useEffect(() => {
+    const el = document.getElementById(tab)
+    if (!el) return
+    const nav = el.closest('.settings-nav')
+    if (!nav || nav.scrollWidth <= nav.clientWidth) return
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [tab])
 
   return (
     <PageShell>
@@ -143,31 +166,36 @@ export function SettingsView(): React.ReactElement {
             <div key={g.label}>
               <div className="settings-grp">{t(g.label)}</div>
               {g.tabs.map((it) => (
-                <button
+                <SettingsTabButton
                   key={it.id}
-                  type="button"
-                  role="tab"
-                  className={`settings-tab${it.stub ? ' settings-tab-stub' : ''}`}
-                  aria-selected={tab === it.id}
-                  aria-label={t(TAB_A11Y[it.id])}
-                  onClick={() => setTab(it.id)}
-                >
-                  {t(it.label)}
-                  {/* aria-hidden：后缀不进 accessible name（tab 名保持纯标签） */}
-                  {it.stub ? (
-                    <span className="settings-tab-stub-note" aria-hidden="true">{t('未接入')}</span>
-                  ) : null}
-                </button>
+                  id={it.id}
+                  label={it.label}
+                  active={tab === it.id}
+                  onSelect={setTab}
+                />
               ))}
             </div>
           ))}
+          {UNGROUPED_TABS.length > 0 ? (
+            <div className="settings-nav-tail">
+              {UNGROUPED_TABS.map((it) => (
+                <SettingsTabButton
+                  key={it.id}
+                  id={it.id}
+                  label={it.label}
+                  active={tab === it.id}
+                  onSelect={setTab}
+                />
+              ))}
+            </div>
+          ) : null}
         </nav>
 
         <div>
           {tab === 'appearance' && <AppearanceTab />}
-          {tab === 'keys' && <LlmProvidersTab />}
-          {tab === 'runtimes' && <RuntimesTab />}
-          {tab === 'models' && <DefaultModelsTab />}
+          {tab === 'directories' && <DirectoriesTab />}
+          {tab === 'keys' && <LlmProvidersTab onGoRuntimes={() => setTab('runtimes')} />}
+          {tab === 'runtimes' && <RuntimesTab onGoProviders={() => setTab('keys')} />}
           {tab === 'usage' && <UsageTab label={TAB_LABEL.usage} />}
           {tab === 'notify' && <NotifyTab />}
           {tab === 'audit' && <AuditLog />}
@@ -175,6 +203,28 @@ export function SettingsView(): React.ReactElement {
         </div>
       </div>
     </PageShell>
+  )
+}
+
+function SettingsTabButton(props: {
+  id: TabId
+  label: string
+  active: boolean
+  onSelect: (id: TabId) => void
+}): React.ReactElement {
+  const { t } = useI18n()
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={props.id}
+      className="settings-tab"
+      aria-selected={props.active}
+      aria-label={t(TAB_A11Y[props.id])}
+      onClick={() => props.onSelect(props.id)}
+    >
+      {t(props.label)}
+    </button>
   )
 }
 
@@ -217,9 +267,13 @@ function AppearanceTab(): React.ReactElement {
 
 // ─── LLM Provider tab ───────────────────────────────────────────────
 
-function LlmProvidersTab(): React.ReactElement {
+function LlmProvidersTab({ onGoRuntimes }: { onGoRuntimes: () => void }): React.ReactElement {
   const { t } = useI18n()
   const toast = useToast()
+  const router = useRouter()
+  // 空态措辞看「现在能不能跑模型」（2026-12-31 产品经理走查第 3 轮 P2-2）：CLI 与
+  // Provider 皆无时，「不配置也能跑」是错的——照它做的人会跳过配置、之后每次运行都失败
+  const readiness = useModelReadinessReport()
   const [providers, setProviders] = useState<LlmProvider[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -302,16 +356,22 @@ function LlmProvidersTab(): React.ReactElement {
         baseUrl,
         defaultModel,
       }
+      // 从模板确认框点「去设置」过来配的（lib/template-resume 记着那张模板）：保存成功
+      // 的 toast 带「继续创建」——一步回到确认框（2026-12-31 产品经理走查第 3 轮 P3-8）
+      const resume = peekTemplateResume()
+      const resumeAction = resume
+        ? { action: { label: t('继续创建'), onClick: () => router.push('/') } }
+        : undefined
       if (editing.id === null) {
         await createLlmProvider(form)
-        toast.success(t('Provider「{name}」已创建', { name }))
+        toast.success(t('Provider「{name}」已创建', { name }), resumeAction)
       } else {
         const updatePayload: Partial<LlmProviderFormInput> = { ...form }
         if (!form.apiKey) {
           delete updatePayload.apiKey
         }
         await updateLlmProvider(editing.id, updatePayload)
-        toast.success(t('Provider「{name}」已更新', { name }))
+        toast.success(t('Provider「{name}」已更新', { name }), resumeAction)
       }
       setEditing(null)
       await load()
@@ -412,6 +472,9 @@ function LlmProvidersTab(): React.ReactElement {
         </button>
       </div>
 
+      {/* 存储事实：没配 ENCRYPTION_KEY 时 key 只是可逆编码存库——在贴 key 的地方说（挑刺客户第 4 轮） */}
+      <SecretStorageNotice />
+
       <div className="table-wrap">
         <table className="data settings-table settings-providers">
           <thead>
@@ -445,7 +508,24 @@ function LlmProvidersTab(): React.ReactElement {
             ) : filtered.length === 0 ? (
               <tr>
                 <td colSpan={6} className="tc muted settings-empty">
-                  {query || statusFilter ? t('没有匹配的 Provider。') : t('还没有 Provider。不配置也能跑：Flow 节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')}
+                  {query || statusFilter ? (
+                    t('没有匹配的 Provider。')
+                  ) : readiness.state === 'missing' ? (
+                    <>
+                      {readiness.deployment === 'docker'
+                        ? t('还没有 Provider，容器里也没有 CLI 运行时——先配一个 LLM Provider 才能跑。点击「+ 新建 Provider」开始配置。')
+                        : t('还没有 Provider，本机也没有可用的 CLI 运行时——先配一个 LLM Provider（或装好 CLI）才能跑。点击「+ 新建 Provider」开始配置。')}
+                      {readiness.deployment === 'native' ? (
+                        <div className="mt-2">
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={onGoRuntimes}>
+                            {t('查看 CLI 运行时')}
+                          </button>
+                        </div>
+                      ) : null}
+                    </>
+                  ) : (
+                    t('还没有 Provider。不配置也能跑：工作流节点默认走本机 CLI（较慢、消耗订阅额度）。配置 HTTP Provider 可加速并统一计费。点击「+ 新建 Provider」开始配置。')
+                  )}
                 </td>
               </tr>
             ) : (
@@ -575,22 +655,17 @@ function LlmProvidersTab(): React.ReactElement {
 
 // ─── CLI 运行时 tab ──────────────────────────────────────────────────
 //
-// A reference table of all 18 CLI agent types the platform can dispatch to,
-// with their default binary, wire protocol, and a one-line description.
-// The gateway's GET /api/v1/cli-runtimes scans PATH in real-time and reports
-// which binaries are installed, so the status column reflects reality.
+// A reference table of the CLI agent kinds the platform can run (claude /
+// openclaw — the shared AGENT_KINDS catalogue), with their default binary,
+// wire protocol, and a one-line description. The gateway's
+// GET /api/v1/cli-runtimes scans PATH in real-time and reports which
+// binaries are installed, so the status column reflects reality.
 
 /** Protocol → short Chinese label for the runtimes table. */
 const PROTOCOL_LABEL: Record<string, string> = {
   'stream-json': 'stream-json',
-  ACP: 'ACP',
   'plain-text': 'plain-text',
-  none: '—',
 }
-
-/** Display name + protocol for each runtime row, derived from AGENT_KINDS.
- *  CLI kinds only (prompt/remote have no binary and are omitted). */
-const RUNTIME_ROWS = AGENT_KINDS.filter((m) => m.binary.length > 0)
 
 interface RuntimeDetection {
   kind: string
@@ -599,12 +674,26 @@ interface RuntimeDetection {
   path: string | null
 }
 
-function RuntimesTab(): React.ReactElement {
+function RuntimesTab({ onGoProviders }: { onGoProviders: () => void }): React.ReactElement {
   const { t } = useI18n()
+  // 「复制安装命令」的回执（按 kind 记 2 秒）
+  const [copiedKind, setCopiedKind] = useState<string | null>(null)
+  const copyCommand = useCallback(async (kind: string, command: string): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(command)
+      setCopiedKind(kind)
+      window.setTimeout(() => setCopiedKind((cur) => (cur === kind ? null : cur)), 2000)
+    } catch {
+      // 剪贴板不可用（非安全上下文等）—— 命令仍可手动选中复制
+    }
+  }, [])
   const [detections, setDetections] = useState<Record<string, RuntimeDetection>>({})
   const [loading, setLoading] = useState(true)
   // Detection failure must not render as「未安装」.
   const [detectError, setDetectError] = useState<string | null>(null)
+  // 网关跑在容器里时检测的是容器内的 PATH（不是用户电脑上的）——表头下
+  // 多一段说明，并指向 Docker 下装 CLI 的做法（2026-12-26 产品走查）
+  const [deployment, setDeployment] = useState<DeploymentKind>('native')
 
   const loadDetections = useCallback(async (): Promise<void> => {
     setLoading(true)
@@ -617,6 +706,7 @@ function RuntimesTab(): React.ReactElement {
           map[r.kind] = r
         }
         setDetections(map)
+        setDeployment(json.data.deployment === 'docker' ? 'docker' : 'native')
         setDetectError(null)
       } else {
         setDetectError(`HTTP ${resp.status}`)
@@ -632,7 +722,10 @@ function RuntimesTab(): React.ReactElement {
     void loadDetections()
   }, [loadDetections])
 
-  const installedCount = Object.values(detections).filter((d) => d.available).length
+  // Detection rows arrive keyed by kind (at most one per catalogue kind);
+  // count only kinds the table actually lists, so a gateway that still
+  // reports a removed kind cannot inflate the installed tally.
+  const installedCount = AGENT_KINDS.filter((r) => detections[r.kind]?.available).length
 
   return (
     <section className="settings-section active" aria-label={t(TAB_LABEL.runtimes)}>
@@ -642,12 +735,12 @@ function RuntimesTab(): React.ReactElement {
           <div className="muted mt-2 settings-sub">
             {t('平台支持的全部 CLI agent 运行时。Gateway 自动检测本机 ')}
             <code className="mono">PATH</code>
-            {t('，已安装的可直接在对话中使用。')}
+            {t('，已安装的可直接在工作流的 Agent 节点里使用。')}
           </div>
         </div>
         <div className="row-between settings-row-gap">
           {!loading && (
-            <span className={`status ${installedCount > 0 ? 'running' : 'idle'}`}>
+            <span className={`status settings-runtime-count ${installedCount > 0 ? 'running' : 'idle'}`}>
               <span className="dot" />
               {t('{n} 个已安装', { n: installedCount })}
             </span>
@@ -672,20 +765,29 @@ function RuntimesTab(): React.ReactElement {
           </button>
         </div>
       ) : null}
+      {deployment === 'docker' ? (
+        <div className="settings-docker-note" role="note">
+          <Icon name="info" className="ic-14" />
+          <span>
+            {t(
+              'Dagents 正运行在 Docker 容器里：这里检测的是容器内的 PATH，不是你电脑上装了什么。镜像缺省不带 CLI，用 Provider 模式不需要它；要用 CLI 模式，在 docker-compose.yml 里打开 DAGENTS_CLI_INSTALL 并挂载登录目录——步骤见 README 的 Docker 一节。',
+            )}
+          </span>
+        </div>
+      ) : null}
       <div className="table-wrap">
         <table className="data settings-table settings-runtimes">
           <thead>
-            <tr>
-              <th className="col-name">{t('名称')}</th>
-              <th className="col-binary">{t('二进制')}</th>
-              <th className="col-proto">{t('协议')}</th>
-              <th className="col-group">{t('分组')}</th>
-              <th className="col-status">{t('状态')}</th>
-              <th>{t('说明')}</th>
-            </tr>
+          <tr>
+            <th className="col-name">{t('名称')}</th>
+            <th className="col-binary">{t('二进制')}</th>
+            <th className="col-proto">{t('协议')}</th>
+            <th className="col-status">{t('状态')}</th>
+            <th>{t('说明')}</th>
+          </tr>
           </thead>
           <tbody>
-            {RUNTIME_ROWS.map((r) => {
+            {AGENT_KINDS.map((r) => {
               const det = detections[r.kind]
               const available = det?.available ?? false
               return (
@@ -710,9 +812,6 @@ function RuntimesTab(): React.ReactElement {
                     <span className="tk-group">{PROTOCOL_LABEL[r.protocol] ?? r.protocol}</span>
                   </td>
                   <td>
-                    <span className="chip chip-outline t-2xs">{t(r.group)}</span>
-                  </td>
-                  <td>
                     {loading ? (
                       <span className="status idle">
                         <span className="dot" />
@@ -732,6 +831,28 @@ function RuntimesTab(): React.ReactElement {
                   </td>
                   <td>
                     <span className="muted t-xs">{t(r.hint)}</span>
+                    {/* 未安装的就地安装入口（2026-12-31 产品经理走查第 3 轮 P3-5）：可复制的
+                        命令 + 官方指南——此前只有一句「参考官方文档」，得离开产品自己搜。
+                        容器里检测的是容器 PATH，装法在 compose 里（见上方说明），不出这行 */}
+                    {!loading && !available && deployment === 'native' && cliInstallHint(r.kind) ? (
+                      <div className="settings-install" data-testid={`cli-install-${r.kind}`}>
+                        <code className="mono t-xs">{cliInstallHint(r.kind)!.command}</code>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => void copyCommand(r.kind, cliInstallHint(r.kind)!.command)}
+                        >
+                          {copiedKind === r.kind ? t('已复制') : t('复制')}
+                        </button>
+                        <a
+                          href={cliInstallHint(r.kind)!.docsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          {t('安装指南')} ↗
+                        </a>
+                      </div>
+                    ) : null}
                   </td>
                 </tr>
               )
@@ -741,10 +862,18 @@ function RuntimesTab(): React.ReactElement {
       </div>
 
       <p className="muted mt-3 settings-note">
-        {t('状态由 Gateway 实时检测（')}
-        <code className="mono">which &lt;binary&gt;</code>
-        {t('）。已安装的 CLI 可直接在对话中选择对应 Agent 使用——无需手动启动 daemon。未安装的请参考各 CLI 官方文档安装。')}
+        {t(
+          '状态由 Gateway 实时检测（在 PATH 上查找二进制）。已安装的 CLI 即可在工作流的 Agent / LLM 节点里直接使用；未安装的按行内命令装，装完点「重新检测」。',
+        )}
       </p>
+      {deployment === 'native' ? (
+        <p className="muted mt-2 settings-note">
+          {t('不想装 CLI？配一个 HTTP 模型服务同样能跑：')}{' '}
+          <button type="button" className="btn btn-ghost btn-sm" onClick={onGoProviders}>
+            {t('去配 LLM Provider')}
+          </button>
+        </p>
+      ) : null}
     </section>
   )
 }
@@ -880,6 +1009,8 @@ function LlmProviderModal(props: {
                 />
                 <span className="field-error">{t('默认模型不能为空。')}</span>
               </div>
+              {/* 状态用「已启用 / 已禁用」，与行内动作的「启用 / 禁用」分开词条 ——
+                  同一个中文词做两种词性，英文没法一词两译。 */}
               <div className="field">
                 <label htmlFor="f-status">{t('状态')}</label>
                 <select
@@ -888,8 +1019,8 @@ function LlmProviderModal(props: {
                   value={form.status ?? 'active'}
                   onChange={(e) => set('status', e.target.value as LlmProviderStatus)}
                 >
-                  <option value="active">{t('启用')}</option>
-                  <option value="disabled">{t('禁用')}</option>
+                  <option value="active">{t('已启用')}</option>
+                  <option value="disabled">{t('已禁用')}</option>
                 </select>
               </div>
               <div className="field full">
@@ -980,164 +1111,24 @@ function DeleteModal(props: {
   )
 }
 
-// ─── Static read-only tabs (M8.2 形状对齐 design/settings.html) ────
-//
-// The five tabs below are faithful read-only shapes of design/settings.html's
-// <section> bodies (model-row / toggle-row / kv / danger-zone primitives +
-// the design's sample rows). Data wiring is deferred per the coverage
-// analysis (默认模型→workflow config, 熔断→scheduler, 成本→资源面板聚合 API,
-// 通知/账户/团队推迟到 MVP 后), but the DOM shape is in place so all six
-// tabs are available and visually consistent with the design. The sample rows
-// are the design's own placeholder values, not live data.
-
-/**
- * 未接入提示条 — 占位 tab 顶部的统一提示。这些区块的 DOM 是 design 的形状
- * 回填（保留作设计参考），数据未接线，展示的数字/名单/开关均为占位。
- */
-function StubNotice({ note }: { note: string }): React.ReactElement {
-  const { t } = useI18n()
-  return (
-    <div
-      className="muted settings-stub"
-      role="note"
-    >
-      {t('⚠️ 未接入后端 — ')}{t(note)}
-    </div>
-  )
-}
-
-/** 默认模型 — design §models. 按角色分派 + 回退链 (model-row + toggle-row). */
-const MODEL_ROWS = [
-  { role: '阅读 / reader', p: '长上下文 · 便宜', model: 'claude-sonnet-4', price: '$3/M in' },
-  { role: '编码 / coding', p: '工具调用强', model: 'claude-sonnet-4', price: '$3/M in' },
-  { role: '验证 / verify', p: '推理深', model: 'o1', price: '$15/M in' },
-  { role: '编排 / orchestrator', p: '分派与计划', model: 'claude-opus-4', price: '$15/M in' },
-  { role: '抓取 / fetcher', p: '便宜快', model: 'gpt-4o-mini', price: '$0.15/M in' },
-] as const
-
-const MODEL_FALLBACK = [
-  { t: '1. Anthropic claude-sonnet-4', d: '主模型 · 限流时自动切池内其他 key', chip: '主' },
-  { t: '2. OpenAI gpt-4o', d: '跨渠道回退', chip: '回退' },
-  { t: '3. 本地 llama-3.1-70b', d: '最终兜底 · 不消耗外部配额', chip: '兜底' },
-] as const
-
-function DefaultModelsTab(): React.ReactElement {
-  const { t } = useI18n()
-  return (
-    <section className="settings-section active" aria-label={t(TAB_LABEL.models)}>
-      <div className="card-title mb-4 card-title-lg">{t(TAB_LABEL.models)}</div>
-      <StubNotice note="本页为设计占位数据，不反映真实配置" />
-      <div className="card mb-6">
-        <div className="card-head">
-          <div className="card-title">{t('按角色分派')}</div>
-          <span className="chip chip-outline">{t('编排器使用')}</span>
-        </div>
-        {MODEL_ROWS.map((r) => (
-          <div className="model-row" key={r.role}>
-            <div>
-              <div className="nm">{t(r.role)}</div>
-              <div className="p">{t(r.p)}</div>
-            </div>
-            <div className="pr">{r.model}</div>
-            <div className="pr">{r.price}</div>
-            <div>
-              <span className="chip chip-teal">{t('默认')}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="card">
-        <div className="card-head">
-          <div className="card-title">{t('回退链')}</div>
-          <span className="hint">{t('主模型失败时按序回退（待接入）')}</span>
-        </div>
-        {MODEL_FALLBACK.map((f) => (
-          <div className="toggle-row" key={f.t}>
-            <div className="info">
-              <div className="t">{t(f.t)}</div>
-              <div className="d">{t(f.d)}</div>
-            </div>
-            <span className="chip chip-outline">{t(f.chip)}</span>
-          </div>
-        ))}
-      </div>
-    </section>
-  )
-}
-
-/** 通知 — design §notify. 通知事件 + 通知渠道 (toggle-row). */
-const NOTIFY_EVENTS: ReadonlyArray<{ t: string; d: string; off: boolean }> = [
-  { t: 'Run 失败', d: '任何 run 进入 failed 状态时通知', off: false },
-  { t: '成本熔断', d: 'workspace 或全平台触达熔断阈值', off: false },
-  { t: '令牌不健康', d: 'new-api 令牌限流、失效或过期', off: false },
-  { t: 'Human Input 等待', d: 'HITL 节点等待人工审批时', off: false },
-  { t: 'Daemon 离线', d: 'daemon 心跳丢失超 60s', off: true },
-  { t: '每日成本摘要', d: '每天 09:00 推送昨日成本与 Top 5 run', off: false },
-]
-
-const NOTIFY_CHANNELS: ReadonlyArray<{ t: string; d: string; off: boolean }> = [
-  { t: '站内', d: '顶栏铃铛', off: false },
-  { t: '邮件', d: 'rz@team.dev', off: false },
-  { t: 'Webhook', d: 'https://hooks.team.dev/od', off: true },
-]
-
+/** 通知 — 桌面通知与提示音（已接线：localStorage + Web Audio + Notifications API）。
+ *  设计稿里的「通知事件 / 通知渠道」多渠道列表没有后端，2026-11-30 随占位
+ *  tab 一并撤下 —— 不渲染没接线的开关。 */
 function NotifyTab(): React.ReactElement {
   const { t } = useI18n()
   return (
     <section className="settings-section active" aria-label={t(TAB_LABEL.notify)}>
       <div className="card-title mb-4 card-title-lg">{t(TAB_LABEL.notify)}</div>
-
-      {/* Live task-completion notifications — desktop + sound. Fully wired
-          (localStorage persistence + Web Audio + Notifications API). */}
       <NotificationSettings />
-
-      {/* 下方通知事件/渠道列表是 design 的占位形状 — 开关均为禁用死开关。
-          Banner 放在真实 NotificationSettings 卡片之后，只标记占位部分。 */}
-      <StubNotice note="下方通知事件 / 渠道列表为设计占位数据，开关未接线（上方的任务通知已生效）" />
-      <div className="card mt-4">
-        <div className="card-head">
-          <div className="card-title">{t('通知事件')}</div>
-        </div>
-        {NOTIFY_EVENTS.map((r) => (
-          <div className="toggle-row" key={r.t}>
-            <div className="info">
-              <div className="t">{t(r.t)}</div>
-              <div className="d">{t(r.d)}</div>
-            </div>
-            {/* 静态状态徽章（不是拨动开关）— 死开关的形态在诱导交互 */}
-            <span className="chip chip-outline" title={t('占位 — 未接线')}>
-              {r.off ? t('关闭 · 占位') : t('启用 · 占位')}
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="card mt-4">
-        <div className="card-head">
-          <div className="card-title">{t('通知渠道')}</div>
-        </div>
-        {NOTIFY_CHANNELS.map((r) => (
-          <div className="toggle-row" key={r.t}>
-            <div className="info">
-              <div className="t">{t(r.t)}</div>
-              <div className="d">{t(r.d)}</div>
-            </div>
-            <span className="chip chip-outline" title={t('占位 — 未接线')}>
-              {r.off ? t('关闭 · 占位') : t('启用 · 占位')}
-            </span>
-          </div>
-        ))}
-        <p className="muted mt-3 t-xs">
-          {t('平台级通知事件与多渠道（邮件 / Webhook）由网关统一调度，`notifications` 表落地后接入；上方的桌面通知与提示音已即时生效。')}
-        </p>
-      </div>
     </section>
   )
 }
 
-/** 规划中 — 原「预算与配额 / 账户与团队 / 危险区」三个设计占位 tab 收拢处
- * （产品方案 F：占位假数据是开源产品的负资产；等真功能落地再回来开 tab）。 */
+/** 规划中 — 诚实列出延后的领域（产品方案 F：占位假数据是开源产品的负资产；
+ *  等真功能落地再回来开 tab —— 默认模型 / 账户与团队 / 危险区三个设计稿
+ *  tab 的收拢处。预算配额 2026-12-26 落地为「用量与成本」里的花费上限
+ *  （components/budget-settings.tsx），从这里移除）。 */
 const PLANNED_AREAS = [
-  '预算与配额（成本熔断 / 月度告警）',
   '账户与团队（多用户协作）',
   '危险区（暂停全部 / 数据清理）',
 ] as const
@@ -1149,7 +1140,7 @@ function PlannedTab(): React.ReactElement {
       <div className="card-title mb-4 card-title-lg">{t('规划中')}</div>
       <div className="card">
         <p className="muted settings-planned-p">
-          {t('以下能力在产品规划中，尚未实现 —— 当前版本是单机单人模式（docs/product-plan.md Non-Goals）。')}
+          {t('以下能力在产品规划中，尚未实现 —— 当前版本是单机单人模式。')}
         </p>
         <ul className="settings-planned-list">
           {PLANNED_AREAS.map((a) => (

@@ -15,17 +15,29 @@
  * 顶栏容器类从 vendor 的 .agentflow-* 改名 .canvas-header-*。
  */
 
+import Link from 'next/link'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { HumanInputAnswerFields } from '@/components/human-input-answer-fields'
 import { extractHumanInputPrompts, buildHumanInputsState } from '@/lib/flow-human-inputs'
 import type { FlowData } from '@dagents/workflow'
 import { validateFlowTopology, extractFlowPermissions } from '@dagents/workflow'
+import {
+  explainTopologyIssue,
+  explainTopologyIssues,
+  nodeLabelResolver,
+  type ExplainContext,
+  type TopologyIssue,
+} from '@/lib/topology-explain'
+import { explainGatewayRejection } from '@/lib/gateway-error-explain'
 import { RunPermissionSummary } from '@/components/canvas/run-permission-summary'
 import { useToast } from '@/components/toast'
 import { useI18n, readLocalePreference } from '@/i18n'
+import { runPageHref } from '@/lib/runs'
 import { Icon } from '@/components/icon'
-import { pickDirectory, createDirectory } from '@/lib/directories'
-import { fetchRunNodeSpans, type RunNodeSpan } from '@/lib/node-spans'
+import { pickDirectory, createDirectory, directoryOptionLabel } from '@/lib/directories'
+import { fetchRunNodeSpans, runDurationMsOf, type RunNodeSpan } from '@/lib/node-spans'
+import { trialStoppedAtInputNode } from '@/lib/trial-stopped-at-input'
+import { formatDuration } from '@/lib/format'
 import { isTerminalRunStatus, stoppedStatusLabel } from '@/lib/run-status'
 import type { DeliverableItem } from '@dagents/contracts'
 import { usePolling } from '@/lib/use-polling'
@@ -44,9 +56,9 @@ import {
 import { type TerminalSendResult } from '@/components/run-terminal'
 import { CanvasResultsPanel, type CanvasRunState } from '@/components/canvas/canvas-results-panel'
 import { TrialRunPanel } from '@/components/canvas/trial-run-panel'
+import { CanvasTriggerButtons } from '@/components/canvas/canvas-trigger-buttons'
 import { useTrialRun } from '@/lib/use-trial-run'
-import { useWsRun } from '@/lib/use-ws-run'
-import { useTaskNotification } from '@/lib/use-task-notification'
+import { useNotificationPermissionRequest } from '@/lib/use-task-notification'
 import { useRunLive } from '@/lib/use-run-live'
 // .kbd（统一 kbd 键帽，shortcuts.css 单一定义、GL03/GL06 全站共用）
 import '@/styles/shortcuts.css'
@@ -72,12 +84,16 @@ export interface CanvasKitPageProps {
   }
   onSave?: (data: FlowData) => Promise<void>
   readOnly?: boolean
-  /** 旁观一个已有运行（如 chat @flow 触发）：挂载后自动轮询并点亮节点/连线。 */
+  /** 旁观一个已有运行（如列表「运行」/ 历史行「重跑」触发）：挂载后自动轮询并点亮节点/连线。 */
   watchRunId?: string | null
   /** flow 级上下文（P2a，2026-10-04）：服务端取的 flows.context_md。 */
   initialContextMd?: string | null
   /** ?created=1 —— 模板实例化落地：显示一次性首跑引导条。 */
   firstRunHint?: boolean
+  /** ?dialog=schedule|webhook —— 挂载即打开那个触发源对话框（首页卡片「上次没起来」的深链）。 */
+  initialDialog?: 'schedule' | 'webhook' | null
+  /** ?node=<id> —— 挂载即打开那个节点的检查器（运行门拒绝 / 失败定位的深链，2026-12-29）。 */
+  initialNodeId?: string | null
 }
 
 /** span 展示工具（formatSpanPayload / spanToDisplay / activity 流 / tokens
@@ -85,19 +101,17 @@ export interface CanvasKitPageProps {
  *  （2026-09-22 解耦）。 */
 
 /**
- * 拓扑问题清单 → toast 文案片段：展示前 limit 条原文（校验器消息含节点 id），
+ * 拓扑问题清单 → toast 文案片段：展示前 limit 条**人话**（lib/topology-explain 按
+ * code 出译文、节点 id 换成画布上的名字——此前直接拼校验器的英文机器串），
  * 超出部分折叠为「等 {n} 条」计数。
  */
 function formatTopologyIssues(
-  issues: ReadonlyArray<{ message: string }>,
+  issues: ReadonlyArray<TopologyIssue>,
   limit: number,
-  t: (key: string, params?: Record<string, string | number>) => string,
+  ctx: ExplainContext,
 ): string {
-  const shown = issues
-    .slice(0, limit)
-    .map((issue) => issue.message)
-    .join('；')
-  return issues.length > limit ? `${shown} …${t('等 {n} 条', { n: issues.length })}` : shown
+  const shown = explainTopologyIssues(issues.slice(0, limit), ctx).join('；')
+  return issues.length > limit ? `${shown} …${ctx.t('等 {n} 条', { n: issues.length })}` : shown
 }
 
 /** gateway run_node_spans.status → 画布运行态徽章。
@@ -125,9 +139,23 @@ export function CanvasKitPage({
   readOnly = false,
   watchRunId = null,
   firstRunHint = false,
+    initialDialog = null,
   initialContextMd = null,
+  initialNodeId = null,
 }: CanvasKitPageProps): React.ReactElement {
   const editorRef = useRef<FlowEditorHandle>(null)
+  // ?node= 用过即清（保留 ?run= 等其它参数）：刷新不再重开检查器
+  useEffect(() => {
+    if (!initialNodeId) return
+    try {
+      const url = new URL(window.location.href)
+      if (!url.searchParams.has('node')) return
+      url.searchParams.delete('node')
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
+    } catch {
+      /* 忽略 */
+    }
+  }, [initialNodeId])
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle')
   const toast = useToast()
   const { t } = useI18n()
@@ -159,6 +187,8 @@ export function CanvasKitPage({
     options: string[]
   } | null>(null)
   const [runSummary, setRunSummary] = useState<string | null>(null)
+  // 信封里的 runs.duration_ms（终态才有）：顶栏摘要与结果面板的耗时同一个数
+  const [runDurationMs, setRunDurationMs] = useState<number | null>(null)
   // 画布直跑的旁观目标（handleRun 成功后置位）：runId + 起跑时刻。
   // 轮询循环本身走 usePolling（700ms + 可见性暂停），这里只持有目标。
   const [watch, setWatch] = useState<{ runId: string; startedAt: number } | null>(null)
@@ -171,11 +201,11 @@ export function CanvasKitPage({
   // 既有 watchLoop/结果面板三视图（零新执行编排）。标记条数据源 =
   // node-spans 响应的 runSource（fetchSpans 内置位）。
   const [trialActive, setTrialActive] = useState(false)
-  // run 完成通知（R9b 最小阶段）：旁观中的 run 订阅 run-updated 帧——
-  // 终态触发桌面/声音/toast（superseded 过滤 + 跨标签页 claim 在
-  // notifyOnRunUpdated 内部）。chatId=null 时 chat 域通知链惰性（不影响）。
-  const { notifyOnRunUpdated } = useTaskNotification({ chatId: null, chatTitle: null })
-  useWsRun(runState === 'running' ? (watch?.runId ?? null) : null, notifyOnRunUpdated)
+  // 通知权限的自动请求留在画布（首次点击 = 用户正要跑流程的语境）。run 的
+  // 完成 / 失败 / 等待输入通知 2026-12 起挂在应用壳上经通配订阅收任何 run
+  // 的帧（lib/use-run-event-notifications.ts）——此前只订阅正在旁观的那一个
+  // run，定时 / Webhook 触发的运行没人打开画布就永不通知。
+  useNotificationPermissionRequest()
   const trial = useTrialRun({
     flowId,
     getFlowData: () => editorRef.current?.getDocument() ?? null,
@@ -256,10 +286,11 @@ export function CanvasKitPage({
   // 插话能力位（node-spans inputSupported）：该 run 当前有活 CLI 会话汇点。
   // undefined（旧网关）按支持处理，发送失败时由回执兜底。
   const [inputSupported, setInputSupported] = useState(true)
-  // 旁观/刷新恢复的 run 目录锚（P0 数据链，node-spans 回传）：失败入口
-  // 「在项目目录打开终端」在非本会话发起的 run 上也能锚定目录。
-  const [spectatedRunDirId, setSpectatedRunDirId] = useState<string | null>(null)
   const [latestSpans, setLatestSpans] = useState<RunNodeSpan[]>([])
+  /** 试运行停在 HumanInput（网关把这类试运行收敛为 stopped、挂起节点 span 标 stopped，
+   *  2026-12-31 产品经理走查第 3 轮 P2-3）：面板只显示「已停止」，试运行标记条补一句
+   *  为什么停、接下来怎么试。 */
+  const trialStoppedAtInput = trialStoppedAtInputNode(latestSpans, runState, trialActive)
   // 产出清单（R6 渐进产物，2026-10-07）：node-spans 信封里的服务端投影
   //（journal 主路 + 继承标注）——null = 字段缺席（旧网关/读失败），聚合区
   // 整体不渲染；与 spans 同节拍随 fetchSpans 更新。
@@ -419,6 +450,7 @@ export function CanvasKitPage({
       hasRunning: boolean
       hasSpans: boolean
       spans: RunNodeSpan[]
+      runDurationMs: number | null
     }> => {
       const r = await fetchRunNodeSpans(runId)
       // !ok（含 404 = 尚未落库）→ 下轮再试；轮询失败静默，最终状态以
@@ -430,14 +462,15 @@ export function CanvasKitPage({
           hasRunning: false,
           hasSpans: false,
           spans: [],
+          runDurationMs: null,
         }
       }
+      setRunDurationMs(r.runDurationMs ?? null)
       applySpans(r.spans)
       setLatestSpans(r.spans)
       setDeliverables(r.deliverables)
       setRunError(r.runError ?? null)
       if (r.inputSupported != null) setInputSupported(r.inputSupported)
-      if (r.runDirectoryId != null) setSpectatedRunDirId(r.runDirectoryId)
       // R10 试运行标记条数据源（design-sharp §4.4）：runSource='trial' 常驻。
       setTrialActive(r.runSource === 'trial')
       setRunStopReason(r.runStopReason ?? null)
@@ -448,6 +481,7 @@ export function CanvasKitPage({
         hasRunning: r.spans.some((sp) => (sp.status ?? '') === 'running'),
         hasSpans: r.spans.length > 0,
         spans: r.spans,
+        runDurationMs: r.runDurationMs ?? null,
       }
     },
     [applySpans],
@@ -542,15 +576,19 @@ export function CanvasKitPage({
     // 「已中断（可恢复）」（有 resumable 亮「从此处继续」，AC-R1-6）；
     // user → 「已停止」中性态（非失败红）。
     if (isTerminalRunStatus(runStatus)) {
-      await fetchSpans(watch.runId) // 收尾定格：终态徽章齐全
-      const duration = ((Date.now() - watch.startedAt) / 1000).toFixed(1)
+      // 收尾定格：终态徽章齐全。耗时取这一轮信封（见下）——与结果面板、运行页
+      // 同一个数（2026-12-28：此前顶栏用浏览器墙钟，含轮询延迟，和面板对不上）。
+      const settled = await fetchSpans(watch.runId)
+      const ms = runDurationMsOf(settled.spans, settled.runDurationMs)
+      const duration = ms != null ? formatDuration(ms) : null
+      const withDuration = (text: string): string => (duration ? `${text} · ${duration}` : text)
       if (runStatus === 'completed') {
         setRunState('done')
-        setRunSummary(t('运行完成 · {n}s', { n: duration }))
-        toast.show(t('运行完成 · {n}s', { n: duration }), 'success', 4000)
+        setRunSummary(withDuration(t('运行完成')))
+        toast.show(withDuration(t('运行完成')), 'success', 4000)
       } else if (runStatus === 'cancelled') {
         setRunState('stopped')
-        setRunSummary(t('已取消 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('已取消')))
       } else if (runStatus === 'stopped') {
         setRunState('stopped')
         if (stopReason === 'interrupted') {
@@ -558,21 +596,21 @@ export function CanvasKitPage({
           // 置 resumeInfo）；无 checkpoint 只显示「已中断」不渲染入口（AC-R1-6）。
           void refreshCheckpointState(watch.runId).then(() => {
             setRunSummary(
-              t(resumeInfoRef.current ? '已中断（可恢复）' : '已中断') + ` · ${duration}s`,
+              withDuration(t(resumeInfoRef.current ? '已中断（可恢复）' : '已中断')),
             )
           })
           return false
         }
-        setRunSummary(t('已停止 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('已停止')))
       } else if (runStatus === 'partial_success') {
         setRunState('done')
-        setRunSummary(t('部分成功 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('部分成功')))
       } else if (runStatus === 'budget_exceeded') {
         setRunState('failed')
-        setRunSummary(t('预算停机 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('预算停机')))
       } else {
         setRunState('failed')
-        setRunSummary(t('运行失败 · {n}s', { n: duration }))
+        setRunSummary(withDuration(t('运行失败')))
         toast.error(t('运行失败 — 详见「运行结果」面板中红色节点'), 6000)
       }
       return false
@@ -657,6 +695,11 @@ export function CanvasKitPage({
           success?: boolean
           error?: string
           data?: { runId?: string }
+          /** 运行门的机器可读码（budget_exceeded …）与随行读数（402 的 budget 窗口）。 */
+          code?: string
+          budget?: unknown
+          /** 运行门拓扑预检拒绝（422）带的诊断清单（code / message / node / edge）。 */
+          errors?: TopologyIssue[]
         } | null
         // 断点已过期（流程拓扑变了，resume 被网关 422 拒）：旧 checkpoint 的
         // 种子输出指向已不存在的图，续跑唯一正确语义是作废 —— 自动回退
@@ -671,9 +714,29 @@ export function CanvasKitPage({
         }
         if (!res.ok || !json?.success) {
           setRunState('failed')
-          const reason = json?.error ?? `HTTP ${res.status}`
+          // 运行门的拓扑 422：网关的中文总括 + 逐条人话（节点 id 换成画布上的名字，
+          // 不再把校验器的英文机器串直接甩给用户——挑刺客户第 2 轮）。
+          const docNow = editorRef.current?.getDocument()
+          const gateDetail =
+            res.status === 422 && json?.errors && json.errors.length > 0
+              ? formatTopologyIssues(
+                  json.errors,
+                  3,
+                  docNow
+                    ? { nodeLabel: nodeLabelResolver(docNow.nodes), t }
+                    : { nodeLabel: (id) => id, t },
+                )
+              : ''
+          // 已知 code（预算 402 等）按 code + 读数出本地化人话，网关的中文原文进悬停
+          const explained = explainGatewayRejection(
+            { status: res.status, code: json?.code, error: json?.error, data: json?.budget },
+            t,
+          )
+          const reason = gateDetail
+            ? `${json?.error ?? `HTTP ${res.status}`}：${gateDetail}`
+            : explained.text
           setRunSummary(t('启动失败 · {reason}', { reason: reason.slice(0, 80) }))
-          toast.error(t('启动失败：{reason}', { reason: reason.slice(0, 120) }), 8000)
+          toast.error(t('启动失败：{reason}', { reason: reason.slice(0, 240) }), 8000)
           return
         }
         // resume 端点分配新 runId；直跑沿用客户端预生成 id
@@ -743,7 +806,7 @@ export function CanvasKitPage({
   /** 失败/stopped 终态 → 拉一次 checkpoint（resumable 才亮「从此处继续」）。
    *  2026-10-07 R3/AC-R1-6：入口条件从 failed 扩到 stopped——stopped
    *  (interrupted) 有 checkpoint resumable → 「已中断（可恢复）」+ 入口；
-   *  无 checkpoint（chat 路径）→ 只显示「已中断」，resumeInfo 恒 null
+   *  无 checkpoint（如画布试运行）→ 只显示「已中断」，resumeInfo 恒 null
    *  不渲染入口（refreshCheckpointState 404 分支保持 null）。 */
   useEffect(() => {
     if ((runState === 'failed' || runState === 'stopped') && activeRunId) {
@@ -823,7 +886,7 @@ export function CanvasKitPage({
   )
 
   // ── 旁观模式（canvas?run=<runId>）：自动轮询并点亮节点/连线 ──
-  // 典型来源：chat @flow / 运行对话框触发的运行（「画布旁观」链接）。
+  // 典型来源：列表「运行」/ 历史行「重跑」触发的运行（「画布旁观」链接）。
   // 2026-09-20 收敛到 usePolling（消除最后一只手写轮询循环，2026-09-17
   // 的 TODO 兑现）：获得可见性暂停 + 终态即停的统一语义。终止条件不变
   // —— runs 行终态；无 runs 行时退化为启发式（连续 8 轮无 running span
@@ -905,6 +968,7 @@ export function CanvasKitPage({
     // warnings=可疑，全部不阻断保存 —— 尊重草稿自由，把「执行时才爆炸」
     // 提前到「保存时就看见」。校验器是 @dagents/workflow 的 AD-2 单源实现。
     const topology = validateFlowTopology(flowData)
+    const explain: ExplainContext = { nodeLabel: nodeLabelResolver(flowData.nodes), t }
     // 保存成功后才提示 —— PUT 失败时说「已保存」会误导。
     // 全干净不提示：保存按钮已有「已保存 ✓」状态反馈，不重复。
     // 2026-10-07 R9c 诊断分级（design-sharp §2.3 消费方）：repairable 档
@@ -917,7 +981,7 @@ export function CanvasKitPage({
       const repairable = topology.errors.filter((e) => e.severity === 'repairable')
       if (fatal.length > 0) {
         toast.error(
-          `${t('已保存，但该流程当前无法运行')}：${formatTopologyIssues(fatal, 3, t)}`,
+          `${t('已保存，但该流程当前无法运行')}：${formatTopologyIssues(fatal, 3, explain)}`,
           8000,
         )
         // 问题节点画布高亮（2026-10-04）：校验错误带 node/edge 定位——
@@ -925,7 +989,9 @@ export function CanvasKitPage({
         // 从 toast 文本升级为画布上的具名定位。下次运行会覆盖这些标记。
         const problemNodes: Record<string, { status: 'failed'; error?: string }> = {}
         for (const err of fatal) {
-          if (err.node) problemNodes[err.node] = { status: 'failed', error: err.message }
+          if (err.node) {
+            problemNodes[err.node] = { status: 'failed', error: explainTopologyIssue(err, explain) }
+          }
         }
         if (Object.keys(problemNodes).length > 0) {
           editorRef.current?.applyRunStates(problemNodes)
@@ -935,7 +1001,7 @@ export function CanvasKitPage({
         toast.warning(
           `${t('已保存，有 {n} 处可修复', { n: repairable.length })}：${repairable
             .slice(0, 2)
-            .map((e) => t('可修复：{repair}', { repair: e.repair ?? e.message }))
+            .map((e) => t('可修复：{repair}', { repair: explainTopologyIssue(e, explain) }))
             .join('；')}${repairable.length > 2 ? ` …${t('等 {n} 条', { n: repairable.length })}` : ''}`,
           8000,
         )
@@ -946,7 +1012,7 @@ export function CanvasKitPage({
         const repairNodes: Record<string, { status: 'waiting'; error?: string }> = {}
         for (const e of repairable) {
           if (e.node && !fatal.some((f) => f.node === e.node)) {
-            repairNodes[e.node] = { status: 'waiting', error: e.repair ?? e.message }
+            repairNodes[e.node] = { status: 'waiting', error: explainTopologyIssue(e, explain) }
           }
         }
         if (Object.keys(repairNodes).length > 0) {
@@ -955,7 +1021,7 @@ export function CanvasKitPage({
       }
       if (topology.ok && topology.warnings.length > 0 && repairable.length === 0) {
         toast.warning(
-          `${t('已保存，流程有可疑之处')}：${formatTopologyIssues(topology.warnings, 2, t)}`,
+          `${t('已保存，流程有可疑之处')}：${formatTopologyIssues(topology.warnings, 2, explain)}`,
           6000,
         )
       }
@@ -1086,6 +1152,19 @@ export function CanvasKitPage({
                   : t('运行结果')}
               </button>
             ) : null}
+            {/* 运行现场页（2026-12-29 产品走查第 1 轮 P1-1）：画布 ↔ 现场页此前是单向桥——
+                画布里没有任何指向 /runs/:runId 的链接，读终稿 / 产出清单得绕运行页找行 */}
+            {activeRunId && (latestSpans.length > 0 || runError != null) ? (
+              <Link
+                href={runPageHref(activeRunId)}
+                className="canvas-save-tpl-btn canvas-run-page-link"
+                data-testid="canvas-run-page-link"
+                title={t('打开这次运行的现场页：终稿、产出清单、改动文件都在那里')}
+              >
+                {t('运行现场页')}
+                <Icon name="arrow" className="ic-12" />
+              </Link>
+            ) : null}
             <button
               className="canvas-save-tpl-btn"
               onClick={() => setSaveTplOpen(true)}
@@ -1124,6 +1203,13 @@ export function CanvasKitPage({
             >
               ⚡ {trial.selectedNodeId ? t('试运行此节点') : t('试运行')}
             </button>
+            {/* 后台触发入口（2026-11 后台工作流）：定时 / Webhook —— 无需开着
+                页面的两种起跑方式；按钮上的小点 = 该流程有启用中的配置 */}
+            <CanvasTriggerButtons
+              flowId={flowId}
+              flowName={flowName}
+              initialDialog={initialDialog}
+            />
             <button
               className="canvas-run-btn"
               onClick={() => {
@@ -1137,6 +1223,27 @@ export function CanvasKitPage({
                 <span className="canvas-run-spin" aria-hidden="true" />
               ) : null}
               {runLabel}
+            </button>
+            {/* 撤销 / 重做（2026-12-28）：编辑历史在 FlowEditor 里，快捷键 ⌘/Ctrl+Z、⇧Z */}
+            <button
+              type="button"
+              className="canvas-save-tpl-btn canvas-history-btn"
+              onClick={() => props.undo()}
+              disabled={readOnly || !props.canUndo}
+              title={t('撤销上一步（⌘/Ctrl + Z）')}
+              aria-label={t('撤销')}
+            >
+              ↶ {t('撤销')}
+            </button>
+            <button
+              type="button"
+              className="canvas-save-tpl-btn canvas-history-btn"
+              onClick={() => props.redo()}
+              disabled={readOnly || !props.canRedo}
+              title={t('重做（⌘/Ctrl + Shift + Z）')}
+              aria-label={t('重做')}
+            >
+              ↷ {t('重做')}
             </button>
             <button
               className={saveClass}
@@ -1176,8 +1283,8 @@ export function CanvasKitPage({
                       <option value="">{t('（无目录 — Agent 在网关目录运行）')}</option>
                     ) : null}
                     {directories.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name || d.path}
+                      <option key={d.id} value={d.id} title={d.path}>
+                        {directoryOptionLabel(d)}
                       </option>
                     ))}
                   </select>
@@ -1215,10 +1322,7 @@ export function CanvasKitPage({
                 autoFocus
                 value={runInput}
                 placeholder={
-                  startInputHint.hint ??
-                  t(
-                    '输入将作为 {{$start.input}}（等价 {{input}}）传入；节点里可用 {{<节点id>.output}} 或 {{<节点id>.content}} 引用上游产出',
-                  )
+                  startInputHint.hint ?? t('描述这次要做的事，它会作为任务的起点交给第一个节点')
                 }
                 onChange={(e) => setRunInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1233,6 +1337,11 @@ export function CanvasKitPage({
                   {t('示例')}：{startInputHint.example}
                 </div>
               ) : null}
+              {/* 与列表页运行对话框同款（2026-12-26 产品走查）：占位文字说人话，模板变量
+                  语法降为一行高级提示。 */}
+              <div className="canvas-run-dir-hint">
+                {t('高级：节点里可用 {{<节点id>.output}} 引用上游节点的产出')}
+              </div>
               <div className="canvas-run-panel-actions">
                 <span className="canvas-run-panel-hint">
                   <kbd className="kbd" aria-hidden="true">
@@ -1337,6 +1446,16 @@ export function CanvasKitPage({
           {trialActive ? (
             <div className="canvas-trial-banner" role="status">
               ⚡ {t('试运行进行中 / 已收尾——本次运行不写入正式历史与用量账单')}
+              {/* 停在等待输入（2026-12-31 产品经理走查第 3 轮 P2-3）：试运行不能应答，
+                  网关把它收尾为「已停止」——这里说清为什么停、接下来怎么试 */}
+              {trialStoppedAtInput ? (
+                <div className="canvas-trial-stopped-note" data-testid="trial-stopped-at-input">
+                  {t(
+                    '试运行停在「等待输入」节点「{node}」：试运行不支持应答——再试时在对话框里给它预供答案；要边跑边答请用正式运行。',
+                    { node: trialStoppedAtInput },
+                  )}
+                </div>
+              ) : null}
             </div>
           ) : null}
 
@@ -1353,6 +1472,7 @@ export function CanvasKitPage({
             <CanvasResultsPanel
               runState={runState}
               spans={latestSpans}
+              runDurationMs={runDurationMs}
               runError={runError}
               totalNodes={initialFlow.nodes.length}
               topoOrder={topoOrder}
@@ -1361,7 +1481,6 @@ export function CanvasKitPage({
               deliverables={deliverables}
               runLive={runLive}
               inputSupported={inputSupported}
-              terminalDirId={runDirectoryId || spectatedRunDirId || null}
               resumeInfo={resumeInfo}
               awaitingInfo={awaitingInfo}
               lineageTokens={lineageTokens}
@@ -1379,14 +1498,17 @@ export function CanvasKitPage({
       )
     },
     [
+      flowId,
       flowName,
       saveState,
       readOnly,
       runState,
       runSummary,
+      runDurationMs,
       handleRun,
       trial,
       trialActive,
+      trialStoppedAtInput,
       t,
       runPanelOpen,
       openRunPanel,
@@ -1414,7 +1536,6 @@ export function CanvasKitPage({
       runLive,
       inputSupported,
       runDirectoryId,
-      spectatedRunDirId,
     ],
   )
 
@@ -1427,6 +1548,7 @@ export function CanvasKitPage({
         onSaveRequest={() => void handleSave()}
         onLayoutPersist={readOnly ? undefined : persistLayout}
         header={renderHeader}
+        initialOpenNodeId={initialNodeId}
       />
     </div>
   )

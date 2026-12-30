@@ -3,7 +3,9 @@
  *
  * 病灶：浏览器侧两处直连 gateway 的面在端口漂移下会断——①WS URL
  * （`NEXT_PUBLIC_WS_URL` 是 build 期内联，运行时 env 救不了已构建的 client
- * bundle，ws-client.ts 顶部注释自证）；②daemons 注册命令展示内建 8080。
+ * bundle，ws-client.ts 顶部注释自证）；②（历史）daemons 注册命令展示内建
+ * 8080 —— 该面已随 daemon 舰队 2026-11 退役，`gatewayUrl` 字段保留为运行时
+ * 通道的通用一部分（当前无消费方）。
  * 为什么壳层/env 注入解决不了：这些值在**浏览器进程**里使用——主进程 env 注入
  * 只达 server 侧；`webContents.executeJavaScript` 注入只在 Electron 窗口内生效
  * 且与页面加载竞态，「在浏览器打开」场景即失效。BFF 路由是浏览器可达的唯一

@@ -11,12 +11,13 @@
  * (daemon, dispatch, db) depends on these types.
  */
 
-/** Canonical agent-type whitelist. Mirrors multica `SupportedTypes`. */
-export type AgentType =
-  | 'claude' | 'codex' | 'copilot' | 'opencode' | 'openclaw'
-  | 'hermes' | 'gemini' | 'pi' | 'cursor' | 'kimi' | 'kiro'
-  | 'antigravity' | 'codebuddy' | 'qoder' | 'qwen'
-  | 'deveco' | 'grok' | 'traecli'
+/**
+ * Canonical agent-type whitelist — the adapters that have real-CLI regression
+ * coverage. 2026-11: 收敛到 claude + openclaw（其余 15 个从未真机验证的适配器
+ * 连同 daemon 派遣模型一并移除）。存量 agents 行里的旧 kind 不迁移：读侧按
+ * 「不支持的类型」如实呈现，不再假装有适配器。
+ */
+export type AgentType = 'claude' | 'openclaw'
 
 /**
  * Structured logger shape. Defined inline here so `@dagents/contracts` stays
@@ -32,7 +33,7 @@ export interface Logger {
 
 /** Per-backend configuration. Mirrors multica `agent.Config`. */
 export interface BackendConfig {
-  /** Path to the CLI binary (e.g. `claude`, `codex`). */
+  /** Path to the CLI binary (e.g. `claude`, `openclaw`). */
   executablePath: string
   /** Extra environment variables passed to the subprocess. */
   env?: Record<string, string>
@@ -143,6 +144,13 @@ export interface TokenUsage {
   cacheReadTokens?: number
   /** Cache-write (creation) tokens. Mirrors multica `CacheWriteTokens`. */
   cacheWriteTokens?: number
+  /**
+   * Vendor-computed cost of this model's usage (USD), when the backend's
+   * result frame carries one (claude stream-json `modelUsage[model].costUSD`).
+   * Absent = the backend reported no amount; pricing then falls back to the
+   * host's price table.
+   */
+  costUsd?: number
 }
 
 /** Unified execution interface each agent adapter implements. */

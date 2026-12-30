@@ -53,16 +53,6 @@ async function seedDirectory(opts: SeedDirectoryOpts = {}): Promise<string> {
   return id
 }
 
-async function seedChat(directoryId: string): Promise<string> {
-  const id = randomUUID()
-  await runQuery(
-    `INSERT INTO chats (id, directory_id, title)
-     VALUES ($1, $2, $3)`,
-    [id, directoryId, `Chat ${id.slice(0, 8)}`],
-  )
-  return id
-}
-
 describe('GET /api/v1/directories — list', () => {
   it('returns directories sorted by updated_at desc', async () => {
     const t0 = new Date('2026-07-08T10:00:00.000Z')
@@ -102,15 +92,12 @@ describe('GET /api/v1/directories — list', () => {
 })
 
 describe('GET /api/v1/directories/:id — detail', () => {
-  it('returns directory with chat count and settings', async () => {
+  it('returns directory with settings', async () => {
     const id = await seedDirectory({
       name: 'Detail Dir',
       path: '/work/detail',
       settings: { theme: 'dark' },
     })
-    await seedChat(id)
-    await seedChat(id)
-    await seedChat(id)
 
     const res = await app.request(`/api/v1/directories/${id}`, { method: 'GET' })
     expect(res.status).toBe(200)
@@ -122,7 +109,6 @@ describe('GET /api/v1/directories/:id — detail', () => {
           name: string
           path: string
           settings: Record<string, unknown>
-          chatCount: number
         }
       }
     }
@@ -130,7 +116,7 @@ describe('GET /api/v1/directories/:id — detail', () => {
     expect(body.data.directory.name).toBe('Detail Dir')
     expect(body.data.directory.path).toBe('/work/detail')
     expect(body.data.directory.settings).toEqual({ theme: 'dark' })
-    expect(body.data.directory.chatCount).toBe(3)
+    expect('chatCount' in body.data.directory).toBe(false)
   })
 
   it('returns 404 for missing id', async () => {

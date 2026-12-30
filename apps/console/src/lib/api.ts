@@ -11,16 +11,17 @@
  *     `err.status` 分支（如 404 → not-found 卡），消息里保留 `(status)`
  *     字样 —— agent-detail-view 的 notFound 检测正则 `/\(404\)/` 依赖它。
  *
- * 错误文案契约（与原 chats/directories/agents-catalog/skills/fleet-stats
- * 五模块的既有格式逐字一致，测试与 UI 检测钉住）：
+ * 错误文案契约（与原 chats/directories/agents-catalog/skills
+ * 等模块的既有格式逐字一致，测试与 UI 检测钉住）：
  *   - HTTP 非 2xx：`${label} failed (${status}): <body 前 200 字>`
  *   - 信封 success:false / 无 data：`${label} failed: <error | unknown error>`
  *
  * 默认 `cache: 'no-store'`（操作台数据一律新鲜），init 可覆盖。
  *
  * 例外（有意留在各自模块，勿强迁）：audit.ts / llm-providers-client.ts
- * 走 content-type 守卫变体（防代理层返回非 JSON 错误页），chat-stream.ts
- * 是 SSE 流式契约 —— 三者解包语义与标准信封不同。
+ * 走 content-type 守卫变体（防代理层返回非 JSON 错误页）—— 解包语义与
+ * 标准信封不同。（原第三例 chat-stream.ts 的 SSE 流式契约随 Chat 会话面
+ * 2026-11 退役删除。）
  */
 
 /** 网关统一响应信封 `{ success, data?, error? }`（CLAUDE.md API 约定）。 */
@@ -30,15 +31,51 @@ export interface ApiEnvelope<T> {
   error?: string
 }
 
-/** API 层错误：携带 HTTP 状态码（0 = 网络异常/非 HTTP 失败）。 */
+/**
+ * API 层错误：携带 HTTP 状态码（0 = 网络异常/非 HTTP 失败）。
+ * `code` / `data`：网关拒绝信封里的机器可读码与结构化读数（如 402 的
+ * `code: 'budget_exceeded'` + `budget` 窗口）——人话层（lib/gateway-error-explain）
+ * 据此出本地化文案，不用解析网关的中文原文（挑刺客户第 3 轮）。没有则 null。
+ */
 export class ApiError extends Error {
   readonly status: number
+  readonly code: string | null
+  readonly data: unknown
 
-  constructor(message: string, status: number) {
+  constructor(
+    message: string,
+    status: number,
+    extra?: { code?: string | null; data?: unknown },
+  ) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = extra?.code ?? null
+    this.data = extra?.data ?? null
   }
+}
+
+/** 从信封（或 BFF 把上游包进 detail 字符串的信封）里取机器可读 code 与随行读数。 */
+export function rejectionOf(body: unknown): { code: string | null; data: unknown } {
+  const read = (b: unknown): { code: string | null; data: unknown } | null => {
+    if (!b || typeof b !== 'object') return null
+    const r = b as Record<string, unknown>
+    const code = typeof r.code === 'string' ? r.code : null
+    if (!code) return null
+    const data = (r.budget ?? r.window ?? null) as unknown
+    return { code, data }
+  }
+  const direct = read(body)
+  if (direct) return direct
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (typeof detail === 'string' && detail.trim().startsWith('{')) {
+    try {
+      return read(JSON.parse(detail)) ?? { code: null, data: null }
+    } catch {
+      /* detail 不是 JSON */
+    }
+  }
+  return { code: null, data: null }
 }
 
 /**
@@ -59,14 +96,23 @@ export async function apiFetch<T>(path: string, init?: RequestInit, label?: stri
 export async function unwrapEnvelope<T>(res: Response, label: string): Promise<T> {
   if (!res.ok) {
     const detail = await res.text().catch(() => '')
+    let rejection: { code: string | null; data: unknown } = { code: null, data: null }
+    if (detail.trim().startsWith('{')) {
+      try {
+        rejection = rejectionOf(JSON.parse(detail))
+      } catch {
+        /* 非 JSON → 文本摘要 */
+      }
+    }
     throw new ApiError(
       `${label} failed (${res.status})${detail ? `: ${humanDetail(detail)}` : ''}`,
       res.status,
+      rejection,
     )
   }
   const body = (await res.json().catch(() => null)) as ApiEnvelope<T> | null
   if (!body || !body.success || body.data === undefined) {
-    throw new ApiError(`${label} failed: ${body?.error ?? 'unknown error'}`, res.status)
+    throw new ApiError(`${label} failed: ${body?.error ?? 'unknown error'}`, res.status, rejectionOf(body))
   }
   return body.data
 }

@@ -8,9 +8,9 @@ function Probe(): React.ReactElement {
   const { t, locale, setLocale } = useI18n()
   return (
     <div>
-      <span data-testid="plain">{t('新建对话')}</span>
+      <span data-testid="plain">{t('展开侧栏')}</span>
       <span data-testid="missing">{t('词典里没有的句子')}</span>
-      <span data-testid="params">{t('{n} 步骤', { n: 42 })}</span>
+      <span data-testid="params">{t('{n} 节点', { n: 42 })}</span>
       <span data-testid="locale">{locale}</span>
       <button type="button" onClick={() => setLocale('en')}>switch</button>
     </div>
@@ -30,9 +30,9 @@ describe('useI18n / I18nProvider', () => {
 
   it('zh 默认：t() 返回 key 本身（与迁移前 UI 零差异）', () => {
     render(<I18nProvider><Probe /></I18nProvider>)
-    expect(screen.getByTestId('plain').textContent).toBe('新建对话')
+    expect(screen.getByTestId('plain').textContent).toBe('展开侧栏')
     expect(screen.getByTestId('missing').textContent).toBe('词典里没有的句子')
-    expect(screen.getByTestId('params').textContent).toBe('42 步骤')
+    expect(screen.getByTestId('params').textContent).toBe('42 节点')
     expect(screen.getByTestId('locale').textContent).toBe('zh-CN')
   })
 
@@ -42,11 +42,11 @@ describe('useI18n / I18nProvider', () => {
       screen.getByText('switch').click()
     })
     expect(screen.getByTestId('locale').textContent).toBe('en')
-    expect(screen.getByTestId('plain').textContent).toBe(en['新建对话'])
+    expect(screen.getByTestId('plain').textContent).toBe(en['展开侧栏'])
     // 缺项回退 key（中文），不出现 key 泄漏占位符
     expect(screen.getByTestId('missing').textContent).toBe('词典里没有的句子')
     // 参数插值在英文词条下同样生效
-    expect(screen.getByTestId('params').textContent).toBe('42 steps')
+    expect(screen.getByTestId('params').textContent).toBe('42 nodes')
     // 偏好持久化 + <html lang> 同步
     expect(window.localStorage.getItem(LOCALE_STORAGE_KEY)).toBe('en')
     expect(document.documentElement.lang).toBe('en')
@@ -57,7 +57,7 @@ describe('useI18n / I18nProvider', () => {
     render(<I18nProvider><Probe /></I18nProvider>)
     // 首帧仍 zh（SSR 一致），effect 后切 en
     expect(screen.getByTestId('locale').textContent).toBe('en')
-    expect(screen.getByTestId('plain').textContent).toBe(en['新建对话'])
+    expect(screen.getByTestId('plain').textContent).toBe(en['展开侧栏'])
   })
 })
 

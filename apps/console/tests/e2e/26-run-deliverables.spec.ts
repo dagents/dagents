@@ -49,7 +49,7 @@ test.describe('渐进产物（R6 deliverables）', () => {
     return data?.deliverables ?? null
   }
 
-  test('DL-01: 5 节点链第 4 节点失败 → 投影 3 项产出 + runs.output 仍 NULL（AC-R6-1）', async ({
+  test('DL-01: 5 节点链第 4 节点失败 → 投影 2 项产出 + runs.output 仍 NULL（AC-R6-1）', async ({
     request,
   }) => {
     // a/b 直答产出可辨；c 命中空产出规则 → 节点诚实失败（WF-10 契约）
@@ -93,9 +93,10 @@ test.describe('渐进产物（R6 deliverables）', () => {
       )
       .toBe('failed')
 
-    // ★ 投影清单：start/a/b 恰 3 项，条目含节点名 + tokens + output
+    // ★ 投影清单：a/b 恰 2 项，条目含节点名 + tokens + output
+    // （2026-12-28：start 不入清单——它的产出只是运行输入的透传）
     const deliverables = (await fetchDeliverables(request, runId)) ?? []
-    expect(deliverables.map((d) => d.nodeId).sort()).toEqual(['a', 'b', 'start'])
+    expect(deliverables.map((d) => d.nodeId).sort()).toEqual(['a', 'b'])
     const a = deliverables.find((d) => d.nodeId === 'a')!
     expect(a.nodeLabel).toBeTruthy()
     expect(a.status).toBe('done')
@@ -169,12 +170,14 @@ test.describe('渐进产物（R6 deliverables）', () => {
     const runId = ((await run.json()) as { data: { runId: string } }).data.runId
     ctx.runIds.push(runId)
 
-    // 等 a 的产出进清单（start+a）再取消 —— 取消前已有可抢救产物
+    // 等 a 的产出进清单（start 不入清单，所以恰 1 项）再取消 —— 取消前已有可抢救产物
     await expect
-      .poll(async () => ((await fetchDeliverables(request, runId)) ?? []).length, {
-        timeout: 20_000,
-      })
-      .toBeGreaterThanOrEqual(2)
+      .poll(
+        async () =>
+          ((await fetchDeliverables(request, runId)) ?? []).map((d) => d.nodeId).join(','),
+        { timeout: 20_000 },
+      )
+      .toBe('a')
 
     const cancel = await request.post(`/api/workflows/runs/${runId}/cancel`)
     expect(cancel.status()).toBe(200)

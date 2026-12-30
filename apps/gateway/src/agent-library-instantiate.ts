@@ -78,7 +78,7 @@ export async function insertLibraryAgent(
                          library_meta)
      VALUES ($1, $2, $3, $4, $5::jsonb, $6, '[]'::jsonb,
              'workspace', 1, $7, '', $8,
-             'idle', 'offline', '[]'::jsonb, $9, '', '',
+             'idle', 'online', '[]'::jsonb, $9, '', '',
              $10::jsonb)`,
     [
       agentId,

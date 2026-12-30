@@ -1,12 +1,11 @@
 import { describe, it, expect } from 'vitest'
 import { DagExecutor } from '../engine/executor.js'
 import { NodeRegistry } from '../engine/node-registry.js'
-import { SseStreamer } from '../engine/sse-streamer.js'
 import { allNodes } from '../nodes/index.js'
 import type { FlowData } from '../types/flow.js'
 
 describe('integration: linear DAG with mixed nodes', () => {
-  it('runs CustomFunction → DirectReply and streams the result', async () => {
+  it('runs CustomFunction → DirectReply', async () => {
     const registry = new NodeRegistry()
     registry.registerMany(allNodes())
 
@@ -31,27 +30,16 @@ describe('integration: linear DAG with mixed nodes', () => {
       edges: [{ id: 'e1', source: 'cf1', target: 'dr1' }],
     }
 
-    const streamer = new SseStreamer('chat-1')
     const executor = new DagExecutor(registry)
     const result = await executor.execute(flow, 'start input', {
       chatId: 'chat-1',
       runId: 'run-1',
       state: {},
       isLastNode: true,
-      sseStreamer: streamer,
     })
 
     expect(result.status).toBe('success')
     expect(result.executedNodes).toHaveLength(2)
-    // The DirectReply should have streamed its message
-    const events = streamer.drain()
-    // Note: in Plan A, variable resolution in node inputs is NOT automatic —
-    // the executor passes the upstream node's output directly. The
-    // directReplyMessage still contains the literal {{...}} because Plan A
-    // doesn't resolve variables in nodeData.inputs. This is a known limitation
-    // that Plan B addresses by adding input resolution to the executor.
-    // For now, just assert the execution completed successfully.
-    expect(events.length).toBeGreaterThanOrEqual(0)
   })
 
   it('runs HTTP → CustomFunction → DirectReply chain', async () => {

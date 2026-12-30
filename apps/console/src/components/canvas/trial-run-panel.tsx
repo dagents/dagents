@@ -149,7 +149,7 @@ export function TrialRunPanel(props: TrialPanelProps): React.ReactElement {
         </div>
 
         <label className="trial-field">
-          <span>{t('运行输入（{{$start.input}}）')}</span>
+          <span>{t('运行输入')}</span>
           <textarea
             value={input}
             onChange={(e) => setInput(e.target.value)}

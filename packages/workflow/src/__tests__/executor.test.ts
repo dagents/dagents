@@ -1,7 +1,6 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { DagExecutor } from '../engine/executor.js'
 import { NodeRegistry } from '../engine/node-registry.js'
-import { SseStreamer } from '../engine/sse-streamer.js'
 import { allNodes } from '../nodes/index.js'
 import type { INode, INodeData, INodeOutput, IExecutionContext } from '../types/index.js'
 import type { FlowData } from '../types/flow.js'
@@ -187,41 +186,6 @@ describe('DagExecutor (linear)', () => {
     })
     expect(result.status).toBe('failed')
     expect(result.error).toMatch(/cycle/i)
-  })
-
-  it('uses SSE streamer for last node', async () => {
-    const streamingNode: INode = {
-      label: 'Stream',
-      name: 'streamNode',
-      version: 1,
-      type: 'Stream',
-      category: 'Test',
-      color: '#000',
-      inputs: [],
-      async run(nodeData: INodeData, _input: unknown, options: IExecutionContext): Promise<INodeOutput> {
-        if (options.sseStreamer && options.isLastNode) {
-          options.sseStreamer.streamTokenEvent(options.chatId, 'streamed token')
-        }
-        return { id: nodeData.id, name: 'streamNode', input: {}, output: { content: 'done' } }
-      },
-    }
-    registry.register(streamingNode)
-    const flow: FlowData = {
-      nodes: [{ id: 'n1', data: { name: 'streamNode' } }],
-      edges: [],
-    }
-    const streamer = new SseStreamer('c1')
-    const executor = new DagExecutor(registry)
-    await executor.execute(flow, 'input', {
-      chatId: 'c1',
-      runId: 'r1',
-      state: {},
-      isLastNode: true,
-      sseStreamer: streamer,
-    })
-    const events = streamer.drain()
-    expect(events).toHaveLength(1)
-    expect(events[0]).toEqual({ event: 'token', data: 'streamed token' })
   })
 })
 

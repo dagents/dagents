@@ -1,6 +1,6 @@
 {
   "name": "代码审查链：审查 → 修复清单 → 放行结论",
-  "description": "对输入的代码/变更做三段式审查：静态审查（可指定{{关注点}}，如安全/性能）→ 产出按严重度排序的修复清单 → 给出放行结论。纯 LLM 节点零依赖，无人格库、无 Provider 也能跑（CLI 兜底）。",
+  "description": "把代码或变更交给它做三段式审查：先整体审查（可以指定关注点，比如安全或性能），再给出按严重程度排序的修复清单，最后给出能否放行的结论。",
   "icon": "🔍",
   "category": "dev",
   "flowData": {
@@ -14,7 +14,9 @@
         },
         "data": {
           "name": "startAgentflow",
-          "label": "Start"
+          "label": "任务输入",
+          "inputHint": "贴上要审查的代码或变更说明；可注明关注点（如安全、性能）",
+          "inputExample": "审查这段用户登录接口代码，重点关注 SQL 注入与密码存储方式：（在此粘贴代码）"
         }
       },
       {
@@ -26,6 +28,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "静态审查",
           "model": "",
           "systemPrompt": "你是资深代码审查者。审查上游输入的代码或变更，重点关注{{关注点}}（未指定则覆盖正确性、安全性、性能、可维护性）。逐条列出发现的问题，标注位置与严重度。最多 5 条，每条不超过两行。"
@@ -40,6 +43,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "修复清单",
           "model": "",
           "systemPrompt": "根据上游审查发现，产出按严重度（阻断/高/中/低）排序的修复清单。最多 5 条，每条一行：问题 → 修法。不要展开验证步骤。"
@@ -54,6 +58,7 @@
         },
         "data": {
           "name": "llmAgentflow",
+          "thinkingLevel": "medium",
           "label": "放行结论",
           "model": "",
           "systemPrompt": "综合上游修复清单，给出放行结论：能否合并/发布、必须先修哪些。总共不超过 5 行，结论明确不含糊。"

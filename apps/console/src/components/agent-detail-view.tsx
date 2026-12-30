@@ -1,247 +1,168 @@
 'use client'
 
 /**
- * AgentDetailView — agent-detail 左右分栏 + 4 tabs (v0.3-M4.1, audit §3).
+ * AgentDetailView — agent-detail 左右分栏 + 2 tabs.
  *
- * Ports design/agent-detail.html (354 lines) to React. The design read its
- * data from a static `window.OD_AGENTS` fixture keyed by `?id=`; the console
- * binds to the live agents catalogue (`fetchAgentDetail` +
- * `fetchAgentLogs`, the same endpoints the M5a.2 drawer used). The page model
- * is derived purely in `lib/agent-detail.ts:derivePageModel`.
+ * Ports design/agent-detail.html to React. The design read its data from a
+ * static `window.OD_AGENTS` fixture keyed by `?id=`; the console binds to the
+ * live agent payload (`fetchAgentDetail` — since 2026-11 the detail payload is
+ * the same shape as a list row). The page model is derived purely in
+ * `lib/agent-detail.ts:derivePageModel`.
  *
- * ## Layout (design agent-detail.html:117-139)
+ * ## Layout
  *
  * `.detail-layout` = CSS grid `320px minmax(0,1fr)`. Left `.inspector` (sticky;
- *  ≤1024px collapses to a stacked single column): identity head (kind-colored
- *  avatar + name + summary + live-presence availability pill), 属性 prop-rows
- *  (Agent ID / 类型 / 模型 / 运行时 / 并发 / 可见性 / 负责人 / 创建于), Skills
- *  chip rail, 当前任务 (run id + progress bar + elapsed + %). Right `.overview`
- *  = `role="tablist"` 4 tabs — Activity (default) / Instructions / Skills /
- *  Logs — with `.tab-body` swapping on click + keyboard ArrowLeft/Right/Home/
- *  End (design agent-detail.html:327-337), `aria-selected`/`tabindex` roving.
+ * ≤1024px collapses to a stacked single column): identity head (kind-tinted
+ * avatar + name + summary + presence pill), 属性 prop-rows (Agent ID / 类型 /
+ * 模型 / 运行时 / 可见性 / 创建于), Skills chip rail.
+ * Right `.overview` = `role="tablist"` 2 tabs — Instructions (default) /
+ * Skills — with `.tab-body` swapping on click + keyboard
+ * ArrowLeft/Right/Home/End (design agent-detail.html:327-337),
+ * `aria-selected`/`tabindex` roving.
  *
- * ## Backend-contract honesty
+ * ## 2026-11：随 daemon 派遣模型 / 浏览器终端移除的部分
  *
- * docs/v0.3-fidelity-audit.md §后端契约 1 lists `model` / `owner` /
- * `concurrency` / `instructions` / `progress` / `activity` as missing from
- * the dispatch `GET /agents/:id` payload (pinned to M9). The view derives
- * what it can from the real payload and renders honest `—` /
- * `（未设置提示词）` fallbacks for the rest (see `derivePageModel`) rather than
- * fabricating the design's sample values. The layout + tabs + sparkline render
- * against the real payload today; swapping the M9 fields in later only changes
- * the fallbacks.
+ * 「当前任务」（run / 进度 / 已用时）、「日志」tab 与「最近活动」日志流、
+ * 「交互式会话」入口（浏览器 PTY 终端）、`agent-updated` WS 监听与断线轮询
+ * —— 这些全部依赖 daemon 心跳 / 派遣任务 / 终端会话，数据源已删除。详情页
+ * 现在是一次快照：挂载拉取一次，不猜不补。
+ *
+ * ## 2026-11-30：随生命周期状态 / 活动模型移除的部分
+ *
+ * 「活动」tab（30 天总运行 / 成功率 / 失败次数 + 逐日趋势线）与 属性 里的
+ * 状态 / 并发 / 负责人 三行 —— 读自网关从不更新的 `agents.status` /
+ * `activity`（恒为 idle / 空），渲染出来的永远是零值占位。「指令」接任
+ * 默认 tab。
+ *
+ * ## 存量旧 kind
+ *
+ * `agents.kind` 是自由文本，旧适配器 kind 的行不迁移。这类行渲染中性的
+ * 「不支持的类型」chip（title 保留原始 kind 名），不崩溃、不改写成别的类型。
  *
  * ## Testing seam
  *
- * The component takes an optional `nowMs` (default `Date.now()`) so the
- * 30-bucket activity derivation is deterministic under test. The fetch
- * behavior mirrors `AgentDrawer`'s: mount → Promise.all(detail, logs),
- * best-effort `cancelled` guard, loading skeleton, error card, not-found.
+ * The fetch behavior: mount → fetch detail, best-effort `cancelled` guard,
+ * loading skeleton, error card (retry re-runs the load), not-found.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
-  type AgentLogLine,
+  UNSUPPORTED_KIND,
   fetchAgentDetail,
-  fetchAgentLogs,
-  type AgentDetail,
+  fetchAgentReferences,
+  kindLabel,
+  referencesFromDeleteResponse,
+  type AgentFlowReference,
+  type CatalogAgent,
 } from '@/lib/agents-catalog'
 import {
   derivePageModel,
   availabilityClass,
   availabilityLabel,
-  availabilityToDaemonStatus,
-  sumBuckets,
   type AgentDetailPageModel,
 } from '@/lib/agent-detail'
-import { AgentActivitySparkline } from '@/components/agent-activity-sparkline'
-import { useWsFrame } from '@/lib/ws-client'
-import { kindLabel, AGENT_STATUS_LABEL } from '@/lib/agents-catalog'
 import { fetchSkills, type SkillSummary } from '@/lib/skills'
 import { Icon } from '@/components/icon'
 import { useToast } from '@/components/toast'
 import { useI18n } from '@/i18n'
-import { formatDateTime, formatClockSeconds } from '@/lib/format'
+import { formatDateTime } from '@/lib/format'
 import '@/styles/agents.css' // shared agents-domain primitives (.kind-badge)
 import '@/styles/agent-detail.css'
 
-/** Log timestamps come from the gateway as ISO strings — render in the
- *  user's LOCAL timezone (never slice the raw ISO: that shows UTC). */
-function logTime(ts: string): string {
-  const d = new Date(ts)
-  return Number.isNaN(d.getTime()) ? ts : formatClockSeconds(ts)
-}
-
-type TabKey = 'activity' | 'instructions' | 'skills' | 'logs'
+type TabKey = 'instructions' | 'skills'
 
 const TABS: readonly { key: TabKey; label: string }[] = [
-  { key: 'activity', label: '活动' },
   { key: 'instructions', label: '指令' },
   { key: 'skills', label: 'Skills' },
-  { key: 'logs', label: '日志' },
 ]
 
 export interface AgentDetailViewProps {
   /** Route param `id`. */
   id: string
-  /** Override `Date.now()` for the 30-bucket derivation — tests pass a fixed
-   *  timestamp so activity buckets are deterministic. */
-  nowMs?: number
 }
 
-/** Poll the detail endpoint while the WS hub is unreachable, so the view still
- *  refreshes availability/status without a live socket (architecture §6.8:
- *  "WS 断线回退轮询 fetch"). 0 = polling disabled. */
-const POLL_INTERVAL_MS = 5_000
-
-export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.ReactElement {
+export function AgentDetailView({ id }: AgentDetailViewProps): React.ReactElement {
   const { t } = useI18n()
   const toast = useToast()
-  const [detail, setDetail] = useState<AgentDetail | null>(null)
-  const [logs, setLogs] = useState<AgentLogLine[]>([])
-  const [logsError, setLogsError] = useState<string | null>(null)
+  const [agent, setAgent] = useState<CatalogAgent | null>(null)
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [activeTab, setActiveTab] = useState<TabKey>('activity')
+  const [activeTab, setActiveTab] = useState<TabKey>('instructions')
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   // In-flight guards for the destructive actions (no double-PATCH/DELETE,
   // and failures surface instead of silently keeping the user on the page).
   const [archiving, setArchiving] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  /** 删除预检：还在引用这个 Agent 的工作流（null = 未知 / 还没读到；读不到不拦，DELETE 自己会 409）。 */
+  const [deleteRefs, setDeleteRefs] = useState<AgentFlowReference[] | null>(null)
+  /** 「使用它的流程」（2026-12-31 产品经理走查第 2 轮 P2-2）：同一个引用扫描，在详情页常驻——
+   *  此前只有点「删除」才看得见它被谁用着，页面也没有任何「下一步」。null = 还没读到。 */
+  const [usageRefs, setUsageRefs] = useState<AgentFlowReference[] | null>(null)
+  useEffect(() => {
+    if (!showDeleteConfirm) return
+    let cancelled = false
+    setDeleteRefs(null)
+    fetchAgentReferences(id)
+      .then((refs) => {
+        if (!cancelled) setDeleteRefs(refs)
+      })
+      .catch(() => {
+        if (!cancelled) setDeleteRefs(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [showDeleteConfirm, id])
   // Retry tick for the page-level error card — bumps re-run the load effect.
   const [reloadTick, setReloadTick] = useState(0)
   const router = useRouter()
 
   useEffect(() => {
     let cancelled = false
+    setUsageRefs(null)
+    fetchAgentReferences(id)
+      .then((refs) => {
+        if (!cancelled) setUsageRefs(refs)
+      })
+      .catch(() => {
+        if (!cancelled) setUsageRefs(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [id, reloadTick])
+
+  useEffect(() => {
+    let cancelled = false
     setLoading(true)
     setError(null)
-    setLogsError(null)
     setNotFound(false)
-    setDetail(null)
-    setLogs([])
-    // Fetch detail and logs independently so a logs 502/500 does NOT block
-    // the inspector + tabs from rendering. Detail failure still escalates
-    // to the page-level error card (it's the agent's identity); logs
-    // failure is contained to the Logs tab as a retryable inline error.
-    const detailP = fetchAgentDetail(id)
-      .then((d) => {
-        if (cancelled) return
-        setDetail(d)
+    setAgent(null)
+    fetchAgentDetail(id)
+      .then((a) => {
+        if (!cancelled) setAgent(a)
       })
       .catch((err: unknown) => {
         if (cancelled) return
         const msg = err instanceof Error ? err.message : String(err)
         if (/\(404\)/.test(msg)) setNotFound(true)
         else setError(msg)
-        setDetail(null)
       })
-    const logsP = fetchAgentLogs(id)
-      .then((l) => {
-        if (cancelled) return
-        setLogs(l)
-        setLogsError(null)
+      .finally(() => {
+        if (!cancelled) setLoading(false)
       })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        // Logs are auxiliary — surface the error only inside the Logs tab.
-        setLogs([])
-        setLogsError(err instanceof Error ? err.message : String(err))
-      })
-    void Promise.all([detailP, logsP]).finally(() => {
-      if (!cancelled) setLoading(false)
-    })
     return () => {
       cancelled = true
     }
   }, [id, reloadTick])
 
-  // WS live status: a matching `agent-updated` frame patches the in-memory
-  // detail's daemon status (availability) + lifecycle status without a refetch
-  // (architecture §6.8). `setDetail` is functional so the closure is stable.
-  // We overwrite BOTH daemonStatus and the top-level availability —
-  // derivePageModel prefers a stale REST `availability` over the derived
-  // daemon value, so patching only daemonStatus left inline agents frozen at
-  // their first-fetch availability forever.
-  const wsId = id
-  useWsFrame((frame) => {
-    if (frame.type !== 'agent-updated') return
-    if (frame.agentId !== wsId) return
-    setDetail((prev) => {
-      if (!prev) return prev
-      return {
-        ...prev,
-        availability: frame.availability,
-        agent: {
-          ...prev.agent,
-          // presence → daemon_status so derivePageModel's deriveAvailability
-          // re-derives consistently with the initial REST fetch.
-          daemonStatus: availabilityToDaemonStatus(frame.availability),
-          status: frame.status,
-        },
-      }
-    })
-  })
-
-  // WS-down fallback: poll the detail endpoint on an interval while the socket
-  // is not connected. The interval re-fetches detail + logs and merges; a 404
-  // flips to the not-found card (an agent archived mid-view should not stay
-  // showing stale online status). Cleared when the socket (re)connects or on
-  // unmount / id change.
-  // No-arg call reads { connected } only — a no-op listener would needlessly
-  // subscribe to every frame and bump the socket's refcount.
-  const { connected } = useWsFrame()
-  useEffect(() => {
-    if (connected) return // live socket owns the refresh
-    if (notFound) return // nothing to poll once the agent is gone
-    let cancelled = false
-    const tick = (): void => {
-      // Same independent-fetch pattern as the initial load: a logs failure
-      // on re-poll must not nuke a known-good detail.
-      const detailP = fetchAgentDetail(id)
-        .then((d) => {
-          if (cancelled) return
-          setDetail(d)
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return
-          const msg = err instanceof Error ? err.message : String(err)
-          if (/\(404\)/.test(msg)) {
-            setNotFound(true)
-            setDetail(null)
-            setLogs([])
-          }
-          // transient errors: leave the last known detail in place.
-        })
-      const logsP = fetchAgentLogs(id)
-        .then((l) => {
-          if (cancelled) return
-          setLogs(l)
-          setLogsError(null)
-        })
-        .catch((err: unknown) => {
-          if (cancelled) return
-          // Don't escalate — keep the stale logs visible; just mark the
-          // Logs tab as needing a manual retry.
-          setLogsError(err instanceof Error ? err.message : String(err))
-        })
-      void Promise.all([detailP, logsP])
-    }
-    // TODO(轮询收敛,2026-09-17): 本轮未迁移 —— 可换 @/lib/use-polling 单点实现（fetcher 返回是否继续 + restartKey）。
-    const handle = setInterval(tick, POLL_INTERVAL_MS)
-    return () => {
-      cancelled = true
-      clearInterval(handle)
-    }
-  }, [connected, id, notFound])
-
-  const model = useMemo<AgentDetailPageModel | null>(() => {
-    if (!detail) return null
-    return derivePageModel(detail, logs, nowMs ?? Date.now())
-  }, [detail, logs, nowMs])
+  const model = useMemo<AgentDetailPageModel | null>(
+    () => (agent ? derivePageModel(agent) : null),
+    [agent],
+  )
 
   return (
     <div className="page agents-detail-page">
@@ -275,6 +196,7 @@ export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.Reac
           <>
             <Inspector
               model={model}
+              references={usageRefs}
               archiving={archiving}
               onEdit={() => { router.push(`/agents/${encodeURIComponent(id)}/edit`) }}
               onArchive={async () => {
@@ -303,21 +225,9 @@ export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.Reac
               model={model}
               activeTab={activeTab}
               onSelectTab={setActiveTab}
-              logsError={logsError}
               agentId={id}
               onSkillsSaved={(skills) => {
-                setDetail((prev) => {
-                  if (!prev) return prev
-                  return { ...prev, agent: { ...prev.agent, skills } }
-                })
-              }}
-              onRetryLogs={() => {
-                setLogsError(null)
-                void fetchAgentLogs(id)
-                  .then((l) => setLogs(l))
-                  .catch((err: unknown) => {
-                    setLogsError(err instanceof Error ? err.message : String(err))
-                  })
+                setAgent((prev) => (prev ? { ...prev, skills } : prev))
               }}
             />
             {showDeleteConfirm && (
@@ -340,6 +250,32 @@ export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.Reac
                   <div className="agent-delete-desc">
                     {t('确定要删除「{name}」吗？此操作不可撤销。', { name: model.name })}
                   </div>
+                  {deleteRefs && deleteRefs.length > 0 && (
+                    <div className="agent-delete-refs" data-testid="agent-delete-refs">
+                      <div>
+                        {t('删不了：这个 Agent 正被 {n} 个工作流引用。先在这些工作流里换人或解绑，再回来删除。',
+                          { n: deleteRefs.length })}
+                      </div>
+                      <ul>
+                        {deleteRefs.map((r) => (
+                          <li key={r.flowId}>
+                            <Link
+                              href={`/workflows/${encodeURIComponent(r.flowId)}/canvas`}
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {r.flowName}
+                            </Link>
+                            <span className="agent-delete-ref-nodes muted">
+                              {' · '}
+                              {t('节点：{nodes}', {
+                                nodes: (r.nodeLabels?.length ? r.nodeLabels : r.nodeIds).join('、'),
+                              })}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                   <div className="agent-delete-actions">
                     <button
                       type="button"
@@ -360,14 +296,29 @@ export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.Reac
                     <button
                       type="button"
                       className="btn btn-danger btn-sm"
-                      disabled={deleting}
+                      disabled={deleting || (deleteRefs?.length ?? 0) > 0}
+                      title={
+                        (deleteRefs?.length ?? 0) > 0
+                          ? t('先到引用它的工作流里换人或解绑')
+                          : undefined
+                      }
                       onClick={async () => {
                         if (deleting) return
                         setDeleting(true)
+                        // 409 带明细时对话框留在原地（新读到的引用下帧才渲染出来，不能靠 state 判断）
+                        let keepOpen = false
                         try {
                           const resp = await fetch(`/api/agents/${encodeURIComponent(id)}`, { method: 'DELETE' })
                           if (resp.ok) {
                             router.push('/agents')
+                            return
+                          }
+                          // 409：预检之后又有工作流引用了它 —— 把明细摆进对话框，不关、不只吐一句状态码
+                          const body = await resp.json().catch(() => null)
+                          const refs = resp.status === 409 ? referencesFromDeleteResponse(body) : null
+                          if (refs && refs.length > 0) {
+                            setDeleteRefs(refs)
+                            keepOpen = true
                             return
                           }
                           toast.error(t('删除失败（HTTP {status}）', { status: resp.status }))
@@ -375,7 +326,7 @@ export function AgentDetailView({ id, nowMs }: AgentDetailViewProps): React.Reac
                           toast.error(err instanceof Error ? err.message : String(err))
                         } finally {
                           setDeleting(false)
-                          setShowDeleteConfirm(false)
+                          if (!keepOpen) setShowDeleteConfirm(false)
                         }
                       }}
                     >
@@ -442,14 +393,28 @@ function NotFound({ id }: { id: string }): React.ReactElement {
 
 interface InspectorProps {
   model: AgentDetailPageModel
+  /** 还在引用这个 Agent 的工作流（null = 还没读到 / 读不到）。 */
+  references?: AgentFlowReference[] | null
   archiving?: boolean
   onEdit?: () => void
   onArchive?: () => void
   onDelete?: () => void
 }
 
-function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorProps): React.ReactElement {
+function Inspector({
+  model,
+  references = null,
+  archiving,
+  onEdit,
+  onArchive,
+  onDelete,
+}: InspectorProps): React.ReactElement {
   const { t } = useI18n()
+  const kindUnsupported = model.kind === UNSUPPORTED_KIND
+  // 类型行：不支持的类型带原始 kind 名（title 之外再明文一次 —— 触屏没有 hover）
+  const kindText = kindUnsupported
+    ? `${t(kindLabel(model.kind))} · ${model.rawKind}`
+    : t(kindLabel(model.kind))
   return (
     <aside className="inspector" id="inspector" data-od-id="inspector">
       {/* identity card (PX-AD01): warm surface, name md/600 + kind ghost
@@ -461,7 +426,10 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
         <div className="ins-head-info">
           <div className="ins-name-row">
             <div className="ins-name">{model.name}</div>
-            <span className="kind-badge">{t(kindLabel(model.kind))}</span>
+            {/* 存量旧 kind：中性 chip + title 保留原始 kind 名（不改写、不崩溃） */}
+            <span className="kind-badge" title={kindUnsupported ? model.rawKind : undefined}>
+              {t(kindLabel(model.kind))}
+            </span>
           </div>
           <div className="ins-desc">{model.summary}</div>
           <div className="ins-presence">
@@ -476,13 +444,6 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
           收进右端、hover danger（确认弹窗在下方）。 */}
       {(onEdit || onArchive || onDelete) && (
         <div className="ins-actions">
-          {/* P4 交互式 agent 会话（2026-09-19）：终端承载 agent —— 人格 CLI
-              托管在 PTY 里，人在环路亲手驱动。经 ?agent= 深链直达终端页；
-              不支持的 runtime 会在终端里收到网关的诚实引导。 */}
-          <Link href={`/terminal?agent=${model.id}`} className="btn btn-ghost btn-sm">
-            <Icon name="terminal" className="ic-12" />
-            <span>{t('交互式会话')}</span>
-          </Link>
           {onEdit && (
             <button type="button" className="btn btn-secondary btn-sm" onClick={onEdit}>
               <Icon name="pencil" className="ic-12" />
@@ -506,14 +467,9 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
       <div>
         <div className="ins-section-label">{t('属性')}</div>
         <PropRow label="Agent ID" mono value={model.id} />
-        <PropRow label={t('类型')} value={t(kindLabel(model.kind))} pick />
+        <PropRow label={t('类型')} value={kindText} pick />
         <PropRow label={t('模型')} value={model.model} pick />
         <PropRow label={t('运行时')} mono value={model.runtime} />
-        {/* Lifecycle status — same concept the list badges on every card;
-         * the detail page previously only showed availability, hiding
-         * running/failed state entirely. */}
-        <PropRow label={t('状态')} value={t(AGENT_STATUS_LABEL[model.status] ?? model.status)} />
-        <PropRow label={t('并发')} value={model.concurrency} />
         <PropRow
           label={t('可见性')}
           value={
@@ -522,9 +478,46 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
             : t('工作区')
           }
         />
-        <PropRow label={t('负责人')} value={model.owner} />
         <PropRow label={t('创建于')} mono value={formatDateTime(model.createdAt)} />
       </div>
+      {/* 使用它的流程（2026-12-31 产品经理走查第 2 轮 P2-2）：引用只在删除确认框里才出现，
+          不点删除就永远看不见；页面也没有「去用它」。读不到就整节不渲染（不说「没有」）。 */}
+      {references ? (
+        <div className="ins-refs" data-testid="agent-usage-refs">
+          <div className="ins-section-label">{t('使用它的流程')}</div>
+          {references.length === 0 ? (
+            <>
+              <div className="muted t-xs">{t('还没有流程用它')}</div>
+              <Link className="btn btn-secondary btn-sm ins-refs-cta" href="/">
+                {t('去新建一个工作流')}
+              </Link>
+              <div className="muted t-xs ins-refs-hint">
+                {t('在画布加一个 Agent 节点就能选它')}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="muted t-xs">
+                {t('{n} 个流程在用', { n: references.length })}
+              </div>
+              <ul className="ins-refs-list">
+                {references.map((r) => (
+                  <li key={r.flowId}>
+                    <Link href={`/workflows/${encodeURIComponent(r.flowId)}/canvas`}>
+                      {r.flowName}
+                    </Link>
+                    <span className="muted ins-refs-nodes">
+                      {t('节点：{nodes}', {
+                        nodes: (r.nodeLabels?.length ? r.nodeLabels : r.nodeIds).join('、'),
+                      })}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      ) : null}
       <div>
         <div className="ins-section-label">Skills</div>
         <div className="skill-chips">
@@ -541,25 +534,6 @@ function Inspector({ model, archiving, onEdit, onArchive, onDelete }: InspectorP
           )}
         </div>
       </div>
-      <div>
-        <div className="ins-section-label">{t('当前任务')}</div>
-        <PropRow mono value={model.currentRun ?? t('无活跃 Run')} fullWidth />
-        {model.currentRun ? (
-          <>
-            <div className="bar mb-2">
-              <span style={{ width: `${model.progress}%` }} />
-            </div>
-            <div className="row-between">
-              <span className="meta t-2xs">
-                {t('已用 {elapsed}', { elapsed: model.elapsed })}
-              </span>
-              <span className="mono t-2xs detail-progress-num">
-                {model.progress}%
-              </span>
-            </div>
-          </>
-        ) : null}
-      </div>
     </aside>
   )
 }
@@ -569,15 +543,11 @@ interface PropRowProps {
   value: string
   mono?: boolean
   pick?: boolean
-  fullWidth?: boolean
 }
 
-function PropRow({ label, value, mono, pick, fullWidth }: PropRowProps): React.ReactElement {
+function PropRow({ label, value, mono, pick }: PropRowProps): React.ReactElement {
   return (
-    <div
-      className="prop-row"
-      style={fullWidth ? { gridTemplateColumns: '1fr' } : undefined}
-    >
+    <div className="prop-row">
       {label ? <div className="lbl">{label}</div> : null}
       <div className={`val${mono ? ' mono' : ''}`}>
         {pick ? <span className="pick">{value}</span> : value}
@@ -590,8 +560,6 @@ interface OverviewProps {
   model: AgentDetailPageModel
   activeTab: TabKey
   onSelectTab: (tab: TabKey) => void
-  logsError?: string | null
-  onRetryLogs?: () => void
   agentId: string
   onSkillsSaved: (skills: string[]) => void
 }
@@ -600,8 +568,6 @@ function Overview({
   model,
   activeTab,
   onSelectTab,
-  logsError,
-  onRetryLogs,
   agentId,
   onSkillsSaved,
 }: OverviewProps): React.ReactElement {
@@ -634,13 +600,9 @@ function Overview({
         ))}
       </div>
       <div className="tab-body">
-        {activeTab === 'activity' ? <ActivityPanel model={model} /> : null}
         {activeTab === 'instructions' ? <InstructionsPanel model={model} /> : null}
         {activeTab === 'skills' ? (
           <SkillsPanel model={model} agentId={agentId} onSkillsSaved={onSkillsSaved} />
-        ) : null}
-        {activeTab === 'logs' ? (
-          <LogsPanel model={model} error={logsError} onRetry={onRetryLogs} />
         ) : null}
       </div>
     </section>
@@ -666,56 +628,6 @@ function onTabKeyDown(
   e.preventDefault()
   onSelectTab(TABS[nextIdx]!.key)
   refs.current[nextIdx]?.focus()
-}
-
-function ActivityPanel({ model }: { model: AgentDetailPageModel }): React.ReactElement {
-  const { t } = useI18n()
-  const { total, fail, successRate } = sumBuckets(model.activity)
-  return (
-    <>
-      <div className="act-kpi-row">
-        <div className="act-kpi">
-          <div className="v">{total}</div>
-          <div className="l">{t('30 天总运行')}</div>
-        </div>
-        <div className="act-kpi">
-          <div className="v detail-v-accent">
-            {successRate}
-            {successRate === '—' ? '' : '%'}
-          </div>
-          <div className="l">{t('成功率')}</div>
-        </div>
-        <div className="act-kpi">
-          <div className="v detail-v-danger">
-            {fail}
-          </div>
-          <div className="l">{t('失败次数')}</div>
-        </div>
-      </div>
-      <div className="ins-section-label">{t('运行趋势（30 天）')}</div>
-      <AgentActivitySparkline buckets={model.activity} />
-      <div className="act-recent">
-        <div className="ins-section-label">{t('最近活动')}</div>
-        {model.logs.length > 0 ? (
-          [...model.logs].reverse().map((l, i) => (
-            <div className="act-recent-item" key={`${l.ts}-${i}`}>
-              <span className="mono meta t-2xs detail-log-code">
-                {logTime(l.ts)}
-              </span>
-              <span className={`log-lvl ${l.level} detail-log-lvl`}>
-                {l.level.toUpperCase()}
-              </span>
-              <span className="detail-log-msg">{l.msg}</span>
-            </div>
-          ))
-        ) : (
-          <div className="muted t-xs detail-log-empty">
-            {t('暂无活动')}
-          </div>
-        )}
-      </div>
-    </>
-  )
 }
 
 function InstructionsPanel({ model }: { model: AgentDetailPageModel }): React.ReactElement {
@@ -902,71 +814,6 @@ function SkillsPanel({
           })}
         </div>
       )}
-    </>
-  )
-}
-
-function LogsPanel({
-  model,
-  error,
-  onRetry,
-}: {
-  model: AgentDetailPageModel
-  error?: string | null
-  onRetry?: () => void
-}): React.ReactElement {
-  const { t } = useI18n()
-  return (
-    <>
-      <div className="ins-section-label">{t('最近日志')}</div>
-      {error ? (
-        <div
-          className="card-flat"
-          style={{
-            padding: 'var(--space-3)',
-            marginBottom: 'var(--space-3)',
-            color: 'var(--danger)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 'var(--space-3)',
-          }}
-          role="alert"
-        >
-          <span>{t('日志加载失败：{error}', { error })}</span>
-          {onRetry ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-compact"
-              onClick={onRetry}
-            >
-              {t('重试')}
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-      <div className="log">
-        {model.logs.length > 0 ? (
-          [...model.logs].reverse().map((l, i) => (
-            <div className="log-line" key={`${l.ts}-${i}`}>
-              <span className="log-ts">{logTime(l.ts)}</span>
-              <span className={`log-lvl ${l.level}`}>{l.level.toUpperCase()}</span>
-              <span className="log-msg">{l.msg}</span>
-            </div>
-          ))
-        ) : (
-          <div className="log-line">
-            <span className="log-msg muted">{error ? t('等待重试…') : t('暂无日志')}</span>
-          </div>
-        )}
-      </div>
-      <div className="ins-section-label mt-6">{t('区域与资源')}</div>
-      <div className="card-flat detail-pad">
-        <PropRow label={t('区域')} value={model.region} />
-        <PropRow label={t('所属 daemon')} mono value={model.daemon} />
-        <PropRow label={t('负载')} value={`${model.load}%`} />
-        <PropRow label={t('今日成本')} mono value={model.cost} />
-      </div>
     </>
   )
 }

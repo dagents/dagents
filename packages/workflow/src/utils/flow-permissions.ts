@@ -202,6 +202,15 @@ export interface AssertDomainOptions {
  * 重定向同款）。declared-but-violated 在任何策略下都拒绝；invalid 一律
  * deny-all；off 跳过本守卫（SSRF 仍生效）。
  */
+/** 「已声明」的括注：声明为空集（[] = fail-closed 全拒）时说人话，不摆一个空括号
+ *  （挑刺客户第 4 轮：「未在 … 声明（已声明：）」让人以为清单丢了）。 */
+export function describeDeclared(values: readonly string[], listLabel: string): string {
+  if (values.length === 0) {
+    return `——声明为空集（[] = 当前全部拒绝）；在节点配置「${listLabel}」里补充后重试`
+  }
+  return `（已声明：${values.join(', ')}）——在节点配置「${listLabel}」补充后重试`
+}
+
 export function assertAllowedHttpDomain(
   url: URL,
   perm: NodePermissionState,
@@ -219,8 +228,7 @@ export function assertAllowedHttpDomain(
     const host = url.hostname.toLowerCase()
     if (isDomainAllowed(host, perm.values)) return
     throw new NodeRejectedError(
-      `节点被拒绝：${what}：目标域名 ${host} 未在 allowedDomains 声明（已声明：${perm.values.join(', ')}）` +
-        `——在节点配置「域名清单」补充后重试`,
+      `节点被拒绝：${what}：目标域名 ${host} 未在 allowedDomains 声明${describeDeclared(perm.values, '域名清单')}`,
     )
   }
   // absent

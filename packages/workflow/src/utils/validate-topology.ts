@@ -15,10 +15,39 @@
 import { flowDataSchema } from './flow-data.js'
 import { allNodes } from '../nodes/index.js'
 import type { FlowData, FlowNode } from '../types/flow.js'
+import { matchTemplateVars } from './variables.js'
 // R4 权限声明规则（与 flow-permissions 互为循环引用，函数级调用安全）
 import { validatePermissionDeclarations } from './flow-permissions.js'
 
+/**
+ * 机器可读的错误类别（2026-11）。校验器的 error 档混着两类诊断：**执行必然
+ * 失败**的结构错误（环 / 悬空边 / 节点类型缺失或未知——引擎跑不起来或零
+ * span 失败）与**编辑约定**（空流程 / 缺 start / 多个 start——引擎其实容忍：
+ * 从入度 0 的源节点起跑，空流程确定性空跑）。保存面一视同仁标红；运行门
+ * 只拦前者（见 isExecutionFatalError），不推翻「空流程可空跑」的既有契约。
+ */
+export type TopologyErrorCode =
+  | 'invalid-flow-data'
+  | 'no-nodes'
+  | 'missing-node-type'
+  | 'unknown-node-type'
+  | 'no-start'
+  | 'multiple-start'
+  | 'dangling-edge'
+  | 'cycle'
+  /** repairable 档也带 code（2026-12-28）：控制台按 code 出人话译文，不再拼英文机器串。 */
+  | 'agent-unbound'
+  | 'unknown-template-root'
+
+/** warning 档的机器可读类别（缺省 = 来自其它校验器的诊断，原样显示）。 */
+export type TopologyWarningCode = 'unconnected-node'
+
 export interface TopologyError {
+  /**
+   * 错误类别。缺省 = 来自其它校验器的诊断（权限声明 R4、repairable 规则），
+   * 它们各有自己的运行门，不走拓扑运行门。
+   */
+  code?: TopologyErrorCode
   /** Offending node id, when the error is node-scoped. */
   node?: string
   /** Offending edge id, when the error is edge-scoped. */
@@ -32,12 +61,20 @@ export interface TopologyError {
   severity?: 'error' | 'repairable'
   /** 修复指引一句话（severity='repairable' 时必带）。 */
   repair?: string
+  /** 结构化定位（供编辑器按 code 出译文，不必反解 message）：
+   *  unknown-node-type 的类型名、multiple-start 的节点 id 清单、cycle 的环路、
+   *  unknown-template-root 的变量名清单。 */
+  type?: string
+  nodes?: string[]
+  path?: string[]
+  vars?: string[]
 }
 
 export interface TopologyWarning {
   /** Offending node id, when the warning is node-scoped. */
   node?: string
   message: string
+  code?: TopologyWarningCode
 }
 
 /**
@@ -118,7 +155,10 @@ function shapeErrors(
   const container = (raw ?? {}) as { nodes?: unknown; edges?: unknown }
   return issues.map((issue) => {
     const [scope, index] = issue.path
-    const error: TopologyError = { message: `invalid flow data: ${issue.message}` }
+    const error: TopologyError = {
+      code: 'invalid-flow-data',
+      message: `invalid flow data: ${issue.message}`,
+    }
     if ((scope === 'nodes' || scope === 'edges') && typeof index === 'number') {
       const list = scope === 'nodes' ? container.nodes : container.edges
       if (Array.isArray(list)) {
@@ -169,9 +209,7 @@ function detectCycle(nodes: FlowNode[], edges: FlowData['edges']): string[] | nu
   // 每个节点都有集内后继，游走必闭合且必为真环。
   let core = residualIds
   for (;;) {
-    const pruned = core.filter((id) =>
-      (adjacency.get(id) ?? []).some((n) => residual.has(n)),
-    )
+    const pruned = core.filter((id) => (adjacency.get(id) ?? []).some((n) => residual.has(n)))
     if (pruned.length === core.length) break
     core = pruned
     residual = new Set(core)
@@ -208,7 +246,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
 
   const errors: TopologyError[] = []
   if (flow.nodes.length === 0) {
-    errors.push({ message: 'flow has no nodes' })
+    errors.push({ code: 'no-nodes', message: 'flow has no nodes' })
     return { ok: false, errors, warnings }
   }
 
@@ -221,23 +259,40 @@ export function validateFlowTopology(data: unknown): TopologyResult {
       startIds.push(node.id)
     } else if (!type) {
       errors.push({
+        code: 'missing-node-type',
         node: node.id,
         message: `node "${node.id}" has no type (expected a registry name in data.name or type)`,
       })
     } else if (!knownNodeTypes().has(type)) {
-      errors.push({ node: node.id, message: `unknown node type "${type}"` })
+      errors.push({
+        code: 'unknown-node-type',
+        node: node.id,
+        type,
+        message: `unknown node type "${type}"`,
+      })
     }
   }
   if (startIds.length === 0) {
-    errors.push({ message: `flow has no ${START_TYPE} node — there is no entry point to execute from` })
+    errors.push({
+      code: 'no-start',
+      message: `flow has no ${START_TYPE} node — there is no entry point to execute from`,
+    })
   } else if (startIds.length > 1) {
-    errors.push({ message: `multiple ${START_TYPE} nodes: ${startIds.join(', ')}` })
+    errors.push({
+      code: 'multiple-start',
+      nodes: [...startIds],
+      message: `multiple ${START_TYPE} nodes: ${startIds.join(', ')}`,
+    })
   }
 
   for (const edge of flow.edges) {
     const missing = [edge.source, edge.target].filter((id) => !nodeIds.has(id))
     if (missing.length > 0) {
-      errors.push({ edge: edge.id, message: `edge references missing node(s): ${missing.join(', ')}` })
+      errors.push({
+        code: 'dangling-edge',
+        edge: edge.id,
+        message: `edge references missing node(s): ${missing.join(', ')}`,
+      })
     }
   }
 
@@ -255,6 +310,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
       if (connected.has(node.id)) continue
       if (resolveNodeType(node) === START_TYPE) continue
       warnings.push({
+        code: 'unconnected-node',
         node: node.id,
         message: `node "${node.id}" is not connected to any edge and will not execute`,
       })
@@ -270,6 +326,7 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     const agentId = resolveAgentId(node)
     if (typeof agentId !== 'string' || agentId.trim().length === 0) {
       errors.push({
+        code: 'agent-unbound',
         node: node.id,
         message: `platform agent node "${node.id}" has no agentId — it will fail when executed`,
         severity: 'repairable',
@@ -288,7 +345,9 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     const unknown = collectUnknownTemplateRoots(node, nodeIds)
     if (unknown.size > 0) {
       errors.push({
+        code: 'unknown-template-root',
         node: node.id,
+        vars: [...unknown],
         message:
           `node "${node.id}" references unknown template variable(s): ` +
           `${[...unknown].join(', ')} — they will stay as literal {{…}} text at run time`,
@@ -314,7 +373,9 @@ export function validateFlowTopology(data: unknown): TopologyResult {
   const cycle = detectCycle(flow.nodes, flow.edges)
   if (cycle) {
     errors.push({
+      code: 'cycle',
       node: cycle[0],
+      path: [...cycle],
       message:
         `cycle detected (${cycle.join(' → ')}): the engine executes DAGs only — edges ` +
         `must never point back to an earlier node; express repetition with an ` +
@@ -329,6 +390,21 @@ export function validateFlowTopology(data: unknown): TopologyResult {
     return { ok: false, errors, warnings }
   }
   return { ok: true, data: flow, warnings, errors }
+}
+
+const EXECUTION_FATAL_CODES: ReadonlySet<TopologyErrorCode> = new Set<TopologyErrorCode>([
+  'missing-node-type',
+  'unknown-node-type',
+  'dangling-edge',
+  'cycle',
+])
+
+/**
+ * 「执行必然失败」的拓扑错误——运行门的判据。编辑约定类（空流程 / 缺 start /
+ * 多个 start）不算：引擎从入度 0 的源节点起跑、空流程确定性空跑，都是既有契约。
+ */
+export function isExecutionFatalError(error: TopologyError): boolean {
+  return error.code !== undefined && EXECUTION_FATAL_CODES.has(error.code)
 }
 
 /**
@@ -356,7 +432,7 @@ function collectUnknownTemplateRoots(node: FlowNode, nodeIds: Set<string>): Set<
   const unknown = new Set<string>()
   const visit = (value: unknown): void => {
     if (typeof value === 'string') {
-      for (const mt of value.matchAll(/\{\{([^}]+)\}\}/g)) {
+      for (const mt of matchTemplateVars(value)) {
         const path = mt[1].trim()
         if (path.length === 0) continue
         const root = (path.startsWith('$') ? path.slice(1) : path).split('.')[0]

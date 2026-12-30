@@ -15,8 +15,6 @@
     "build": "tsup src/index.ts --format esm --dts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "capture:real": "tsx scripts/capture-real-cli.ts",
-    "test:real": "REAL_CLI=${REAL_CLI:-codex} vitest run",
     "lint": "eslint src --ext .ts"
   },
   "dependencies": {

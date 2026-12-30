@@ -104,10 +104,10 @@ export function CreateFlowDialog({
         className="modal-dialog open"
         role="dialog"
         aria-modal="true"
-        aria-label={t('新建 Flow')}
+        aria-label={t('新建工作流')}
       >
         <div className="modal-head">
-          <h2 className="modal-title">{t('新建 Flow')}</h2>
+          <h2 className="modal-title">{t('新建工作流')}</h2>
           <button
             type="button"
             className="icon-btn"
@@ -163,7 +163,7 @@ export function CreateFlowDialog({
                   className="textarea"
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder={t('一句话说明这个 Flow 做什么')}
+                  placeholder={t('一句话说明这个工作流做什么')}
                   rows={2}
                   maxLength={2000}
                 />

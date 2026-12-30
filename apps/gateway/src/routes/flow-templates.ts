@@ -15,7 +15,9 @@ import {
   instantiateFlowTemplate,
   scanTemplateParams,
   type AgentRef,
+  TEMPLATE_CATEGORIES,
   type FlowTemplateSpec,
+  type TemplateCategory,
 } from '../flow-template-pipeline.js'
 import {
   listUserTemplates,
@@ -29,6 +31,7 @@ import { getFlowForTemplateExtract } from '../repositories/workflows.repo.js'
 import { findAgentNamesByLibrary } from '../repositories/agents.repo.js'
 import { insertDraftFlow } from '../repositories/workflows.repo.js'
 import { BUILTIN_FLOW_TEMPLATES } from '../flow-templates/builtin/index.js'
+import { displayNameSchema } from '../lib/display-text.js'
 import { ok, fail } from '../lib/http.js'
 
 export const flowTemplateRoutes = new Hono()
@@ -40,16 +43,30 @@ const log = createLogger({ svc: 'gateway:flow-templates' })
 interface MemberSummary {
   personaName: string | null
   nodeId: string
+  /** 节点在画布上的名字（data.label）：确认步的主文案，nodeId 退为悬停细节（挑刺客户第 2 轮）。 */
+  nodeLabel: string | null
   available: boolean
   division: string | null
 }
 
-function memberSummaries(refs: AgentRef[], entriesByName: Map<string, { division: string }>): MemberSummary[] {
+function memberSummaries(
+  refs: AgentRef[],
+  entriesByName: Map<string, { division: string }>,
+  flowData: { nodes: Record<string, unknown>[] },
+): MemberSummary[] {
+  const labelByNodeId = new Map<string, string>()
+  for (const n of flowData.nodes) {
+    const data = n.data as Record<string, unknown> | undefined
+    if (typeof n.id === 'string' && typeof data?.label === 'string' && data.label) {
+      labelByNodeId.set(n.id, data.label)
+    }
+  }
   return refs.map((r) => {
     const hit = r.personaName ? entriesByName.get(r.personaName) : undefined
     return {
       personaName: r.personaName,
       nodeId: r.nodeId,
+      nodeLabel: labelByNodeId.get(r.nodeId) ?? null,
       available: !!hit,
       division: hit?.division ?? null,
     }
@@ -84,7 +101,7 @@ flowTemplateRoutes.get('/', async (c) => {
       category: t.category,
       source: t.source,
       nodeCount: t.flowData.nodes.length,
-      agentRefs: memberSummaries(t.agentRefs, entriesByName),
+      agentRefs: memberSummaries(t.agentRefs, entriesByName, t.flowData),
       // 结构预览：拓扑分层（同层并行）—— 确认步骤链渲染的数据源
       layers: templateLayers(t.flowData, t.agentRefs),
       // 参数化（方案 G）：完整投影 {name, defaultValue} —— 缺省值在表单
@@ -150,11 +167,20 @@ function templateLayers(
   return [...buckets.keys()].sort((a, b) => a - b).map((d) => buckets.get(d)!)
 }
 
+/**
+ * 用户另存模板可用的分类。`team` 只属于内置团队剧本（随仓库分发的 JSON）——
+ * `flow_templates` 表的 CHECK 约束（迁移 1720000017000）也只认这五类，放行
+ * `team` 会在 INSERT 时才失败。
+ */
+const USER_TEMPLATE_CATEGORIES = TEMPLATE_CATEGORIES.filter(
+  (c): c is Exclude<TemplateCategory, 'team'> => c !== 'team',
+)
+
 const fromFlowSchema = z.object({
-  name: z.string().min(1).max(128).optional(),
+  name: displayNameSchema({ max: 128 }).optional(),
   description: z.string().max(2000).optional(),
   icon: z.string().max(8).optional(),
-  category: z.enum(['dev', 'research', 'content', 'ops', 'custom']).optional(),
+  category: z.enum(USER_TEMPLATE_CATEGORIES).optional(),
   /** 参数默认值（PX-CV04 画布另存为模板的 chip 网格输入）：按名合并进
    *  服务端扫描结果 —— 名单仍以扫描为准，客户端只补 defaultValue。 */
   params: z
@@ -248,9 +274,9 @@ flowTemplateRoutes.post('/from-flow/:flowId', async (c) => {
 const instantiateSchema = z
   .object({
     profile: z.enum(['full', 'slim', 'minimal']).optional(),
-    flow_name: z.string().min(1).max(128).optional(),
-    name: z.string().min(1).max(128).optional(),
-    flowName: z.string().min(1).max(128).optional(),
+    flow_name: displayNameSchema({ max: 128 }).optional(),
+    name: displayNameSchema({ max: 128 }).optional(),
+    flowName: displayNameSchema({ max: 128 }).optional(),
     /** 参数化（方案 G）：{{变量}} 表单答案；缺省回落 defaultValue/空串。 */
     answers: z.record(z.string(), z.string()).optional(),
   })

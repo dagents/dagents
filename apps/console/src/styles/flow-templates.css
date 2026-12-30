@@ -315,3 +315,20 @@
   word-break: break-word;
   max-width: 420px;
 }
+
+/* 模板确认框里的「环境没就绪」提示（2026-12-28）：与首页首次运行横幅同一副黄条长相 */
+.alib-team-shape-hint.ftpl-not-ready {
+  padding: 8px 12px;
+  border: 1px solid var(--note-border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--note-bg);
+  color: var(--note-text);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.ftpl-not-ready a {
+  color: var(--note-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  align-self: flex-start;
+}

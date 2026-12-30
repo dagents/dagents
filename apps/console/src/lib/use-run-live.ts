@@ -4,8 +4,8 @@
  * use-run-live.ts — 运行实时终端（live attach）的编排 hook。
  *
  * 订阅网关 run-live SSE 帧流，把帧交给 createLiveSectionBuilder 增量构建
- * RunTerminal 的段结构。与 use-shell-session 同族但更薄：无输入通道（插话
- * 仍走既有 POST message）、无恢复偏好，只有「连上 → 直播 → 关流」一条线。
+ * RunTerminal 的段结构。这个 hook 很薄：无输入通道（插话仍走既有
+ * POST message）、无恢复偏好，只有「连上 → 直播 → 关流」一条线。
  *
  * 可用性阶梯（诚实降级，不冒充直播）：
  *   off         无 runId（未在运行）

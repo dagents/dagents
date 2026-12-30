@@ -193,11 +193,11 @@ describe('会话延续表（AC-R8-1 取值单源，§3.6(a)）', () => {
   })
 
   it('非 claude kind：查表不透传（诚实降级为逻辑会话，AC-R8-6 边界）', async () => {
-    const client = createCliLlmClient('codex', undefined, 'run-sess-3')
+    const client = createCliLlmClient('openclaw', undefined, 'run-sess-3')
     scripted.events = [{ type: 'text', content: 'a' }]
-    scripted.result = completedResult('a', 'sess-codex')
+    scripted.result = completedResult('a', 'sess-openclaw')
     await client.chat(baseChatParams({ model: '', nodeId: 'n3', ordinal: 0 }))
-    // codex 档采集不进 claude 延续面：collectRunSessions 不回
+    // openclaw 档采集不进 claude 延续面：collectRunSessions 不回
     expect(collectRunSessions('run-sess-3')).toEqual({})
     // 重入：ExecOptions 无 resumeSessionId（不透传）
     await client.chat(baseChatParams({ model: '', nodeId: 'n3', ordinal: 0 }))

@@ -11,6 +11,13 @@ import { SettingsView } from '@/components/settings-view'
  * coverage analysis (docs/superpowers/specs/2026-07-08-prototype-coverage-
  * analysis.md §2.2/2.3).
  */
-export default function SettingsPage(): React.ReactElement {
-  return <SettingsView />
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>
+}): Promise<React.ReactElement> {
+  // ?tab= 深链（2026-12-28）：运行失败的「去设置」直达某个 tab（CLI 运行时 /
+  // LLM Provider）。合法性由 SettingsView 按 tab 清单校验，乱填回落到缺省。
+  const { tab } = await searchParams
+  return <SettingsView initialTab={tab} />
 }

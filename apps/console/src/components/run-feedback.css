@@ -1,0 +1,82 @@
+/**
+ * run-feedback.css —— 运行现场页的「对结果提意见」（run-feedback.tsx 专属，2026-12-26）。
+ * 一张安静的卡：标题一行 + 两行输入框 + 说明与按钮同行。用页面既有的
+ * .btn / .ic-14（shell.css），这里只写自己的部分。
+ */
+
+.rd-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  background: var(--surface-warm);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-md);
+}
+.rd-feedback-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--fg);
+}
+.rd-feedback-head .ic-14 {
+  color: var(--accent-hover);
+}
+.rd-feedback-input {
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+  resize: vertical;
+}
+.rd-feedback-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.rd-feedback-input:disabled {
+  opacity: 0.7;
+}
+.rd-feedback-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+.rd-feedback-hint {
+  flex: 1 1 280px;
+  font-size: var(--text-2xs);
+  color: var(--meta);
+}
+.rd-feedback-foot .btn {
+  margin-left: auto;
+}
+.rd-feedback-error {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.rd-feedback-note {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--fg);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+/* 模型没答上来时的「去设置」（2026-12-31 产品经理走查第 3 轮 P1）：左对齐的小按钮 */
+.rd-feedback-action {
+  align-self: flex-start;
+  text-decoration: none;
+}

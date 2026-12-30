@@ -232,6 +232,54 @@
   color: var(--danger, #e5484d);
 }
 
+/* ── 案例账本（2026-12-14 案例盈利轮 R5）：成品 / 成品率 / 总花销 / 单位成品
+   成本 / 浪费 / 平均出品。数字一律 tabular-nums；成品率低于一半、有浪费时按
+   警示色（只变色，不加图标——展开区里它是常驻的一行）。 ── */
+.flow-ledger {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px var(--space-4);
+  margin-bottom: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: var(--text-xs, 12px);
+}
+.flow-ledger-title {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.flow-ledger-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-4);
+  margin: 0;
+}
+.flow-ledger-cell {
+  display: flex;
+  gap: 6px;
+}
+.flow-ledger-cell dt {
+  color: var(--text-tertiary);
+}
+.flow-ledger-cell dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.flow-ledger-cell dd.is-low {
+  color: var(--danger-text);
+}
+.flow-ledger-cell dd.is-wasted {
+  color: var(--warn-text);
+}
+.flow-ledger-note {
+  flex-basis: 100%;
+  color: var(--text-tertiary);
+  font-size: var(--text-2xs, 11px);
+}
+
 /* ── 谱系（2026-10-04）：续跑行缩进 + 链 chip ── */
 .flow-runs-item.resumed .flow-runs-row {
   margin-left: 14px;

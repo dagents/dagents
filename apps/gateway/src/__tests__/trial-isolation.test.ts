@@ -125,6 +125,106 @@ describe('试运行写入口径（R10 路由级 DB 隔离）', () => {
     },
   )
 
+  // ── 停在 HumanInput 的试运行（2026-12-31 产品经理走查第 3 轮 P2-3）：没有应答
+  // 语义的试运行不能落 awaiting_input——那是一个没人能应答、cancel 也够不着（句柄
+  // 已注销、无 checkpoint 可 JOIN）的僵尸；直接收敛为 stopped，挂起 span 标 stopped
+  // 并写明原因；checkpoint 仍然零行（不是可续跑的挂起）。
+  it(
+    'trial run 停在 HumanInput（未预供答案）→ stopped/user，挂起 span 收尾带原因，仍零 checkpoint',
+    { timeout: 20_000 },
+    async () => {
+      const flowId = randomUUID()
+      await runQuery(
+        `INSERT INTO flows (id, name, description, flow_data, status)
+       VALUES ($1, 'gw-trial-awaiting', '', $2::jsonb, 'draft')`,
+        [
+          flowId,
+          JSON.stringify({
+            nodes: [
+              {
+                id: 'start',
+                type: 'customNode',
+                position: { x: 0, y: 0 },
+                data: { name: 'startAgentflow', label: 'Start' },
+              },
+              {
+                id: 'ask',
+                type: 'customNode',
+                position: { x: 300, y: 0 },
+                data: {
+                  name: 'humanInputAgentflow',
+                  label: 'Ask',
+                  prompt: '调研哪个市场？',
+                  inputType: 'text',
+                },
+              },
+              {
+                id: 'llm',
+                type: 'customNode',
+                position: { x: 600, y: 0 },
+                data: { name: 'llmAgentflow', label: 'LLM', systemPrompt: 'S', prompt: 'P' },
+              },
+            ],
+            edges: [
+              { id: 'e1', source: 'start', target: 'ask' },
+              { id: 'e2', source: 'ask', target: 'llm' },
+            ],
+          }),
+        ],
+      )
+      flowIds.push(flowId)
+
+      const res = await app.request(`/api/v1/workflows/${flowId}/trial`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        // 故意不带 humanInputs
+        body: JSON.stringify({ input: '试运行输入' }),
+      })
+      expect(res.status).toBe(200)
+      const json = (await res.json()) as { success: boolean; data?: { runId?: string } }
+      const runId = json.data?.runId
+      expect(runId).toBeTruthy()
+      runIds.push(runId!)
+
+      let status = 'running'
+      for (let i = 0; i < 25 && status === 'running'; i++) {
+        await new Promise((r) => setTimeout(r, 200))
+        const rows = (await runQuery(`SELECT status FROM runs WHERE id = $1`, [runId]))
+          .records as Array<{ status: string }>
+        status = rows[0]?.status ?? status
+      }
+      expect(status).toBe('stopped')
+
+      const runRow = (await runQuery(`SELECT status, stop_reason FROM runs WHERE id = $1`, [runId]))
+        .records[0] as { status: string; stop_reason: string | null }
+      expect(runRow.status).toBe('stopped')
+      expect(runRow.stop_reason).toBe('user')
+
+      // 没有残留的进行中 span（面板节点不会一直「执行中」）
+      const pending = (
+        await runQuery(
+          `SELECT count(*)::int AS n FROM run_node_spans
+            WHERE run_id = $1 AND status IN ('running', 'paused')`,
+          [runId],
+        )
+      ).records[0] as { n: number }
+      expect(pending.n).toBe(0)
+      const askSpan = (
+        await runQuery(
+          `SELECT status, error FROM run_node_spans WHERE run_id = $1 AND node_id = 'ask'`,
+          [runId],
+        )
+      ).records[0] as { status: string; error: string | null } | undefined
+      expect(askSpan?.status).toBe('stopped')
+      expect(askSpan?.error).toContain('试运行不支持应答')
+
+      const ckptRows = (
+        await runQuery(`SELECT count(*)::int AS n FROM run_checkpoints WHERE run_id = $1`, [runId])
+      ).records[0] as { n: number }
+      expect(ckptRows.n).toBe(0)
+    },
+  )
+
   // ── 读面：listRunsHistory 过滤生效（design-sharp §6.4 第 2 条的读面半，
   // 2026-10-08 测试补齐轮）——SQL 直插三行（canvas/chat/trial）钉住三个向：
   // 缺省滤 trial、?source=trial 正向、includeTrial 免滤、正式行不误伤。

@@ -134,7 +134,7 @@ describe('runUserCode（worker 隔离执行）', () => {
           execRunner: async () => ({ code: 0, stdout: '', stderr: '', truncated: false }),
         },
       ),
-    ).rejects.toThrow(/git 未在 allowedCommands 声明（已声明：）/)
+    ).rejects.toThrow(/git 未在 allowedCommands 声明——声明为空集（\[\] = 当前全部拒绝）/)
   })
 
   it('execRunner 未注入 → 宿主通道缺席的结构化错误', async () => {
@@ -246,15 +246,18 @@ describe('runUserCode（worker 隔离执行）', () => {
 
   it('宿主 abort（AbortSignal）→ 在途 exec 被 abort（execRunner 收到 signal abort，级联不回退）', async () => {
     let aborted = false
+    const ac = new AbortController()
     const execRunner = (req: { signal?: AbortSignal }) =>
       new Promise((_resolve, reject) => {
         req.signal?.addEventListener('abort', () => {
           aborted = true
           reject(new Error('exec cancelled'))
         })
+        // exec 已在途的那一刻才取消宿主——确定性。此前是「150ms 后取消」：CI 的慢机器上
+        // worker 启动还没走到 $exec 就被取消，函数照样以 cancelled 拒绝、但 execRunner 根本
+        // 没被调用过，`aborted` 就是 false（2026-12-29 CI 红：expected false to be true）
+        setTimeout(() => ac.abort(new Error('host cancelled')), 0)
       })
-    const ac = new AbortController()
-    setTimeout(() => ac.abort(new Error('host cancelled')), 150)
     await expect(
       runUserCode(
         'return $exec("sleep-less", []).then(() => 1)',

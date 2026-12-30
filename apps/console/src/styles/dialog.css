@@ -96,9 +96,6 @@
   font-size: var(--text-2xs);
   color: var(--meta);
 }
-.field-hint-warn {
-  color: var(--warn-text);
-}
 .form-section .field {
   margin-bottom: var(--space-3);
 }
@@ -134,24 +131,24 @@
   border-color: var(--fg);
 }
 
-/* grouped kind picker (主流 / 国产 / ACP / 特殊 / 其他) — a vertical stack of
- *   groups, each with a small meta label above its chip row. */
-.kind-options-grouped {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-.kind-group-label {
-  font-size: var(--text-2xs);
-  color: var(--meta);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  margin-bottom: var(--space-1);
-}
-
 .modal-empty {
   padding: var(--space-6);
   text-align: center;
   color: var(--muted);
   font-size: var(--text-sm);
 }
+
+/* 运行对话框的「高级」折叠（flow-run-dialog，2026-12-29 产品走查第 1 轮 P3-10）：
+   填输入的人先看到「这是这次运行的输入」，引擎语法收进折叠 */
+.run-dialog-advanced {
+  font-size: var(--text-xs);
+  color: var(--meta);
+}
+.run-dialog-advanced > summary {
+  cursor: pointer;
+  user-select: none;
+}
+.run-dialog-advanced[open] > summary {
+  margin-bottom: var(--space-1);
+}
+

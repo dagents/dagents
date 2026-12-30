@@ -3,6 +3,9 @@
  * Replaces the old Base64 "encoding" which was trivially reversible.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createLogger } from '@dagents/shared'
+
+const log = createLogger({ svc: 'gateway:crypto' })
 
 const ALGO = 'aes-256-gcm'
 const IV_LEN = 12 // GCM standard IV length
@@ -39,6 +42,20 @@ export function decrypt(encoded: string): string {
   const decipher = createDecipheriv(ALGO, key, iv)
   decipher.setAuthTag(tag)
   return Buffer.concat([decipher.update(enc), decipher.final()]).toString('utf8')
+}
+
+/**
+ * Encrypt a plaintext secret for at-rest storage. Uses AES-256-GCM when
+ * ENCRYPTION_KEY is configured; falls back to legacy Base64 otherwise (with a log
+ * warning) so a dev machine without the key still works. Pair with decryptSecret(),
+ * which reads both formats.
+ */
+export function encodeSecret(plain: string): string {
+  if (encryptionConfigured()) {
+    return encrypt(plain)
+  }
+  log.warn('ENCRYPTION_KEY not set — secret stored with legacy Base64 (not secure!)')
+  return Buffer.from(plain).toString('base64')
 }
 
 /**

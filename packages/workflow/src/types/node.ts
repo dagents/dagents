@@ -21,6 +21,10 @@ export interface INodeParams {
   required?: boolean
   placeholder?: string
   hide?: boolean
+  /** number 字段的取值范围与步进：只驱动编辑器控件（min/max/step），执行侧各自钳制。 */
+  min?: number
+  max?: number
+  step?: number
 }
 
 /** Option value for `type: 'options'` inputs. */
@@ -75,7 +79,7 @@ export interface INode {
    *
    * @param nodeData - The node's configured inputs + instance id.
    * @param input - The input from upstream nodes (merged if multiple).
-   * @param options - Runtime context (state, chatId, sseStreamer, etc.).
+   * @param options - Runtime context (state, runId, etc.).
    * @returns The node's output — its `output` field flows to downstream nodes.
    */
   run(nodeData: INodeData, input: unknown, options: IExecutionContext): Promise<INodeOutput>

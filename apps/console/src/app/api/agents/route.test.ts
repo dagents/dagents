@@ -55,7 +55,7 @@ describe('GET /api/agents', () => {
     expect(json.error).toBe('gateway unavailable')
   })
 
-  it('forwards a 200 dispatch envelope verbatim with content-type', async () => {
+  it('forwards a 200 gateway envelope verbatim with content-type', async () => {
     const body = JSON.stringify({
       success: true,
       data: { agents: [{ id: 'a1', name: 'reader', kind: 'claude' }], truncated: false },

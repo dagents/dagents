@@ -104,7 +104,9 @@ echo "   PID: $CONSOLE_PID, 日志: /tmp/dagents-console.log"
 
 echo "⏳ 等待 console 就绪..."
 for i in $(seq 1 30); do
-  CODE=$(curl -s -m 3 http://localhost:3000/ -o /dev/null -w "%{http_code}" 2>/dev/null)
+  # console 还在编译时 curl 连不上会以非零退出——不兜住的话 set -e 让脚本在这里
+  # 静默退出，后面的「就绪」与收尾提示都不打印（进程其实已在后台起着）。
+  CODE=$(curl -s -m 3 http://localhost:3000/ -o /dev/null -w "%{http_code}" 2>/dev/null) || true
   [ "$CODE" = "200" ] && { echo "✅ Console 就绪！(${i}s)"; break; }
   kill -0 "$CONSOLE_PID" 2>/dev/null || { echo "❌ Console 进程已退出"; tail -20 /tmp/dagents-console.log; exit 1; }
   [ $i -eq 30 ] && echo "⚠️ Console 未在 30s 内就绪"

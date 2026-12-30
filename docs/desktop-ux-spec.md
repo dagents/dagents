@@ -3,6 +3,8 @@
 > 体验侧真相源。工程机制（编排器/打包/内嵌 PG/导航意愿态的协议层）见 `docs/desktop-architecture.md` §10–§17，冲突处以架构文档的约束为准、本文的视觉/文案/交互裁决为准。本文所有源码引用均于 2026-10-07 在 `feat/desktop-client` 分支实读复核（含评审轮对 state-machine/shell 路由的补读）。
 >
 > 读者：实现本体验的工程师（照抄即可）、真机验收的质检员（§10 判据逐条执行——**全部判据自足，不依赖任何未交付文档**）、后续迭代的设计者。
+>
+> **2026-11-29 更新**：console 已移除三个页面/面——聊天面（`/chats`、悬浮副驾、会话树）、Daemon 页（`/daemons`）与浏览器终端（`/terminal`，连同 node-pty / xterm）。本文 §5 矩阵与 §10 判据保留原文作设计记录，受影响项对照：#1 外链的证据组件 `assistant-content.tsx` 已删除（外链面只剩 #2 的画布检查器链接）；#3 剪贴板现存 5 处（`result-viewer.tsx` / `agent-plaza.tsx` / `run-terminal.tsx` / `canvas-results-panel.tsx` / `canvas-trace-view.tsx`）；#4 `use-desktop-notification.ts` 已删除，现存 `new Notification` 2 处（`notification-settings.tsx` / `use-task-notification.ts`）；#6 终端页整项移除；#8 Ctrl+K 面板在 `app-shell.tsx`（`chat-layout` 更名）；#9 / #13 的 xterm 区域与 `dagents.terminal.tabs` 不复存在；#15 的「终端流、聊天流式」两路已移除，只剩运行直播（及 `run-updated` WS）。§4.3 欢迎面板第 2 条与 §10 的 C1 / C3 / C6 / C10 / C14 / C16 中涉及聊天或终端的部分同样失效。受支持的 CLI agent 为 `claude` / `openclaw`。实测结论见 `desktop-compat-matrix.md` 的同日注记。
 
 ---
 
@@ -229,7 +231,7 @@
 | 3 | 剪贴板写（11 处 writeText：agent-plaza:291 / assistant-content:699 / canvas-trace-view:838 / chat-detail:845 / chat-history-tree:811 / code-block:62 / daemons-view:386,1029 / result-viewer:82 / run-terminal:184 / tool-call-card:87） | 点「复制」→ 内容进系统剪贴板，可在任意应用粘贴 | Electron 默认放行 clipboard-sanitized-write——**但该默认的前提是「未设 permission handler」，与 #4 的 handler 必须打包设计**（#4 allowlist 显式含 clipboard-sanitized-write，否则 #4 自伤 #3） | 代表抽查 4 处（代码块/聊天消息/轨迹事件/广场克隆命令）+ 其余 7 处回归；每处复制后在记事本 Ctrl+V 比对；**C17 专测：设 handler 后复制仍可用** |
 | 4 | 系统通知（3 处 new Notification：notification-settings:119 / use-desktop-notification:51 / use-task-notification:190；permission 门 use-desktop-notification.ts:47） | 任务完成/失败的系统通知照常弹出（win 右下角/toast） | ① `app.setAppUserModelId('dev.dagents.desktop')`——**统一钉 appId 值**（electron-builder.yml:1 appId 即此值；NSIS 快捷方式的 AUMID 取 appId 而非 exe 名，packaged 两侧同值才匹配，dev 同值零分叉）；② `session.setPermissionRequestHandler` **显式 allowlist：`notifications` + `clipboard-sanitized-write` 允许，其余全部 deny + 主进程日志**（Electron 一旦设 handler 所有权限请求都过它——不显式放行 clipboard-write 就推翻 #3 前提；clipboard-read 不放行：console 零 readText 调用，grep 实证） | 设置→通知→发送测试通知；最小化窗口跑长任务→完成通知；任务栏通知归属显示 dagents 图标（AUMID 匹配）；通知点击无动作（与浏览器形态等价——console 未设 onclick，如实记录） |
 | 5 | window.confirm（3 处：agents/[id]/edit/page.tsx:61 / canvas-kit-page.tsx:835 / flow-versions-dialog.tsx:76） | 离开未保存确认、回滚版本确认照常弹出（系统原生同步对话框，朴素但可用=浏览器等价） | 无需修复（Electron 原生支持同步 dialog）；样式为 Chromium 默认，**记为可接受朴素** | 三处各触发一次：画布改动后点返回、版本面板点回滚、agent 编辑器有修改切走——弹窗出现且取消/确认分支行为正确 |
-| 6 | 终端页（/terminal，xterm + SSE PTY 直通） | **零降级全功能**（终端策略冻结：node-pty N-API 双运行时实测 PASS）：输入/粘贴/Ctrl+C/vim/top 交互、多标签开/关/切换、SSE 直播、重连 | 无壳层动作（gateway 活则终端活）。**边界呈现的归属裁决**：现状 shell 禁用是 gateway 403 + 英文文案 `shell sessions disabled (DAGENTS_SHELL_DISABLED=1)`（shell.ts:41、shell-registry.ts:154 实读——此前草稿写「503」失实，更正）。若某平台 node-pty 加载失败，gateway /shell 系路由返回 403/503 均可（工程定，与既有禁用语义同族），**文案归属 gateway 侧**补一句「终端组件在此平台暂不可用，其余功能不受影响」（gateway 非 console——约束只限 console 改动；壳层无法向 console 页面注入文案，如实记录）；**降级预案**：若工程不接受 gateway 改文案，则矩阵记明示边界（错误信封英文原文照现），此裁决二选一写死在 compat-matrix，不悬空。状态页 gateway 卡此场景不标红（/health 仍 ok） | 开 2 标签（不同目录）互切；粘贴多行命令；跑 vim 改文件退出；Ctrl+C 中断；关 gateway 再恢复验证重连；agent 交互会话（/terminal?agent=）一档 |
+| 6 | 终端页（/terminal，xterm + SSE PTY 直通）——**已移除（2026-11-29）** | ~~**零降级全功能**（终端策略冻结：node-pty N-API 双运行时实测 PASS）~~：输入/粘贴/Ctrl+C/vim/top 交互、多标签开/关/切换、SSE 直播、重连 | 无壳层动作（gateway 活则终端活）。**边界呈现的归属裁决**：现状 shell 禁用是 gateway 403 + 英文文案 `shell sessions disabled (DAGENTS_SHELL_DISABLED=1)`（shell.ts:41、shell-registry.ts:154 实读——此前草稿写「503」失实，更正）。若某平台 node-pty 加载失败，gateway /shell 系路由返回 403/503 均可（工程定，与既有禁用语义同族），**文案归属 gateway 侧**补一句「终端组件在此平台暂不可用，其余功能不受影响」（gateway 非 console——约束只限 console 改动；壳层无法向 console 页面注入文案，如实记录）；**降级预案**：若工程不接受 gateway 改文案，则矩阵记明示边界（错误信封英文原文照现），此裁决二选一写死在 compat-matrix，不悬空。状态页 gateway 卡此场景不标红（/health 仍 ok） | 开 2 标签（不同目录）互切；粘贴多行命令；跑 vim 改文件退出；Ctrl+C 中断；关 gateway 再恢复验证重连；agent 交互会话（/terminal?agent=）一档 |
 | 7 | 下载行为 | 现无下载入口（grep console 源码零命中，如实记录）；兜底防死路 | `session.on('will-download')`：存系统下载目录 + 完成后系统通知 +「在文件夹中显示」（`shell.showItemInFolder`） | devtools 执行一个 blob 下载验证兜底链路（C13）——落系统下载目录、通知弹出、可打开所在文件夹 |
 | 8 | 快捷键与加速器冲突 | console 快捷键（Ctrl+K 面板 chat-layout.tsx:46、Ctrl+S 保存 flow-editor.tsx:192、Ctrl+Enter 运行 canvas-kit-page.tsx:1021/flow-run-dialog.tsx:134、Esc 关弹窗、? 帮助、G 序列 keyboard-shortcuts.tsx）全部照常；菜单加速器（Ctrl+R/F5/Ctrl+Shift+R/I、Ctrl+0/±、F11、Ctrl+W、Alt+←/→）不与上述任何一个撞车 | 菜单表 §2.5 已裁决：**不引入** Ctrl+K/S/Enter/Esc 任何菜单加速器（唯一风险源是菜单层，不建即无冲突）；Ctrl+R/F5 保留=浏览器刷新等价（丢未保存画布编辑的风险与浏览器一致）；Ctrl+W=关窗优雅退出（桌面语义，风险已评估见 §7.4）；Ctrl+Shift+I 保留（排障） | 画布上逐个跑 Ctrl+S（保存请求 toast）、Ctrl+K（面板）、Ctrl+Enter（运行）、Esc（关弹窗）、?（帮助）；再跑 Ctrl+R（重载无白屏死）、Ctrl+=/0/-（缩放生效且保持）、Ctrl+W（退出且端口停净，D10） |
 | 9 | 右键菜单 | 输入框/文本区右键 → Chromium 默认菜单（复制/粘贴/检查）可用；xterm 区域右键不破坏终端习惯 | 无需动作（Electron 默认上下文菜单存在）；验证 xterm 右键行为并记录 | 输入框右键粘贴可用；终端区右键验证（选词/粘贴习惯是否可用，结论写矩阵，C14） |
@@ -320,7 +322,7 @@
 
 - 形态：console 内容时窗口底部 28px 常驻条（WebContentsView 叠加，不注入 console DOM）：左「◉ 服务健康 · :8080 :3000 · PG :55432」右「服务状态页 →」。
 - 价值：工作台内随时可见健康 + 一键回状态页（菜单之外的第四锚点）。
-- 风险与约束：console 底部有 floating-chat 悬浮件，需验证不遮挡（28px 让位：console 视口高度 -28px）；导航闪烁与焦点劫持需真机过；**不做也不影响验收**——L1-L3 不变式已覆盖需求。
+- 风险与约束：console 底部有 floating-chat 悬浮件，需验证不遮挡（28px 让位：console 视口高度 -28px）；导航闪烁与焦点劫持需真机过；**不做也不影响验收**——L1-L3 不变式已覆盖需求。（2026-11-29：floating-chat 已随聊天面移除，遮挡约束不复存在）
 - 裁决：M7 后若有余力且真机无闪烁再做；做坏了宁可撤。
 
 ---
@@ -333,7 +335,7 @@
 - A2 菜单永远可点：杀掉 gateway（任务管理器结束进程）→ 菜单「服务→进入工作台」仍可点击 → 置意愿（S5b）+ 跳服务状态页给原因反馈，无静默。
 - A3 意愿保留（含驻留配方）：**驻留 db:down**——packaged 用 config.json 设 `postgres.embedded:false` + `extraEnv.POSTGRES_URL` 指向无人监听端口（如 :59999）→ gateway 起而 db:down 持续；此态「进入工作台」disabled 且 meta 给 S6 三分叉文案；菜单「进入工作台」点击置意愿（S5b「等待服务恢复…无需再点」）→ 恢复 PG（改回内嵌配置重启）→ 双健康后自动接管无需再点。
 - A4 回退不回归：工作台内杀 console 进程 → 窗口自动回服务状态页显示恢复过程 → 自动重启后回工作台（takeover 既有行为回归）。
-- A5 反向可达：工作台内任意页面（含画布、终端）菜单「服务→服务状态页」可达。
+- A5 反向可达：工作台内任意页面（含画布；终端页已于 2026-11-29 移除）菜单「服务→服务状态页」可达。
 - A6 子窗随主窗关闭：画布开「从广场启用 Agent ↗」受管子窗保持打开 → 关主窗 → **应用整体退出**（非仅主窗消失），8080/3000/PG 端口全释放、无残留进程。
 - A7 接管挂起有预算：人为拖慢 console 应答（如对 :3000 挂限速代理属极端手段，实操可用「接管瞬间暂停 console 进程」模拟挂起）→ 15s 预算内 meta 显示「正在接管…（预算 15s）」→ 超时回状态页 + 「已自动重试 N 次」计数；连续 3 次超时后停自动重试、显示手动进入按钮，服务卡不标红。
 

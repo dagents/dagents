@@ -1,0 +1,77 @@
+/* CanvasTriggerButtons —— 画布顶栏「定时 / Webhook」按钮（2026-11 后台工作流）。
+ * 被 canvas-trigger-buttons.tsx 显式 import（组件常驻顶栏，样式随之恒在）。
+ * 按钮本体沿用 canvas.css 的三级 ghost 款（.canvas-save-tpl-btn，inline-flex + 6px gap）。 */
+
+/* 启用指示点：该流程有启用中的调度 / Webhook 时亮 */
+.canvas-trigger-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  flex-shrink: 0;
+}
+
+/* ── 顶栏按钮组横向可滚 ──────────────────────────────────────────────────
+ * 画布顶栏本就不响应式（标题 flex:1 先让位，按钮组溢出后被 .chat-layout-content
+ * 的 overflow-x:hidden 裁掉）。加入「定时 / Webhook」两钮后，约 770–960px 宽度下
+ * 按钮组超出可用宽度，末尾的「保存」会被裁得点不到 —— 让按钮组自己横向滚动
+ * 而不是溢出裁切：min-width:0 允许收缩，标题（flex-basis 0）让出全部剩余宽度。
+ * 上下各 4px 内边距 + 等量负外边距给 focus ring 留位置（overflow 容器会裁掉贴边
+ * 的 ring）；滚动条隐藏（触控板 / 触摸横扫、键盘聚焦自动滚入视口）。
+ * 宽度足够时无任何可见变化。 */
+.canvas-header .canvas-header-actions {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 4px 0;
+  margin-block: -4px;
+}
+.canvas-header .canvas-header-actions::-webkit-scrollbar {
+  display: none;
+}
+/* 按钮不收缩、文案不折行 —— 窄屏（≤480px）下靠上面的横向滚动看完按钮组，
+   此前按钮被均分压成一字一行（「另存为模板」竖排）。
+   「定时 / Webhook」两个对话框也挂在按钮组下（fragment 的直接子元素）：它们是
+   fixed 定位、不参与这里的滚动，且**不能继承 nowrap** —— 继承了整段说明文字都
+   不折行、被对话框右缘裁掉（挑刺客户第 3 轮复核时发现，Webhook 的幂等 / 请求体
+   说明一直是被裁的）。 */
+.canvas-header .canvas-header-actions > *:not(.modal-dialog) {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* ≤768px：标题独占一行，按钮组在其下从左缘起横向滚动（固定 56px 高度放开）——
+   此前标题被按钮组挤到 0 宽，窄屏上完全看不出在编辑哪个流程。 */
+@media (max-width: 768px) {
+  /* 选择器带 .fc-header-slot 提特异性：flow-canvas.css 的 .canvas-header { height: 56px }
+     加载顺序在本文件之后，单类名同特异性会被它盖回去。 */
+  .fc-header-slot > .canvas-header {
+    height: auto;
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+  .fc-header-slot > .canvas-header > .canvas-header-title {
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .canvas-header .canvas-header-actions {
+    flex: 1 0 100%;
+    margin-left: 0;
+    /* 右缘渐隐 = 「后面还有按钮」的提示（滚动条是藏起来的）；给尾部留出内边距，
+       滚到底时最后一个按钮能完全走出渐隐区 */
+    padding-right: 20px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  }
+  /* 主操作排到横滚区的最前面：窄屏上「▶ 运行 / 保存」不该藏在看不见的最右端
+     （此前手机上没有任何可见的运行入口，2026-12-28 挑刺客户评审第 1 轮） */
+  .canvas-header .canvas-header-actions > .canvas-run-summary {
+    order: -3;
+  }
+  .canvas-header .canvas-header-actions > .canvas-run-btn {
+    order: -2;
+  }
+  .canvas-header .canvas-header-actions > .canvas-save-btn {
+    order: -1;
+  }
+}

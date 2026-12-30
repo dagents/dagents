@@ -41,12 +41,6 @@ export async function listLlmProviders(signal?: AbortSignal): Promise<ListProvid
   return await unwrap<ListProvidersResult>(res)
 }
 
-export async function getLlmProvider(id: string, signal?: AbortSignal): Promise<LlmProvider> {
-  const res = await fetch(`/api/llm-providers/${encodeURIComponent(id)}`, { method: 'GET', cache: 'no-store', signal })
-  const data = await unwrap<{ provider: LlmProvider }>(res)
-  return data.provider
-}
-
 export async function createLlmProvider(input: LlmProviderFormInput): Promise<LlmProvider> {
   const res = await fetch('/api/llm-providers', {
     method: 'POST',

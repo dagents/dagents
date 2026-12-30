@@ -361,195 +361,6 @@ describe('agent library routes — instantiate / drift / reimport (dev Postgres)
   })
 })
 
-describe('agent library team templates (dev Postgres)', () => {
-  // marketing-launch 是最小模板（5 成员）。fixture 用与真库相同的
-  // division/slug（marketing/*、support/analytics-reporter）——env 根 rank 300
-  // 覆盖默认根 rank 500，在有真库挂载的开发机上确定性解析到 fixture 内容。
-  const TEAM_ROOT_PERSONAS: { division: string; file: string; name: string }[] = [
-    { division: 'marketing', file: 'content-creator.md', name: 'Content Creator' },
-    { division: 'marketing', file: 'twitter-engager.md', name: 'Twitter Engager' },
-    { division: 'marketing', file: 'instagram-curator.md', name: 'Instagram Curator' },
-    {
-      division: 'marketing',
-      file: 'reddit-community-builder.md',
-      name: 'Reddit Community Builder',
-    },
-    { division: 'support', file: 'analytics-reporter.md', name: 'Analytics Reporter' },
-  ]
-  let teamRoot: string
-  const seededAgentIds: string[] = []
-  const seededFlowIds: string[] = []
-
-  beforeAll(async () => {
-    process.env.POSTGRES_URL ??= PG_URL
-    if (!AppDataSource.isInitialized) await AppDataSource.initialize()
-
-    const { dir } = makeRoot()
-    teamRoot = dir
-    for (const p of TEAM_ROOT_PERSONAS) writePersona(dir, p.division, p.file, p.name)
-  })
-
-  afterAll(async () => {
-    if (seededFlowIds.length > 0) {
-      await runQuery(`DELETE FROM flows WHERE id = ANY($1::uuid[])`, [seededFlowIds])
-    }
-    if (seededAgentIds.length > 0) {
-      await runQuery(`DELETE FROM agents WHERE id = ANY($1::uuid[])`, [seededAgentIds])
-    }
-    delete process.env.DAGENTS_AGENT_LIBRARY_DIRS
-  })
-
-  async function teamRequest(path: string, init?: RequestInit): Promise<Response> {
-    process.env.DAGENTS_AGENT_LIBRARY_DIRS = teamRoot
-    return app.request(path, init)
-  }
-
-  it('GET /team-templates lists the catalogue with resolved member availability', async () => {
-    const res = await teamRequest('/api/v1/agent-library/team-templates')
-    expect(res.status).toBe(200)
-    const json = (await res.json()) as {
-      data: {
-        templates: {
-          id: string
-          shape: string
-          parallelCount?: number
-          inputHint?: string
-          inputExample?: string
-          members: { persona: string; available: boolean; libraryId: string | null }[]
-        }[]
-      }
-    }
-    expect(json.data.templates).toHaveLength(9)
-    expect(json.data.templates.map((t) => t.id)).toEqual(
-      expect.arrayContaining([
-        'startup-mvp',
-        'enterprise-feature',
-        'marketing-launch',
-        'paid-media-takeover',
-        'product-discovery',
-        'campus-twin',
-        'landing-page-sprint',
-        'full-agency-discovery',
-        'book-chapter',
-      ]),
-    )
-    // 运行输入引导全量透出（确认步预告 + 运行面板 placeholder 的数据源）。
-    for (const t of json.data.templates) {
-      expect(typeof t.inputHint).toBe('string')
-      expect(t.inputHint!.length).toBeGreaterThan(8)
-      expect(typeof t.inputExample).toBe('string')
-    }
-    // parallel-head 模板透出 parallelCount，供确认步结构预览分组渲染。
-    const landing = json.data.templates.find((t) => t.id === 'landing-page-sprint')
-    expect(landing?.shape).toBe('parallel-head')
-    expect(landing?.parallelCount).toBe(2)
-    expect(json.data.templates.find((t) => t.id === 'full-agency-discovery')?.shape).toBe('fan-out')
-    const launch = json.data.templates.find((t) => t.id === 'marketing-launch')
-    expect(launch?.members.map((m) => m.persona)).toEqual([
-      'Content Creator',
-      'Twitter Engager',
-      'Instagram Curator',
-      'Reddit Community Builder',
-      'Analytics Reporter',
-    ])
-    // fixture 根（rank 300）覆盖真库 → 5 个成员全部解析到 fixture 的库 id。
-    for (const m of launch!.members) {
-      expect(m.available).toBe(true)
-      expect(m.libraryId).toMatch(/^(marketing|support)\//)
-    }
-  })
-
-  it('POST instantiate enables missing members, reuses existing ones, and writes a draft flow', async () => {
-    const res = await teamRequest(
-      '/api/v1/agent-library/team-templates/marketing-launch/instantiate',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      },
-    )
-    expect(res.status).toBe(201)
-    const first = (await res.json()) as {
-      data: { flowId: string; members: { persona: string; agentId: string; enabled: boolean }[] }
-    }
-    seededFlowIds.push(first.data.flowId)
-    expect(first.data.members).toHaveLength(5)
-    expect(first.data.members.every((m) => !m.enabled)).toBe(true) // 全部是新启用
-    for (const m of first.data.members) seededAgentIds.push(m.agentId)
-
-    // members 落库为 library_meta 溯源的 claude agent。
-    const { records } = await runQuery<{
-      kind: string
-      library_meta: { id: string; profile: string }
-    }>(`SELECT kind, library_meta FROM agents WHERE id = ANY($1::uuid[])`, [
-      first.data.members.map((m) => m.agentId),
-    ])
-    expect(records).toHaveLength(5)
-    expect(records.every((r) => r.kind === 'claude')).toBe(true)
-    expect(records.every((r) => r.library_meta.profile === 'slim')).toBe(true)
-
-    // flow：start + 5 platformAgent + directReply，agentId 绑定真实成员。
-    const { records: flowRows } = await runQuery<{
-      flow_data: { nodes: { data: { name: string; inputs?: { agentId?: string } } }[] }
-    }>(`SELECT flow_data FROM flows WHERE id = $1::uuid`, [first.data.flowId])
-    const nodes = flowRows[0].flow_data.nodes
-    expect(nodes).toHaveLength(7)
-    const agentNodes = nodes.filter((n) => n.data.name === 'platformAgentAgentflow')
-    expect(agentNodes).toHaveLength(5)
-    const memberIds = new Set(first.data.members.map((m) => m.agentId))
-    expect(agentNodes.every((n) => memberIds.has(n.data.inputs!.agentId!))).toBe(true)
-
-    // 幂等：再次 instantiate 复用全部成员（enabled: true），新建另一条 flow。
-    const again = await teamRequest(
-      '/api/v1/agent-library/team-templates/marketing-launch/instantiate',
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      },
-    )
-    expect(again.status).toBe(201)
-    const second = (await again.json()) as {
-      data: { flowId: string; members: { agentId: string; enabled: boolean }[] }
-    }
-    seededFlowIds.push(second.data.flowId)
-    expect(second.data.flowId).not.toBe(first.data.flowId)
-    expect(second.data.members.every((m) => m.enabled)).toBe(true)
-    expect(second.data.members.map((m) => m.agentId).sort()).toEqual(
-      first.data.members.map((m) => m.agentId).sort(),
-    )
-  })
-
-  it('422 with the missing names when a persona cannot be resolved (no silent skip)', async () => {
-    // 注入一个引用不存在人格的测试模板（真库也没有 → 在任何机器上确定性 422）。
-    const fake = {
-      id: 'test-missing-persona',
-      name: 'T',
-      description: 't',
-      icon: '🧪',
-      shape: 'linear' as const,
-      steps: [{ persona: 'No Such Persona Zzz', label: 'x', task: 'x' }],
-    }
-    const { TEAM_TEMPLATES } = await import('../routes/agent-library-teams.js')
-    TEAM_TEMPLATES.push(fake as never)
-    try {
-      const res = await teamRequest(
-        '/api/v1/agent-library/team-templates/test-missing-persona/instantiate',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        },
-      )
-      expect(res.status).toBe(422)
-      const json = (await res.json()) as { missing: string[] }
-      expect(json.missing).toEqual(['No Such Persona Zzz'])
-    } finally {
-      TEAM_TEMPLATES.pop()
-    }
-  })
-})
-
 describe('agent library registry — 边界加固（2026-08-20）', () => {
   it('skips hidden files and hidden directories during the walk', () => {
     const { dir, registry } = makeRoot()
@@ -646,7 +457,7 @@ describe('agent library routes — 生命周期边界（dev Postgres）', () => 
     const res = await req(`/api/v1/agent-library/${EDGE_LIB_ID}/instantiate`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'codex', name: '自定义名' }),
+      body: JSON.stringify({ kind: 'openclaw', name: '自定义名' }),
     })
     expect(res.status).toBe(201)
     const { data } = (await res.json()) as { data: { id: string } }
@@ -655,7 +466,7 @@ describe('agent library routes — 生命周期边界（dev Postgres）', () => 
       `SELECT kind, name FROM agents WHERE id = $1::uuid`,
       [data.id],
     )
-    expect(records[0]).toMatchObject({ kind: 'codex', name: '自定义名' })
+    expect(records[0]).toMatchObject({ kind: 'openclaw', name: '自定义名' })
   })
 
   it('detail reports instantiated state; upstream edit → upstream-updated; reimport w/o confirm succeeds', async () => {
@@ -705,196 +516,6 @@ describe('agent library routes — 生命周期边界（dev Postgres）', () => 
   })
 })
 
-describe('agent library teams — fan-out 与混合复用（dev Postgres）', () => {
-  // product-discovery（fan-out）4 成员的真库 id：fixture 同路径 shadow 真库。
-  const FANOUT: { division: string; file: string; name: string }[] = [
-    { division: 'product', file: 'trend-researcher.md', name: 'Trend Researcher' },
-    { division: 'design', file: 'ux-researcher.md', name: 'UX Researcher' },
-    { division: 'engineering', file: 'backend-architect.md', name: 'Backend Architect' },
-    { division: 'design', file: 'brand-guardian.md', name: 'Brand Guardian' },
-  ]
-  let fanRoot: string
-  const seededAgents: string[] = []
-  const seededFlows: string[] = []
-
-  beforeAll(async () => {
-    process.env.POSTGRES_URL ??= PG_URL
-    if (!AppDataSource.isInitialized) await AppDataSource.initialize()
-    const { dir } = makeRoot()
-    fanRoot = dir
-    for (const p of FANOUT) writePersona(dir, p.division, p.file, p.name)
-    // 合成 fan-out 模板的成员（fixture 独有名，真库/演示零干扰）。
-    writePersona(dir, DIV_B, 'fan-a.md', 'Fan Alpha')
-    writePersona(dir, DIV_B, 'fan-b.md', 'Fan Beta')
-    writePersona(dir, DIV_B, 'fan-c.md', 'Fan Gamma')
-    writePersona(dir, DIV_B, 'fan-d.md', 'Fan Delta')
-  })
-
-  afterAll(async () => {
-    if (seededFlows.length > 0)
-      await runQuery(`DELETE FROM flows WHERE id = ANY($1::uuid[])`, [seededFlows])
-    if (seededAgents.length > 0)
-      await runQuery(`DELETE FROM agents WHERE id = ANY($1::uuid[])`, [seededAgents])
-    if (AppDataSource.isInitialized) await AppDataSource.destroy()
-    delete process.env.DAGENTS_AGENT_LIBRARY_DIRS
-  })
-
-  it('fan-out template: mixed reuse (1 pre-enabled) + fresh enables, synthesis node present', async () => {
-    // 注入合成 fan-out 模板（fixture 独有人格名）—— 真库/演示数据零干扰：
-    // product-discovery 等真模板的成员可能已被手动启用（如演示 curl），
-    // 共享 dev 库上复用状态不可控；合成模板使混合复用场景完全确定。
-    const { TEAM_TEMPLATES } = await import('../routes/agent-library-teams.js')
-    TEAM_TEMPLATES.push({
-      id: 'test-fanout',
-      name: 'F',
-      description: 'f',
-      icon: '🛰️',
-      shape: 'fan-out',
-      steps: [
-        { persona: 'Fan Alpha', label: 'a', task: 'do a' },
-        { persona: 'Fan Beta', label: 'b', task: 'do b' },
-        { persona: 'Fan Gamma', label: 'c', task: 'do c' },
-      ],
-      synthesis: 'synthesise',
-    } as never)
-    try {
-      // 预启用 1 个成员（单人格路径）→ 团队实例化应复用它。
-      process.env.DAGENTS_AGENT_LIBRARY_DIRS = fanRoot
-      const pre = await app.request('/api/v1/agent-library/alibtest-beta/fan-alpha/instantiate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      expect(pre.status).toBe(201)
-      const preJson = (await pre.json()) as { data: { id: string } }
-      seededAgents.push(preJson.data.id)
-
-      const res = await app.request(
-        '/api/v1/agent-library/team-templates/test-fanout/instantiate',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        },
-      )
-      expect(res.status).toBe(201)
-      const { data } = (await res.json()) as {
-        data: { flowId: string; members: { persona: string; agentId: string; enabled: boolean }[] }
-      }
-      seededFlows.push(data.flowId)
-      expect(data.members).toHaveLength(3)
-      const alpha = data.members.find((m) => m.persona === 'Fan Alpha')!
-      expect(alpha.enabled).toBe(true)
-      expect(alpha.agentId).toBe(preJson.data.id)
-      expect(data.members.filter((m) => m.enabled)).toHaveLength(1)
-      for (const m of data.members) if (m.agentId !== alpha.agentId) seededAgents.push(m.agentId)
-
-      // fan-out 结构：start + 3 agent + llm 汇总 + reply = 6 节点 / 7 边。
-      const { records } = await runQuery<{
-        flow_data: { nodes: { data: { name: string } }[]; edges: unknown[] }
-      }>(`SELECT flow_data FROM flows WHERE id = $1::uuid`, [data.flowId])
-      const fd = records[0].flow_data
-      expect(fd.nodes).toHaveLength(6)
-      expect(fd.edges).toHaveLength(7)
-      expect(fd.nodes.filter((n) => n.data.name === 'llmAgentflow')).toHaveLength(1)
-    } finally {
-      TEAM_TEMPLATES.pop()
-    }
-  })
-
-  it('parallel-head template: heads fan out from start, merge into the linear tail (examples 落地页形态)', async () => {
-    const { TEAM_TEMPLATES } = await import('../routes/agent-library-teams.js')
-    TEAM_TEMPLATES.push({
-      id: 'test-parallel-head',
-      name: 'P',
-      description: 'p',
-      icon: '🦅',
-      shape: 'parallel-head',
-      parallelCount: 2,
-      inputHint: '测试输入引导',
-      inputExample: '测试输入示例',
-      steps: [
-        { persona: 'Fan Alpha', label: 'a', task: 'do a' },
-        { persona: 'Fan Beta', label: 'b', task: 'do b' },
-        { persona: 'Fan Gamma', label: 'c', task: 'do c' },
-        { persona: 'Fan Delta', label: 'd', task: 'do d' },
-      ],
-    } as never)
-    try {
-      process.env.DAGENTS_AGENT_LIBRARY_DIRS = fanRoot
-      const res = await app.request(
-        '/api/v1/agent-library/team-templates/test-parallel-head/instantiate',
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({}),
-        },
-      )
-      expect(res.status).toBe(201)
-      const { data } = (await res.json()) as {
-        data: { flowId: string; members: { agentId: string }[] }
-      }
-      seededFlows.push(data.flowId)
-      for (const m of data.members) seededAgents.push(m.agentId)
-
-      // 结构：start + 2 并行头 + 2 顺序尾 + reply = 6 节点 / 6 边，无 LLM 汇总节点。
-      const { records } = await runQuery<{
-        flow_data: {
-          nodes: { id: string; data: { name: string; inputHint?: string; inputExample?: string } }[]
-          edges: { id: string; source: string; target: string }[]
-        }
-      }>(`SELECT flow_data FROM flows WHERE id = $1::uuid`, [data.flowId])
-      const fd = records[0].flow_data
-      expect(fd.nodes).toHaveLength(6)
-      expect(fd.edges).toHaveLength(6)
-      expect(fd.nodes.filter((n) => n.data.name === 'llmAgentflow')).toHaveLength(0)
-      expect(fd.nodes.filter((n) => n.data.name === 'platformAgentAgentflow')).toHaveLength(4)
-      // start 节点携带运行输入引导（运行面板据此换人话 placeholder）。
-      const start = fd.nodes.find((n) => n.id === 'node_1')!
-      expect(start.data.inputHint).toBeTruthy()
-      expect(start.data.inputExample).toBeTruthy()
-
-      // 拓扑：start 扇出 2 头；两头都汇入首个顺序节点（N 进 1 合并契约）；尾部成链接 reply。
-      const targetsOf = (src: string) =>
-        fd.edges.filter((e) => e.source === src).map((e) => e.target)
-      const heads = targetsOf('node_1')
-      expect(heads).toEqual(['node_2', 'node_3'])
-      const merge = new Set(fd.edges.filter((e) => heads.includes(e.source)).map((e) => e.target))
-      expect([...merge]).toEqual(['node_4'])
-      expect(targetsOf('node_4')).toEqual(['node_5'])
-      expect(targetsOf('node_5')).toEqual(['node_6'])
-      // 孤儿边守卫：每条边的端点都存在。
-      const nodeIds = new Set(fd.nodes.map((n) => n.id))
-      expect(fd.edges.every((e) => nodeIds.has(e.source) && nodeIds.has(e.target))).toBe(true)
-    } finally {
-      TEAM_TEMPLATES.pop()
-    }
-  })
-
-  it('GET team-templates flags unavailable members (injected template, env-independent)', async () => {
-    const { TEAM_TEMPLATES } = await import('../routes/agent-library-teams.js')
-    TEAM_TEMPLATES.push({
-      id: 'test-ghost-team',
-      name: 'G',
-      description: 'g',
-      icon: '👻',
-      shape: 'linear',
-      steps: [{ persona: 'Ghost Persona Nobody', label: 'x', task: 'x' }],
-    } as never)
-    try {
-      process.env.DAGENTS_AGENT_LIBRARY_DIRS = fanRoot
-      const res = await app.request('/api/v1/agent-library/team-templates')
-      const json = (await res.json()) as {
-        data: { templates: { id: string; members: { available: boolean }[] }[] }
-      }
-      const ghost = json.data.templates.find((t) => t.id === 'test-ghost-team')
-      expect(ghost?.members[0].available).toBe(false)
-    } finally {
-      TEAM_TEMPLATES.pop()
-    }
-  })
-})
-
 describe('agent library — Agent 广场内置精选库（docs/agent-plaza.md）', () => {
   // 真根集里的内置根（in-repo builtin-library）。隔离于用户根：只挂 builtin。
   const builtinRoot = defaultAgentLibraryRoots().find(
@@ -937,25 +558,16 @@ describe('agent library — Agent 广场内置精选库（docs/agent-plaza.md）
     expect(builtinPm?.body).toContain('Product Manager')
   })
 
-  it('团队成员零缺失：9 个团队模板 + 内置流程模板 personaName 全部可由内置库解析', async () => {
+  it('内置模板成员零缺失：全部内置模板（含 9 个团队剧本）的 personaName 都能由内置库解析', async () => {
     const byName = new Map(builtinOnly.getAll().map((e) => [e.name, e]))
-    const { TEAM_TEMPLATES } = await import('../routes/agent-library-teams.js')
-    const missingTeams = TEAM_TEMPLATES.flatMap((t) =>
-      (t.steps.map((s: { persona: string }) => s.persona) as string[])
-        .filter((n) => !byName.has(n))
-        .map((n) => `${t.id}:${n}`),
-    )
-    expect(missingTeams).toEqual([])
-
-    // 内置流程模板的 personaName（降级升级的触发条件；位于顶层 agentRefs）
     const { BUILTIN_FLOW_TEMPLATES } = await import('../flow-templates/builtin/index.js')
-    const personaNames = BUILTIN_FLOW_TEMPLATES.flatMap((tpl) =>
+    const missing = BUILTIN_FLOW_TEMPLATES.flatMap((tpl) =>
       tpl.agentRefs
         .map((ref) => ref.personaName)
-        .filter((v): v is string => typeof v === 'string'),
+        .filter((n): n is string => typeof n === 'string' && !byName.has(n))
+        .map((n) => `${tpl.id}:${n}`),
     )
-    const missingFlow = [...new Set(personaNames)].filter((n) => !byName.has(n))
-    expect(missingFlow).toEqual([])
+    expect(missing).toEqual([])
   })
 })
 

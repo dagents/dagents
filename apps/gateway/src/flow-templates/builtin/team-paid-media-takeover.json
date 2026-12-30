@@ -1,0 +1,209 @@
+{
+  "name": "付费媒体接管",
+  "description": "账户审计 → 追踪校验 → 账户重构 → 搜索词清理 → 创意刷新 → 报告看板，30 天系统性接管。",
+  "icon": "💰",
+  "category": "team",
+  "flowData": {
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "customNode",
+        "position": {
+          "x": 0,
+          "y": 0
+        },
+        "data": {
+          "name": "startAgentflow",
+          "label": "任务输入",
+          "inputHint": "描述要接管的广告账户：平台（Google / Meta…）、当前月消耗、主要痛点（若有）",
+          "inputExample": "Google Ads 账户，月消耗 $8k，转化追踪疑似不准，CPC 持续走高，需要系统性重构。"
+        }
+      },
+      {
+        "id": "node_2",
+        "type": "customNode",
+        "position": {
+          "x": 360,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "账户审计",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对账户做结构化审计（结构、预算、出价、浪费点），产出优先级排序的问题清单。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_3",
+        "type": "customNode",
+        "position": {
+          "x": 720,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "追踪校验",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据审计结果，校验转化追踪的完整性与准确性，产出修复清单（事件、归因、CAPI）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_4",
+        "type": "customNode",
+        "position": {
+          "x": 1080,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "账户重构",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：基于审计与追踪结论，设计新的账户架构（系列划分、预算分配、出价策略）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_5",
+        "type": "customNode",
+        "position": {
+          "x": 1440,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "搜索词清理",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出搜索词清理方案（否定关键词分层、浪费 Spend 的收割路径）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_6",
+        "type": "customNode",
+        "position": {
+          "x": 1800,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "创意刷新",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出创意刷新计划（RSA 素材、疲劳预警指标、测试节奏）。",
+            "thinkingLevel": "medium"
+          }
+        }
+      },
+      {
+        "id": "node_7",
+        "type": "customNode",
+        "position": {
+          "x": 2160,
+          "y": 0
+        },
+        "data": {
+          "name": "platformAgentAgentflow",
+          "label": "报告看板",
+          "inputs": {
+            "agentId": "",
+            "systemPrompt": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把以上动作映射为 30 天接管节奏表与效果报告看板。",
+            "thinkingLevel": "medium"
+          },
+          "finalOutput": true
+        }
+      },
+      {
+        "id": "node_8",
+        "type": "customNode",
+        "position": {
+          "x": 2520,
+          "y": 0
+        },
+        "data": {
+          "name": "directReplyAgentflow",
+          "label": "Direct Reply",
+          "content": "✅ 团队工作流「付费媒体接管」执行完成，各步骤产出见上方节点。"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "edge_node_1_node_2",
+        "source": "node_1",
+        "target": "node_2"
+      },
+      {
+        "id": "edge_node_2_node_3",
+        "source": "node_2",
+        "target": "node_3"
+      },
+      {
+        "id": "edge_node_3_node_4",
+        "source": "node_3",
+        "target": "node_4"
+      },
+      {
+        "id": "edge_node_4_node_5",
+        "source": "node_4",
+        "target": "node_5"
+      },
+      {
+        "id": "edge_node_5_node_6",
+        "source": "node_5",
+        "target": "node_6"
+      },
+      {
+        "id": "edge_node_6_node_7",
+        "source": "node_6",
+        "target": "node_7"
+      },
+      {
+        "id": "edge_node_7_node_8",
+        "source": "node_7",
+        "target": "node_8"
+      }
+    ]
+  },
+  "agentRefs": [
+    {
+      "nodeId": "node_2",
+      "personaName": "Paid Media Auditor",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：对账户做结构化审计（结构、预算、出价、浪费点），产出优先级排序的问题清单。"
+    },
+    {
+      "nodeId": "node_3",
+      "personaName": "Tracking & Measurement Specialist",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：依据审计结果，校验转化追踪的完整性与准确性，产出修复清单（事件、归因、CAPI）。"
+    },
+    {
+      "nodeId": "node_4",
+      "personaName": "PPC Campaign Strategist",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：基于审计与追踪结论，设计新的账户架构（系列划分、预算分配、出价策略）。"
+    },
+    {
+      "nodeId": "node_5",
+      "personaName": "Search Query Analyst",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出搜索词清理方案（否定关键词分层、浪费 Spend 的收割路径）。"
+    },
+    {
+      "nodeId": "node_6",
+      "personaName": "Ad Creative Strategist",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：产出创意刷新计划（RSA 素材、疲劳预警指标、测试节奏）。"
+    },
+    {
+      "nodeId": "node_7",
+      "personaName": "Analytics Reporter",
+      "task": "这是团队工作流中的一步。根据上游输入完成本步职责，产出结构化、可被下游直接使用的结果。在本次回复内直接给出完整产出——不要只描述计划、不要启动后台任务后就结束。\n你负责：把以上动作映射为 30 天接管节奏表与效果报告看板。"
+    }
+  ]
+}

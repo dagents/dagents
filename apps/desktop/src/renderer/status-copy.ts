@@ -358,5 +358,5 @@ export const CLI_AGENT_NOTE_TITLE = '首次启动 · 两点说明'
 
 export const CLI_AGENT_NOTE_LINES = [
   '本应用自带全部服务（数据库 / 网关 / 工作台），无需安装 Docker、Node 或拉取仓库。',
-  '执行工作流的 CLI agent（如 claude / codex）不随包分发：请自行安装并在终端完成登录，再到工作台「Agents」页启用；未安装时相关功能会明确提示，不影响其余功能。',
+  '执行工作流的 CLI agent（claude 或 openclaw）不随包分发：请自行安装并在终端完成登录，再到工作台「智能体」页启用；未安装时相关功能会明确提示，不影响其余功能。',
 ] as const

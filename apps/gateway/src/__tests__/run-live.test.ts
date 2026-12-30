@@ -110,6 +110,25 @@ describe('run-live registry（帧缓冲与订阅）', () => {
     void got
   })
 
+  it('帧里的 nodeName 是给人看的名字：宿主注入 nodeNameOf 时取画布节点 label，没注入时透传', () => {
+    // 引擎钩子给的 nodeName 是类型注册名（llmAgentflow）——不该出现在终端段头
+    const tap = forRunLive(RUN, FLOW, undefined, undefined, (id) => (id === 'n1' ? '撰写报告' : null))
+    tap.nodeStart({ nodeId: 'n1', nodeName: 'llmAgentflow' })
+    tap.delta({ nodeId: 'n1', nodeName: 'llmAgentflow' }, { type: 'text', text: 'hi' })
+    const att = attachRunLive(RUN, () => {})
+    expect(att!.hello.replay.map((f) => ('nodeName' in f ? f.nodeName : null))).toEqual([
+      '撰写报告',
+      '撰写报告',
+    ])
+
+    resetRunLiveForTest()
+    const plain = forRunLive(RUN, FLOW)
+    plain.nodeStart({ nodeId: 'n9', nodeName: 'passthrough' })
+    const att2 = attachRunLive(RUN, () => {})
+    const first = att2!.hello.replay[0] as { nodeName?: string }
+    expect(first.nodeName).toBe('passthrough')
+  })
+
   it('attach 后实时帧按序到达；finish 推送 runEnd 并入缓冲', () => {
     const tap = forRunLive(RUN, FLOW)
     const live: string[] = []

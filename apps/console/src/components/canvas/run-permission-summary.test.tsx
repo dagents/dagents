@@ -100,10 +100,12 @@ describe('RunPermissionSummary — 权限确认区渲染', () => {
     expect(screen.getByText('∅')).toBeTruthy()
   })
 
-  it('undeclaredHttp 黄警：计数插值 + 节点 id 列表（warn 过渡期文案）', () => {
+  it('undeclaredHttp 黄警：计数插值 + 节点 id 列表（缺省 enforce 的口径——2026-12-29 改掉过期的「过渡期放行」）', () => {
     render(<RunPermissionSummary projection={projection({ undeclaredHttp: ['h2', 'h9'] })} />)
     expect(
-      screen.getByText('2 个 HTTP 节点未声明域名清单——当前过渡期放行，网关 enforce 后将拒绝运行'),
+      screen.getByText(
+        '2 个 HTTP 节点未声明域名清单——起跑会被运行门拒绝；在节点里声明允许访问的域名',
+      ),
     ).toBeTruthy()
     expect(screen.getByText('（h2、h9）')).toBeTruthy()
   })

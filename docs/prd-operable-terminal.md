@@ -3,6 +3,10 @@
 - 日期：2026-09-08
 - 状态：已实施（P0 = A + B 全量落地；真机 claude 冒烟通过；C 接龙缓议；用户四项裁决见 §3）
 - 关联：`prd-run-terminal.md`（终端视图是本 PRD 的展示底座）、执行取消 spec（execution-registry 控制通道）、结果面板 v2 / 运行中活动流（2026-08-30）
+- **2026-11-29 更新**：运行中插话（`POST /api/v1/workflows/runs/:runId/message`）与重跑闭环仍在用（e2e `23-operable-terminal.spec.ts`）。
+  §4.1 里三处语境已消失——「inline chat 与 chat ProcessFold 不加 stdin 行」「chat `@flow` 触发的运行可插话」「dispatch/daemon 远程任务
+  `unsupported`」：聊天面与 Daemon 均已移除，运行入口只有手动（画布 / 列表）、续跑·应答、试运行、定时与 Webhook
+  （见 `background-workflows.md`）。§5.2 提到的 codex 等其余适配器已删除，受支持适配器仅 `claude` / `openclaw`。
 
 ## 1. 背景与问题
 

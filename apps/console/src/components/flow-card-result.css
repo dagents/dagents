@@ -1,0 +1,137 @@
+/**
+ * flow-card-result.css —— 流程卡片的「上次产出 + 下次触发」一行
+ * （flow-card-result.tsx 专属，2026-12-26 首页以结果为中心）。
+ *
+ * 它是 .flow-card-head 的兄弟而不是它的子元素（见组件头注）。左缘与标题对齐：
+ * 卡头内边距 + chev 16 + gap + glyph 36 + gap；手机上卡头内边距收窄，这一行
+ * 不再缩进（375px 下缩进 80px 只剩不到 280px 给预览）。
+ */
+
+.flow-list-page .flow-card-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2) var(--space-4);
+  padding: 0 var(--space-5) var(--space-4)
+    calc(var(--space-5) + 16px + var(--space-3) + 36px + var(--space-3));
+}
+.flow-list-page .flow-result-link {
+  flex: 1 1 260px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color var(--motion-fast) var(--ease-standard),
+    background var(--motion-fast) var(--ease-standard);
+}
+.flow-list-page .flow-result-link:hover,
+.flow-list-page .flow-result-link:focus-visible {
+  border-color: var(--border);
+  background: var(--surface-warm);
+}
+.flow-list-page .flow-result-link:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.flow-list-page .flow-result-label {
+  font-size: var(--text-2xs);
+  color: var(--meta);
+}
+/* 两行截断：全文在运行现场页，卡片只负责「一眼看出交了什么」 */
+.flow-list-page .flow-result-preview {
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.flow-list-page .flow-result-triggers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  padding-top: var(--space-2);
+}
+.flow-list-page .flow-trigger-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background: var(--bg);
+  font-size: var(--text-2xs);
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 游标已到：下一拍就会被调度器认领，提一抹强调色 */
+.flow-list-page .flow-trigger-chip.is-due {
+  color: var(--accent-hover);
+  border-color: var(--accent-soft);
+}
+
+@media (max-width: 640px) {
+  .flow-list-page .flow-card-result {
+    padding: 0 var(--space-3) var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-list-page .flow-result-link {
+    transition: none;
+  }
+}
+
+/* 上次没起来（起跑失败 / 花费已达上限）：琥珀色，点进画布的定时对话框 */
+.flow-list-page .flow-trigger-chip.is-issue {
+  color: var(--warn, #b45309);
+  border-color: color-mix(in srgb, var(--warn, #b45309) 45%, transparent);
+  background: color-mix(in srgb, var(--warn, #b45309) 10%, transparent);
+  text-decoration: none;
+}
+.flow-list-page .flow-trigger-chip.is-issue:hover,
+.flow-list-page .flow-trigger-chip.is-issue:focus-visible {
+  border-color: var(--warn, #b45309);
+}
+.flow-list-page .flow-trigger-chip.is-issue:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* 2026-12-29 产品走查第 1 轮：定时 / Webhook 标签可点（直达画布对话框）；「等你应答」强调色——
+   它和琥珀的「上次没起来」是两件事：那边是出事了，这边是有人在等你 */
+.flow-list-page a.flow-trigger-chip {
+  text-decoration: none;
+  cursor: pointer;
+}
+.flow-list-page a.flow-trigger-chip:hover,
+.flow-list-page a.flow-trigger-chip:focus-visible {
+  border-color: var(--border);
+  color: var(--fg-2);
+}
+.flow-list-page a.flow-trigger-chip:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.flow-list-page .flow-trigger-chip.is-awaiting {
+  color: var(--accent-hover);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.flow-list-page a.flow-trigger-chip.is-awaiting:hover,
+.flow-list-page a.flow-trigger-chip.is-awaiting:focus-visible {
+  color: var(--accent-hover);
+  border-color: var(--accent-hover);
+}

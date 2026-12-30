@@ -3,6 +3,7 @@
 #
 #   1. wait for postgres to accept connections
 #   2. run pending TypeORM migrations (@dagents/db)
+#   2b. optionally install an agent CLI (DAGENTS_CLI_INSTALL=claude|openclaw)
 #   3. start gateway (Hono on :8080) in the background
 #   4. start console (Next.js standalone on :3000) in the foreground
 #   5. forward SIGTERM/SIGINT to both, then exit
@@ -99,10 +100,64 @@ run_migrations() {
 }
 
 # -----------------------------------------------------------------------------
+# 2b. Optional CLI install (DAGENTS_CLI_INSTALL).
+#
+# The image ships without any agent CLI on purpose: the default way to run the
+# stack in a container is Provider mode (configure an HTTP LLM provider in the
+# console — nothing else to install). DAGENTS_CLI_INSTALL opts into CLI mode:
+# a comma-separated list of kinds (claude | openclaw), each installed from the
+# npm registry at boot when its binary isn't already on PATH. Meant for people
+# who also mount their CLI login and project directories (see docker-compose).
+#
+#   - needs outbound network at boot; the version is whatever npm resolves
+#   - bounded by DAGENTS_CLI_INSTALL_TIMEOUT (default 300s): the gateway and
+#     console only start after this step, and npm's own retries can otherwise
+#     stall the boot for well over ten minutes on a slow link (measured)
+#   - any failure (offline, registry down, timeout, unknown kind) is logged and
+#     the stack still boots — CLI nodes fail at run time, Provider mode is fine
+#   - installed into the container's layer, so it does not survive
+#     `docker compose up --force-recreate`; that is acceptable for an opt-in
+#     convenience and keeps the image itself free of vendored CLIs
+# -----------------------------------------------------------------------------
+install_cli() {
+    request="${DAGENTS_CLI_INSTALL:-}"
+    [ -n "$request" ] || return 0
+    budget="${DAGENTS_CLI_INSTALL_TIMEOUT:-300}"
+    for kind in $(echo "$request" | tr ',' ' '); do
+        case "$kind" in
+            claude)    pkg="@anthropic-ai/claude-code" ;;
+            openclaw)  pkg="openclaw" ;;
+            *)
+                echo "[entrypoint] DAGENTS_CLI_INSTALL: unknown kind '${kind}' (expected claude or openclaw), skipping" >&2
+                continue
+                ;;
+        esac
+        if command -v "$kind" >/dev/null 2>&1; then
+            echo "[entrypoint] ${kind} already on PATH at $(command -v "$kind"), skipping install"
+            continue
+        fi
+        echo "[entrypoint] installing ${pkg} from npm (DAGENTS_CLI_INSTALL=${kind}, ${budget}s budget)…"
+        # 写成 if/else 而不是 `if ! …; then code=$?`：取反后的 $? 恒为 0，会把
+        # 超时的 124 报成「exit 0」。if 条件里的失败不触发 set -e。
+        if timeout "$budget" npm install -g --no-audit --no-fund \
+                --fetch-timeout=60000 --fetch-retries=1 "$pkg"; then
+            echo "[entrypoint] ${kind} installed at $(command -v "$kind" || echo '(not found on PATH)')"
+        else
+            code=$?
+            echo "[entrypoint] WARNING: could not install ${pkg} (exit ${code})." >&2
+            echo "[entrypoint]   The stack still boots; CLI-based nodes will fail until ${kind} is available." >&2
+            echo "[entrypoint]   HTTP providers are unaffected. See the Docker section of the README." >&2
+            [ "$code" -ne 124 ] || echo "[entrypoint]   Timed out after ${budget}s — on a slow link point npm at a mirror (npm_config_registry) or raise DAGENTS_CLI_INSTALL_TIMEOUT." >&2
+        fi
+    done
+}
+
+# -----------------------------------------------------------------------------
 # 3 + 4 + 5. Boot + supervise.
 # -----------------------------------------------------------------------------
 wait_for_postgres
 run_migrations
+install_cli
 
 echo "[entrypoint] starting gateway on :8080…"
 node apps/gateway/dist/index.js &

@@ -9,7 +9,7 @@ import { memo } from 'react'
 import { useI18n } from '@/i18n'
 import { INPUT_HANDLE_ID, type FlowNodeData } from '../model/flow-document'
 import { NodeIcon } from '../registry/icons'
-import { getSpec } from '../registry/node-spec'
+import { displayNodeLabel, getSpec, nodeDescription } from '../registry/node-spec'
 import { useFlowDocActions } from '../use-flow-doc'
 import { useRunState } from './run-state'
 
@@ -34,7 +34,7 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
           <NodeIcon icon={spec?.icon ?? 'Code'} size={15} />
         </span>
         <span className="fc-node-label" title={nodeData.label}>
-          {nodeData.label}
+          {displayNodeLabel(nodeData.label, nodeData.name, t)}
         </span>
         {run && (
           <span className={`fc-node-badge badge-${run.status}`} title={run.error ?? undefined}>
@@ -48,18 +48,26 @@ export const FlowNodeView = memo(function FlowNodeView({ id, data, selected }: N
         )}
       </div>
       {!spec && <div className="fc-node-unknown">{t('未知节点类型：{name}', { name: nodeData.name || '(无 name)' })}</div>}
-      {spec?.description && <div className="fc-node-desc">{spec.description}</div>}
+      {spec && nodeDescription(spec) && (
+        <div className="fc-node-desc">{t(nodeDescription(spec)!)}</div>
+      )}
       <div className="fc-anchor-rows">
         {anchors.map((a) => (
           <div key={a.id} className="fc-anchor-row">
-            {anchors.length > 1 && <span className="fc-anchor-label">{a.label}</span>}
+            {anchors.length > 1 && <span className="fc-anchor-label">{t(a.label)}</span>}
             <Handle id={a.id} type="source" position={Position.Right} className="fc-handle" />
           </div>
         ))}
       </div>
       {selected && writable && (
         <div className="fc-node-toolbar">
-          <button type="button" title={t('编辑')} onClick={() => openInspector(id)}>
+          {/* 产品经理走查第 1 轮 P3-9：单击只出这条工具条——✎ 是什么、双击同效，得说出来 */}
+          <button
+            type="button"
+            title={t('编辑参数（双击节点同效）')}
+            aria-label={t('编辑参数（双击节点同效）')}
+            onClick={() => openInspector(id)}
+          >
             ✎
           </button>
           <button type="button" title={t('复制节点')} onClick={() => duplicateNode(id)}>

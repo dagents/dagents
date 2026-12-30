@@ -31,7 +31,7 @@ export function PageShell({ crumb, actions, children, fullBleed, flush }: PageSh
           </div>
         ) : null}
         {/* Inner wrapper is a flex column so children can use `flex: 1` to
-         * fill the viewport (full-bleed pages like Daemons/Canvas own their
+         * fill the viewport (full-bleed pages like the Canvas own their
          * scroll). `height: 100%` on children also resolves correctly here
          * because this div is both a flex item (definite height from the
          * outer flex column) and a flex container. */}

@@ -1,4 +1,7 @@
 import type { INodeParams } from '../types/node.js'
+// 调色板新建节点的缺省档位（产品缺省 medium，见 thinking-level.ts）；只是取值单源，
+// 不牵入执行代码——这份元数据前端要能单独 import。
+import { DEFAULT_THINKING_LEVEL } from '../utils/thinking-level.js'
 
 /**
  * Canvas node metadata — describes a node for the frontend editor.
@@ -104,6 +107,25 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'maxIterations',
         type: 'number',
         default: 10,
+        min: 1,
+        step: 1,
+        description: 'Agent 自主工具循环的最大轮数；到上限即停，产出可能不完整。留空用 10',
+      },
+      {
+        label: '思考档位',
+        name: 'thinkingLevel',
+        type: 'options',
+        options: [
+          { label: '运行时默认', name: 'default' },
+          { label: 'low', name: 'low' },
+          { label: 'medium', name: 'medium' },
+          { label: 'high', name: 'high' },
+          { label: 'xhigh', name: 'xhigh' },
+          { label: 'max', name: 'max' },
+        ],
+        default: 'default',
+        description:
+          '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
       },
       {
         label: 'Output Schema (JSON)',
@@ -134,6 +156,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       agentId: '',
       systemPrompt: '',
       maxIterations: 10,
+      thinkingLevel: DEFAULT_THINKING_LEVEL,
       outputSchema: '',
       isolateFailure: false,
       finalOutput: false,
@@ -174,6 +197,26 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'temperature',
         type: 'number',
         default: 0.7,
+        min: 0,
+        max: 2,
+        step: 0.1,
+        description: '采样随机性：0 最确定，越大越发散（常用 0–1）。留空用 0.7',
+      },
+      {
+        label: '思考档位',
+        name: 'thinkingLevel',
+        type: 'options',
+        options: [
+          { label: '运行时默认', name: 'default' },
+          { label: 'low', name: 'low' },
+          { label: 'medium', name: 'medium' },
+          { label: 'high', name: 'high' },
+          { label: 'xhigh', name: 'xhigh' },
+          { label: 'max', name: 'max' },
+        ],
+        default: 'default',
+        description:
+          '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
       },
       {
         label: 'Output Schema (JSON)',
@@ -185,19 +228,14 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
           '可选 JSON Schema：要求只输出符合结构的 JSON（输出带 json 字段；做一轮格式修复重试；禁用流式）',
       },
       {
-        label: '注入会话历史',
-        name: 'includeChatHistory',
-        type: 'number',
-        default: 0,
-        description: '注入最近 N 条会话消息 + 滚动会话摘要（0=不注入；chat 触发的运行生效）',
-      },
-      {
         label: '上下文预算（字符）',
         name: 'contextCap',
         type: 'number',
         default: 0,
+        min: 0,
+        step: 1024,
         description:
-          '本节点上下文总预算（字符，0=默认 131072）——常驻不裁，超限依次丢历史、截上游输入（对账进 span）',
+          '本节点上下文总预算（字符，0=默认 131072）——常驻不裁，超限截上游输入（对账进 span）',
       },
       {
         label: '失败隔离',
@@ -220,8 +258,8 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
       systemPrompt: '',
       prompt: '',
       temperature: 0.7,
+      thinkingLevel: DEFAULT_THINKING_LEVEL,
       outputSchema: '',
-      includeChatHistory: 0,
       isolateFailure: false,
       finalOutput: false,
     },
@@ -273,7 +311,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         type: 'json',
         rows: 3,
         description:
-          'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明（过渡期放行，网关 enforce 后拒绝）',
+          'JSON 字符串数组（如 ["api.github.com"]）——请求与重定向的每个目标域名必须在列；留空 = 未声明，起跑会被运行门拒绝',
       },
     ],
     outputs: [
@@ -339,6 +377,9 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
         name: 'concurrency',
         type: 'number',
         default: 1,
+        min: 1,
+        max: 8,
+        step: 1,
         description: '逐项并行度（默认 1 = 串行；2-8 各项独立并行，体内嵌套迭代自动回退串行）',
       },
       {
@@ -398,7 +439,7 @@ export const CANVAS_NODES: CanvasNodeMeta[] = [
     category: 'flow',
     color: '#ec4899',
     icon: 'User',
-    description: 'Pause the flow and wait for the user to answer in the chat',
+    description: 'Pause the flow and wait for the user to answer in the run panel',
     inputs: [
       {
         label: 'Prompt',

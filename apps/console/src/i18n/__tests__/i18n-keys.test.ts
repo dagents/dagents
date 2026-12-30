@@ -6,10 +6,10 @@ import { en } from '@/i18n/en'
 
 /**
  * 缺译扫描测试（2026-09-17 整改新增）：遍历 components/ 与 app/ 的源码，
- * 提取 t('字面量') 键，断言每个都在 en 词典（common/agents/flows/daemons/
- * settings/chat 合并后的键空间）里 —— 缺译从此 CI 可见，不再靠肉眼比对。
+ * 提取 t('字面量') 键，断言每个都在 en 词典（common/agents/flows/
+ * settings/chat/agent-factory 合并后的键空间）里 —— 缺译从此 CI 可见，不再靠肉眼比对。
  *
- * 只认字面量键：t(variable) / t(`${...}`) 是动态键（如 SPAN_STATUS_CN
+ * 只认字面量键：t(variable) / t(`${...}`) 是动态键（如 NODE_STATUS_CN
  * 映射），其词条由各自映射表保证，不在本测试范围。测试文件与 __tests__
  * 目录跳过（测试桩不是 UI 面）。
  */

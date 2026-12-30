@@ -12,12 +12,14 @@ import {
 } from '@xyflow/react'
 import { memo } from 'react'
 import { getSpec } from '../registry/node-spec'
+import { useI18n } from '@/i18n'
 import { useRunState } from './run-state'
 import type { FlowNodeData } from '../model/flow-document'
 
 export const FlowEdgeView = memo(function FlowEdgeView(props: EdgeProps) {
   const { id, source, sourceHandleId, markerEnd } = props
   const { edgeStates } = useRunState()
+  const { t } = useI18n()
   const state = edgeStates[id]
 
   const [path, labelX, labelY] = getBezierPath(props)
@@ -28,7 +30,7 @@ export const FlowEdgeView = memo(function FlowEdgeView(props: EdgeProps) {
     const node = s.nodeLookup.get(source)
     return (node?.internals.userNode as { data?: FlowNodeData } | undefined)?.data?.name ?? ''
   })
-  // 分支标签：出句柄 ≥2 的节点显示锚点名（True/False、循环体/出口）
+  // 分支标签：出句柄 ≥2 的节点显示锚点名（True/False、循环体/出口）——注册表的英文标签经 t()
   const spec = getSpec(sourceName)
   const showLabel = spec != null && spec.outputs.length > 1 && sourceHandleId != null
   const anchorLabel = spec?.outputs.find((o) => o.id === sourceHandleId)?.label ?? sourceHandleId
@@ -46,7 +48,7 @@ export const FlowEdgeView = memo(function FlowEdgeView(props: EdgeProps) {
             className="fc-edge-label"
             style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}
           >
-            {anchorLabel}
+            {t(anchorLabel ?? '')}
           </div>
         </EdgeLabelRenderer>
       )}

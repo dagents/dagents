@@ -81,13 +81,6 @@ export function NotFoundContent(): React.ReactElement {
         >
           {t('返回上一页')}
         </button>
-        <Link
-          href="/daemons"
-          className="btn btn-ghost"
-          style={{ textDecoration: 'none' }}
-        >
-          {t('查看 Daemon')}
-        </Link>
       </div>
     </div>
   )

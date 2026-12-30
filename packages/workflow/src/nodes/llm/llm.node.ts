@@ -1,7 +1,9 @@
 import type { INode, INodeData, INodeOutput, IExecutionContext } from '../../types/index.js'
-import { resolveVariables } from '../../utils/variables.js'
+import { matchTemplateVars, resolveVariables } from '../../utils/variables.js'
 import { extractJsonFromText, validateAgainstSchema } from '../../utils/json-schema-lite.js'
 import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-budget.js'
+import { addTokenUsage } from '../../utils/token-usage.js'
+import { resolveThinkingLevel } from '../../utils/thinking-level.js'
 
 /**
  * LLM node — calls a large language model with system and user prompts.
@@ -9,10 +11,10 @@ import { assembleUnderBudget, DEFAULT_CONTEXT_CAP } from '../../utils/context-bu
  * Resolves template variables in prompts from runtime state before sending
  * to the LLM client.
  *
- * Streaming: when the node is the flow's last node, an SSE streamer is
- * present, and the LLM client implements `chatStream`, the response is
- * streamed token-by-token to the client as it generates (falling back to a
- * single `chat` call otherwise).
+ * Streaming: when the LLM client implements `chatStream` (and no output
+ * schema is declared), the response is streamed token-by-token via
+ * `onNodeDelta` as it generates (falling back to a single `chat` call
+ * otherwise).
  */
 export class LLMNode implements INode {
   label = 'LLM'
@@ -51,6 +53,22 @@ export class LLMNode implements INode {
       default: 0.7,
     },
     {
+      label: '思考档位',
+      name: 'thinkingLevel',
+      type: 'options' as const,
+      default: 'default',
+      options: [
+        { label: '运行时默认', name: 'default' },
+        { label: 'low', name: 'low' },
+        { label: 'medium', name: 'medium' },
+        { label: 'high', name: 'high' },
+        { label: 'xhigh', name: 'xhigh' },
+        { label: 'max', name: 'max' },
+      ],
+      description:
+        '推理投入档位（CLI 即 --effort）。缺省用运行时默认；机械性的整理、改写用 low / medium 快得多也便宜得多，核查、推理类再往上调',
+    },
+    {
       label: 'Output Schema (JSON)',
       name: 'outputSchema',
       type: 'json' as const,
@@ -60,20 +78,12 @@ export class LLMNode implements INode {
         '可选 JSON Schema：要求模型只输出符合该结构的 JSON。命中后输出带 `json` 字段（模板 {{id.json}}），并做一轮格式修复重试',
     },
     {
-      label: 'Include Chat History',
-      name: 'includeChatHistory',
-      type: 'number' as const,
-      default: 0,
-      description:
-        '可选：注入最近 N 条会话消息 + 滚动会话摘要作上下文（0=不注入；需宿主提供检索器，chat 路径生效）',
-    },
-    {
       label: 'Context Cap (chars)',
       name: 'contextCap',
       type: 'number' as const,
       default: 0,
       description:
-        '可选：本节点上下文总预算（字符，0=默认 DAGENTS_LLM_NODE_CONTEXT_CAP/131072）——常驻不裁，超限依次丢历史、截上游输入（对账进 span）',
+        '可选：本节点上下文总预算（字符，0=默认 DAGENTS_LLM_NODE_CONTEXT_CAP/131072）——常驻不裁，超限截上游输入（对账进 span）',
     },
   ]
 
@@ -82,6 +92,8 @@ export class LLMNode implements INode {
     const systemPrompt = (nodeData.inputs?.systemPrompt as string) ?? ''
     const prompt = (nodeData.inputs?.prompt as string) ?? ''
     const temperature = (nodeData.inputs?.temperature as number) ?? 0.7
+    // 思考档位（案例盈利轮 R9）：节点输入 → CLI `--effort`；缺省 / 'default' 不传。
+    const thinkingLevel = resolveThinkingLevel(nodeData.inputs?.thinkingLevel, nodeData.id)
     // 输出契约（2026-10-04）：json 字符串或对象两种形态都收
     const schemaRaw = nodeData.inputs?.outputSchema
     let responseSchema: Record<string, unknown> | undefined
@@ -94,11 +106,6 @@ export class LLMNode implements INode {
     } else if (schemaRaw && typeof schemaRaw === 'object') {
       responseSchema = schemaRaw as Record<string, unknown>
     }
-    // 会话上下文（2026-10-04）：声明条数 > 0 且宿主注入了检索器才注入
-    const historyTurnsRaw = Number(nodeData.inputs?.includeChatHistory)
-    const historyTurns = Number.isFinite(historyTurnsRaw)
-      ? Math.min(Math.max(Math.trunc(historyTurnsRaw), 0), 50)
-      : 0
 
     const resolvedSystemPrompt = resolveVariables(systemPrompt, options.state) as string
     const resolvedPrompt = resolveVariables(prompt, options.state) as string
@@ -120,27 +127,11 @@ export class LLMNode implements INode {
     }
 
     // ── 上下文总预算分配制（2026-10-04 P1a）──
-    // 常驻（system+prompt+schema+flowContext）→ 上游输入（头尾保真截断）
-    // → 检索历史（摘要块最先丢、再丢排名靠后的消息）。账目进输出对账。
+    // 常驻（system+prompt+schema+flowContext）→ 上游输入（头尾保真截断）。
+    // 账目进输出对账。
     const capRaw = Number(nodeData.inputs?.contextCap)
     const capChars =
       Number.isFinite(capRaw) && capRaw > 0 ? Math.trunc(capRaw) : DEFAULT_CONTEXT_CAP()
-
-    let summaryUsed: string | null = null
-    let historyUsed: Array<{ role: string; content: string }> = []
-    if (historyTurns > 0 && options.historyRetriever) {
-      try {
-        const retrieved = await options.historyRetriever(resolvedPrompt, {
-          chatId: options.chatId,
-          limit: historyTurns,
-        })
-        // 契约升级（P1b 两级历史）：摘要（滚动 checkpoint）+ 原文消息混合
-        summaryUsed = retrieved.summary ?? null
-        historyUsed = retrieved.messages ?? []
-      } catch {
-        // 检索失败不阻塞生成——上下文增强是增益不是依赖
-      }
-    }
 
     const assembled = assembleUnderBudget({
       capChars,
@@ -149,8 +140,6 @@ export class LLMNode implements INode {
       schemaJson: responseSchema ? JSON.stringify(responseSchema, null, 2) : undefined,
       flowContext: options.flowContext,
       inputText,
-      historyMessages: historyUsed,
-      historySummary: summaryUsed,
     })
 
     // 实际下发的 user 正文（prompt + 合并上游输入 + 预算截断对账标记）。
@@ -161,22 +150,6 @@ export class LLMNode implements INode {
     const effectivePrompt = assembled.userContent
 
     const messages: Array<{ role: string; content: string }> = []
-
-    // 两级历史注入（P1b）：摘要块（滚动 checkpoint，宽泛）+ 原文消息
-    // （按相关性排序）——摘要先于原文被预算丢弃。
-    if (assembled.summaryUsed) {
-      messages.push({
-        role: 'system',
-        content: `以下是本会话的先前上下文摘要（更早的对话已浓缩，细节以最近消息为准）：\n\n${assembled.summaryUsed}`,
-      })
-    }
-    if (assembled.historyUsed.length > 0) {
-      const block = assembled.historyUsed.map((m) => `[${m.role}] ${m.content}`).join('\n\n')
-      messages.push({
-        role: 'system',
-        content: `以下是本会话的近期上下文（按相关性排序，仅供参考）：\n\n${block}`,
-      })
-    }
 
     // system = flow 上下文块（P2a）+ 节点 systemPrompt——flow 上下文进常驻预算
     const systemParts: string[] = []
@@ -200,9 +173,8 @@ export class LLMNode implements INode {
     }
 
     // 流式条件（2026-08-30 放宽）：只要 llmClient 实现了 chatStream 就走
-    // 流式 —— 此前要求 isLastNode + sseStreamer（只有 chat 触发的末节点
-    // 能流），画布/详情旁观路径完全黑箱。现在每个 delta 除（末节点的）
-    // SSE token 外还回调 onNodeDelta（宿主节流落库 → 轮询端 live tail）。
+    // 流式 —— 此前只有末节点能流，画布/详情旁观路径完全黑箱。现在每个
+    // delta 回调 onNodeDelta（宿主节流落库 → 轮询端 live tail）。
     // 输出契约模式例外（见上）。
     const streamable = options.llmClient.chatStream !== undefined && !responseSchema
 
@@ -226,13 +198,10 @@ export class LLMNode implements INode {
         // pin 位（显式声明 model 时禁降级——空串 = 未声明，维持基线）。
         ordinal: options.nodeOrdinal,
         modelPinned: model !== '',
+        ...(thinkingLevel ? { thinkingLevel } : {}),
       })) {
         if (chunk.delta && chunk.delta.length > 0) {
           accumulated += chunk.delta
-          // 末节点 + chat SSE 订阅 → 逐 token 推给聊天界面（原行为）
-          if (options.isLastNode && options.sseStreamer) {
-            options.sseStreamer.streamTokenEvent(options.chatId, chunk.delta)
-          }
           options.onNodeDelta?.({ type: 'text', text: chunk.delta })
         }
         if (chunk.usage) {
@@ -256,11 +225,14 @@ export class LLMNode implements INode {
           // R8（§3.6(a)(d)）：实例序号 + 模型 pin 位（同流式路径）。
           ordinal: options.nodeOrdinal,
           modelPinned: model !== '',
+          ...(thinkingLevel ? { thinkingLevel } : {}),
           ...(responseSchema ? { responseSchema } : {}),
         })
         text = result.text
-        usage = result.usage
-        // resolved model（R8 §3.6(c)）：HTTP = 实际请求 model；CLI = cli:<kind>。
+        // 契约修复重试的两次调用都真金白银——用量累加而不是覆盖（此前第二轮
+        // 直接顶掉第一轮，账单少记一次调用）。
+        usage = addTokenUsage(usage, result.usage)
+        // resolved model（R8 §3.6(c)）：HTTP = 实际请求 model；CLI = 真实主模型。
         resolvedModel = result.model ?? resolvedModel
         if (!responseSchema) break
         // 契约校验（2026-10-04）：解析 + 子集校验；失败带错误清单喂回模型
@@ -277,6 +249,7 @@ export class LLMNode implements INode {
                 systemPrompt: resolvedSystemPrompt,
                 prompt: effectivePrompt,
                 temperature,
+                ...(thinkingLevel ? { thinkingLevel } : {}),
               },
               output: {
                 text,
@@ -332,14 +305,20 @@ export class LLMNode implements INode {
     // `{{...}}` 计数 —— 落进 span 后「变量一次成功率」可查询可度量。
     // 启发式（正文里合法出现花括号会误计），只做计数不判失败。
     const unresolved = [
-      ...resolvedPrompt.matchAll(/\{\{([^}]+)\}\}/g),
-      ...resolvedSystemPrompt.matchAll(/\{\{([^}]+)\}\}/g),
+      ...matchTemplateVars(resolvedPrompt),
+      ...matchTemplateVars(resolvedSystemPrompt),
     ].map((mt) => mt[1].trim())
 
     return {
       id: nodeData.id,
       name: this.name,
-      input: { model, systemPrompt: resolvedSystemPrompt, prompt: effectivePrompt, temperature },
+      input: {
+        model,
+        systemPrompt: resolvedSystemPrompt,
+        prompt: effectivePrompt,
+        temperature,
+        ...(thinkingLevel ? { thinkingLevel } : {}),
+      },
       output: {
         text,
         content: text,

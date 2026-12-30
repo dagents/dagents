@@ -9,6 +9,7 @@ import { describe, it, expect, vi } from 'vitest'
 const scripted = vi.hoisted(() => ({
   events: [] as unknown[],
   result: null as unknown,
+  execOptions: [] as Array<Record<string, unknown>>,
 }))
 
 vi.mock('@dagents/db', () => ({
@@ -17,12 +18,16 @@ vi.mock('@dagents/db', () => ({
 
 vi.mock('@dagents/agent-adapters', () => ({
   createBackend: () => ({
-    execute: () => ({
-      events: (async function* () {
-        for (const e of scripted.events) yield e
-      })(),
-      result: Promise.resolve(scripted.result),
-    }),
+    execute: (_prompt: string, opts: Record<string, unknown>) => {
+      // 桩不吞 ExecOptions——思考档位等透传断言要读它
+      scripted.execOptions.push(opts)
+      return {
+        events: (async function* () {
+          for (const e of scripted.events) yield e
+        })(),
+        result: Promise.resolve(scripted.result),
+      }
+    },
   }),
 }))
 
@@ -77,5 +82,23 @@ describe('CLI client turn-boundary 分隔符（2026-09-08 可操作终端）', (
       if (chunk.delta) acc += chunk.delta
     }
     expect(acc).toBe('A\n\nB')
+  })
+})
+
+describe('思考档位透传（案例盈利轮 R9：节点 thinkingLevel → ExecOptions.thinkingLevel → --effort）', () => {
+  it('chat 带 thinkingLevel → backend.execute 收到；缺省不带该键', async () => {
+    scripted.events = [{ type: 'text', content: 'ok' }]
+    scripted.result = completedResult('ok')
+    scripted.execOptions = [] // 同文件前两个用例也经这个桩，只看本次的两次调用
+    const client = createCliLlmClient('claude', undefined, 'run-effort-1')
+    await client.chat({
+      model: '',
+      messages: [{ role: 'user', content: 'hi' }],
+      nodeId: 'n1',
+      thinkingLevel: 'medium',
+    })
+    await client.chat({ model: '', messages: [{ role: 'user', content: 'hi' }], nodeId: 'n1' })
+    expect(scripted.execOptions[0]!.thinkingLevel).toBe('medium')
+    expect('thinkingLevel' in scripted.execOptions[1]!).toBe(false)
   })
 })

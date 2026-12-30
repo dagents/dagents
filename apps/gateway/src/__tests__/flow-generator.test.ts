@@ -120,6 +120,32 @@ describe('normalizeToCanonicalFlow', () => {
     expect(flowData.edges).toEqual([{ id: 'e1', source: 'n1', target: 'n2' }])
   })
 
+  it('生成的 LLM / Agent 节点补产品缺省思考档位 medium；模型自己写了的不动；其余节点不碰', () => {
+    // 运行时默认档比 medium 慢一个数量级——生成出来的流程不该一落地就慢。
+    // 两种写法：节点有 inputs 对象写进去（生成提示词要求 data.inputs.*），没有就平铺。
+    const { flowData } = normalizeToCanonicalFlow({
+      nodes: [
+        { id: 'n1', type: 'start', position: { x: 0, y: 0 } },
+        { id: 'n2', type: 'platformAgentAgentflow', data: { inputs: { systemPrompt: 'x' } } },
+        { id: 'n3', type: 'llmAgentflow', data: { model: '', prompt: '写一段' } },
+        { id: 'n4', type: 'llmAgentflow', data: { inputs: { thinkingLevel: 'high' } } },
+        { id: 'n5', type: 'llmAgentflow', data: { thinkingLevel: 'default' } },
+        { id: 'n6', type: 'httpAgentflow', data: { url: 'https://example.com' } },
+      ],
+      edges: [],
+    })
+    const byId = Object.fromEntries(
+      flowData.nodes.map((n) => [n.id, n.data as Record<string, unknown>]),
+    )
+    expect(byId.n2.inputs).toEqual({ systemPrompt: 'x', thinkingLevel: 'medium' })
+    expect(byId.n3.thinkingLevel).toBe('medium')
+    expect(byId.n3.inputs).toBeUndefined()
+    expect(byId.n4.inputs).toEqual({ thinkingLevel: 'high' })
+    expect(byId.n5.thinkingLevel).toBe('default')
+    expect('thinkingLevel' in byId.n1!).toBe(false)
+    expect('thinkingLevel' in byId.n6!).toBe(false)
+  })
+
   it('passes canonical customNode + data.name input through', () => {
     const { flowData, droppedNodes } = normalizeToCanonicalFlow(validFlowJson())
     expect(droppedNodes).toEqual([])

@@ -1,7 +1,8 @@
 import { MigrationInterface, QueryRunner } from 'typeorm'
 
 /**
- * 运行 → 项目目录数据链（docs/design-terminal-anchors.md P0，2026-09-19）。
+ * 运行 → 项目目录数据链（P0，2026-09-19；设计文档已归档：
+ * docs/archive/removed-2026-11/design-terminal-anchors.md）。
  *
  * directoryId 此前只在发起时解析 cwd 后即丢弃：GET /runs 与 node-spans 都
  * 不返回目录，断点续跑的 originalDirectoryId() 读 input.directoryId 更是

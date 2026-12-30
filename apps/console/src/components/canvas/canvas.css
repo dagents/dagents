@@ -322,6 +322,18 @@
   color: var(--fg) !important;
   border-color: var(--border-strong, var(--border)) !important;
 }
+/* 撤销 / 重做：没得撤时按不动（2026-12-28） */
+.canvas-header-actions .canvas-history-btn {
+  padding: 0 10px !important;
+  font-size: var(--text-sm) !important;
+}
+.canvas-header-actions .canvas-history-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+  background: transparent !important;
+  color: var(--muted) !important;
+  border-color: var(--border-soft, var(--border)) !important;
+}
 
 /* 运行输入面板：目录行（select + 添加钮 同行，2026-08-30） */
 .canvas-run-dir-row {
@@ -384,6 +396,8 @@
 
 /* 试运行标记条（R10，design-sharp §4.4）：runSource='trial' 常驻提示。 */
 .canvas-trial-banner {
+  /* 顶栏行里的一个块：有「停在等待输入」说明时也别把行撑高——限宽、自然折两行 */
+  max-width: min(560px, 46vw);
   background: color-mix(in srgb, var(--warn, #f5a623) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--warn, #f5a623) 45%, transparent);
   border-radius: 8px;
@@ -392,3 +406,16 @@
   margin: 8px 0 0;
   padding: 6px 10px;
 }
+/* 试运行停在等待输入的说明（2026-12-31 产品经理走查第 3 轮 P2-3）：标记条里的第二行 */
+.canvas-trial-stopped-note {
+  color: var(--fg-2);
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
+/* 顶栏的「运行现场页」链接（2026-12-29）：借用三级 ghost 按钮的壳，去掉链接下划线 */
+.canvas-header-actions a.canvas-run-page-link {
+  text-decoration: none;
+  cursor: pointer;
+}
+

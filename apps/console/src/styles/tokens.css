@@ -69,7 +69,6 @@
   /* Agent 品牌色相（明暗同值；明暗适配由使用处 color-mix 完成）——
      2026-09-19 从 agents.css / agent-detail.css 的重复字面值收敛单源。 */
   --glyph-claude: #8b5a2b;
-  --glyph-codex: #1f6b3f;
 
   /* ─── Typography ─────────────────────────────────────────────────
      Using Inter (body) + Source Serif 4 (display) as the primary

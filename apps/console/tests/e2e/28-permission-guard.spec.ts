@@ -25,7 +25,7 @@ test.describe('权限闭环（R4）', () => {
     await ctx?.dispose()
   })
 
-  test('PG-01: 恶意 http flow（declared-but-violated）被拦在执行层', async ({ request }) => {
+  test('PG-01: 恶意 http flow（declared-but-violated）被拦在执行层', async ({ request, page }) => {
     const flowId = await seedFlow(ctx, request, {
       name: 'e2e-r4-pg01-domain',
       flowData: flow(
@@ -73,6 +73,21 @@ test.describe('权限闭环（R4）', () => {
     expect(h1?.error).toContain('blocked.test')
     expect(h1?.error).toContain('h1')
     expect(h1?.error).toContain('allowed.test')
+
+    // 被拒绝的运行不端出输入回声当终稿（挑刺客户第 4 轮 P1：此前 start 的透传成了 run.output，
+    // 现场页「终稿」= 输入、首页「上次产出」、卡片绿徽章三处把一次拒绝说成成功交付）
+    const result = (await (await request.get(`/api/runs/${runId}/result`)).json()) as {
+      data?: { status: string; final: unknown; finalNote: string | null; deliverables: unknown[] }
+    }
+    expect(result.data?.status).toBe('partial_success')
+    expect(result.data?.final).toBeNull()
+    expect(result.data?.finalNote).toBe('none')
+    expect(result.data?.deliverables).toEqual([])
+    // 现场页：没有终稿卡，如实说「没有留下产出」
+    await page.goto(`/runs/${runId}`)
+    await expect(page.getByTestId('run-detail')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByTestId('runs-final-text')).toHaveCount(0)
+    await expect(page.getByText(/这次运行没有留下产出/).first()).toBeVisible()
   })
 
   test('PG-02: customFunction $exec 白名单通道（放行 + 拒绝两路径）', async ({ request }) => {

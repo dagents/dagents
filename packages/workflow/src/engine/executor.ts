@@ -12,6 +12,7 @@ import { HumanInputPendingError, SeedHashMismatchError, NodeRejectedError } from
 import { RuntimeState } from './runtime.js'
 import { runUserCode } from '../nodes/custom-function/user-code-exec.js'
 import { computeInputHash } from '../utils/input-hash.js'
+import { tokenUsageCost } from '../utils/token-usage.js'
 import { resolveVariables } from '../utils/variables.js'
 
 /** Result of a DAG execution. */
@@ -34,7 +35,6 @@ export interface ExecuteOptions {
   runId: string
   state: Record<string, unknown>
   isLastNode: boolean
-  sseStreamer?: import('../types/stream.js').IServerSideEventStreamer
   startInput?: string
   sessionId?: string
   signal?: AbortSignal
@@ -46,8 +46,6 @@ export interface ExecuteOptions {
   toolRegistry?: IExecutionContext['toolRegistry']
   /** Human input resolver — passed through to HumanInput nodes. */
   humanInputResolver?: IExecutionContext['humanInputResolver']
-  /** 会话检索器（2026-10-04）— LLM 节点 includeChatHistory 用。 */
-  historyRetriever?: IExecutionContext['historyRetriever']
   /** 子流程执行器（2026-10-04）— ExecuteFlow 节点用（宿主注入，引擎 DB-free）。 */
   flowExecutor?: IExecutionContext['flowExecutor']
   /** 受控命令执行（R4，2026-10-07）— customFunction $exec 通道（宿主注入）。 */
@@ -214,6 +212,8 @@ interface RunContext {
   /** finalOutput = 拓扑最深的已执行节点输出。 */
   finalOutput: Record<string, unknown> | null
   finalOutputIndex: number
+  /** start 节点的透传输出（= 运行输入）：不进隐式终稿判定，只有 start 的流程才拿它当终稿。 */
+  startPassthrough: Record<string, unknown> | null
   /** 迭代游标（断点续跑）：runIterationBody 增量维护。 */
   iterationProgress: Map<string, IterationProgress>
   /** 根图 outputs 引用（区分根调度与迭代体克隆，checkpoint 只拍根）。 */
@@ -319,6 +319,7 @@ export class DagExecutor {
         toolRegistry: { ...(opts.toolRegistry ?? {}) },
         finalOutput: null,
         finalOutputIndex: -1,
+        startPassthrough: null,
         iterationProgress: new Map(
           Object.entries(resume?.iterationProgress ?? {}).map(([k, v]) => [
             k,
@@ -335,7 +336,9 @@ export class DagExecutor {
       // 种子节点计入 finalOutput 判定（续跑后无新节点执行时最终产出仍正确）
       if (resume) {
         for (const id of Object.keys(resume.seedOutputs)) {
-          if (nodeById.has(id)) this.recordExecution(ctx, id, nodeOutputs.get(id) ?? {})
+          if (nodeById.has(id)) {
+            this.recordExecution(ctx, id, nodeOutputs.get(id) ?? {}, nodeById.get(id))
+          }
         }
       }
 
@@ -375,7 +378,7 @@ export class DagExecutor {
           return {
             status: 'budget_exceeded',
             executedNodes,
-            finalOutput: ctx.finalOutput,
+            finalOutput: this.resolveFinalOutput(ctx),
             error: result.error,
             state: runtime.snapshot(),
           }
@@ -401,7 +404,7 @@ export class DagExecutor {
         return {
           status: 'partial_success',
           executedNodes,
-          finalOutput: ctx.finalOutput,
+          finalOutput: this.resolveFinalOutput(ctx),
           state: runtime.snapshot(),
         }
       }
@@ -410,7 +413,7 @@ export class DagExecutor {
       return {
         status: 'success',
         executedNodes,
-        finalOutput: ctx.finalOutput,
+        finalOutput: this.resolveFinalOutput(ctx),
         state: runtime.snapshot(),
       }
     } catch (err) {
@@ -455,12 +458,31 @@ export class DagExecutor {
   ): void {
     const idx = ctx.topoIndex.get(nodeId) ?? -1
     const explicit = flowNode ? mergedNodeFlag(flowNode, 'finalOutput') === true : false
+    // start 的产出只是运行输入的透传（产出清单也不算它）：不参与「拓扑最深」的隐式终稿
+    // 判定——否则工作节点全被拒绝 / 跳过时，输入回声会被端出来当交付物（挑刺客户第 4 轮
+    // P1：被守卫拒绝的运行在三处界面上被包装成「已完成 + 产出」）。显式声明的 start 照旧。
+    if (!explicit && flowNode?.data.name === 'startAgentflow') {
+      ctx.startPassthrough = output
+      return
+    }
     // 显式位与大数偏移合成：显式恒胜隐式，显式之间仍按拓扑序分胜负。
     const rank = explicit ? 1_000_000_000 + idx : idx
     if (rank >= ctx.finalOutputIndex) {
       ctx.finalOutputIndex = rank
       ctx.finalOutput = output
     }
+  }
+
+  /**
+   * 终稿 = 最深的成功节点；一个工作节点都没成时为空（拒绝 / 失败 / 预算停机不该端出输入
+   * 回声）。只有 start 的流程保持既有契约（空流程照常起跑，终稿 = 输入回显）。
+   */
+  private resolveFinalOutput(ctx: RunContext): Record<string, unknown> | null {
+    if (ctx.finalOutput) return ctx.finalOutput
+    const hasWorkNode = [...ctx.nodeById.values()].some(
+      (n) => n.data.name !== 'startAgentflow',
+    )
+    return hasWorkNode ? null : ctx.startPassthrough
   }
 
   /** Build the IExecutionContext handed to one node run. */
@@ -477,7 +499,6 @@ export class DagExecutor {
       runId: opts.runId,
       state: ctx.runtime.state,
       isLastNode: isLast,
-      sseStreamer: opts.sseStreamer,
       nodeOrdinal: ordinal,
       startInput: opts.startInput,
       sessionId: opts.sessionId,
@@ -493,14 +514,12 @@ export class DagExecutor {
       agentFetcher: opts.agentFetcher,
       toolRegistry: ctx.toolRegistry,
       humanInputResolver: opts.humanInputResolver,
-      // 2026-10-04 新接缝：会话检索（LLM 节点 includeChatHistory）与
-      // 子流程执行（ExecuteFlow 节点）——漏传会让节点拿到 undefined 而
-      // 诚实报「宿主未装配」，测试逮出过一次。
-      historyRetriever: opts.historyRetriever,
+      // 2026-10-04 新接缝：子流程执行（ExecuteFlow 节点）——漏传会让节点拿到
+      // undefined 而诚实报「宿主未装配」，测试逮出过一次。
       flowExecutor: opts.flowExecutor,
       // R4 受控命令通道（2026-10-07）：漏传会让 customFunction 的 $exec 诚实
-      // 报「宿主未提供受控执行通道」——与 historyRetriever/flowExecutor 同款
-      // 接缝清单（design-permission §2.2）。
+      // 报「宿主未提供受控执行通道」——与 flowExecutor 同款接缝清单
+      // （design-permission §2.2）。
       execRunner: opts.execRunner,
       flowContext: opts.flowContext,
       // R10 试运行模式透传（design-sharp §3.4-②）：http 节点的 skip/real 短路
@@ -768,7 +787,9 @@ export class DagExecutor {
               input: output.input,
               output: output.output,
               tokens: output.usage ?? null,
-              cost: null,
+              // 成本（案例盈利轮）：宿主在 usage 上报（全部模型计价才有值）；
+              // 未计价 → null，span / 账单的诚实标记。
+              cost: tokenUsageCost(output.usage),
               ordinal,
               // resolved model（2026-10-07 R8 §3.6(c)）：节点输出携带
               // （llm/platform-agent 透传；无模型语义的节点缺席）。
@@ -848,6 +869,7 @@ export class DagExecutor {
               input: this.toRecord(nodeInput),
               output: {},
               tokens: errUsage ?? null,
+              cost: tokenUsageCost(errUsage),
               error: message,
               ordinal,
             }
@@ -1414,9 +1436,8 @@ export class DagExecutor {
    * be detected here, but it correctly handles linear DAGs and active branch
    * tails (which themselves have no outgoing edges). 并行多尾时**每个执行到
    * 的尾节点**都拿到 isLastNode=true —— 每条分支的终点各自是「最后一节
-   * 点」（SSE 终帧/DirectReply 语义）；静态挑唯一尾会被条件剪枝打破
-   * （被剪掉的更深尾节点 vs 实际执行的尾节点），语义钉在
-   * executor-semantics.test.ts。
+   * 点」；静态挑唯一尾会被条件剪枝打破（被剪掉的更深尾节点 vs 实际执行的
+   * 尾节点），语义钉在 executor-semantics.test.ts。
    *
    * Returns false when the caller disabled last-node handling (`isLastNodeFlag`).
    */

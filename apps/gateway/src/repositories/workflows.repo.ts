@@ -7,6 +7,7 @@
  * （只动 position/viewport，不触碰节点配置）。
  */
 import { runQuery } from '@dagents/db'
+import { sanitizeDisplayName, sanitizeFlowJson } from '../lib/display-text.js'
 
 export interface FlowRow {
   id: string
@@ -96,17 +97,6 @@ export async function getFlowById(id: string): Promise<FlowRow | null> {
   return records[0] ?? null
 }
 
-/** 只取 flow_data（chat 流式 / @flow 执行的轻量读取）。 */
-export async function getFlowDataById(
-  flowId: string,
-): Promise<{ flow_data: unknown; context_md: string | null } | null> {
-  const { records } = await runQuery<{ flow_data: unknown; context_md: string | null }>(
-    `SELECT flow_data, context_md FROM flows WHERE id = $1::uuid`,
-    [flowId],
-  )
-  return records[0] ?? null
-}
-
 export async function createFlow(input: {
   name: string
   description?: string | null
@@ -117,7 +107,12 @@ export async function createFlow(input: {
     `INSERT INTO flows (name, description, flow_data, status)
      VALUES ($1, $2, $3, $4)
      RETURNING id, name, description, flow_data, status, created_at, updated_at`,
-    [input.name, input.description ?? null, input.flowDataJson, input.status ?? 'draft'],
+    [
+      sanitizeDisplayName(input.name),
+      input.description ?? null,
+      sanitizeFlowJson(input.flowDataJson),
+      input.status ?? 'draft',
+    ],
   )
   return records[0] ?? null
 }
@@ -132,7 +127,7 @@ export async function insertDraftFlow(
     `INSERT INTO flows (name, description, flow_data, status)
      VALUES ($1, $2, $3, 'draft')
      RETURNING id`,
-    [name, description, flowDataJson],
+    [sanitizeDisplayName(name), description, sanitizeFlowJson(flowDataJson)],
   )
   return records[0].id
 }
@@ -151,8 +146,10 @@ export async function updateFlowFields(
   const sets: string[] = []
   const params: unknown[] = []
 
+  // 名字卫生（挑刺客户第 4 轮 #9）：这里是流程写盘的唯一收口——路由、生成器、模板实例化、
+  // 智能体工厂都经这里，控制符在此剥一次即可，不必每个调用方各记一遍
   if (patch.name !== undefined) {
-    params.push(patch.name)
+    params.push(sanitizeDisplayName(patch.name))
     sets.push(`name = $${params.length}`)
   }
   if (patch.description !== undefined) {
@@ -160,7 +157,7 @@ export async function updateFlowFields(
     sets.push(`description = $${params.length}`)
   }
   if (patch.flowDataJson !== undefined) {
-    params.push(patch.flowDataJson)
+    params.push(sanitizeFlowJson(patch.flowDataJson))
     sets.push(`flow_data = $${params.length}`)
   }
   if (patch.contextMd !== undefined) {
@@ -193,21 +190,15 @@ export async function updateFlowLayout(id: string, flowDataJson: string): Promis
   ])
 }
 
-export async function deleteFlow(id: string): Promise<string | null> {
-  const { records } = await runQuery<{ id: string }>(
-    `DELETE FROM flows WHERE id = $1 RETURNING id`,
+/** 删流程，带回被删的那一行（id + 名字）：审计日志要记「删了哪一个」——删完就查不到
+ *  名字了，此前 audit 里只剩一个 UUID（2026-12-31 产品经理走查第 2 轮 P3-1）。 */
+export async function deleteFlow(id: string): Promise<{ id: string; name: string } | null> {
+  const { records } = await runQuery<{ id: string; name: string }>(
+    `DELETE FROM flows WHERE id = $1 RETURNING id, name`,
     [id],
   )
-  return records[0]?.id ?? null
-}
-
-/** @flow 按名解析（archived 不可运行）。 */
-export async function findRunnableFlowIdByName(name: string): Promise<string | null> {
-  const { records } = await runQuery<{ id: string }>(
-    `SELECT id FROM flows WHERE name = $1 AND status IN ('draft', 'published') LIMIT 1`,
-    [name],
-  )
-  return records[0]?.id ?? null
+  const row = records[0]
+  return row ? { id: row.id, name: row.name } : null
 }
 
 /**

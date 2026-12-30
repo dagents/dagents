@@ -6,8 +6,8 @@
 import { useI18n } from '@/i18n'
 import type { CanvasDocument, CanvasNode, FlowNodeData } from '../model/flow-document'
 import { NodeIcon } from '../registry/icons'
-import { getSpec } from '../registry/node-spec'
-import { FieldWidget } from './form-engine'
+import { getSpec, nodeTypeLabel } from '../registry/node-spec'
+import { FieldWidget, type VariableOption } from './form-engine'
 
 export function InspectorPanel({
   node,
@@ -47,12 +47,17 @@ export function InspectorPanel({
   const data = node.data as FlowNodeData
   const spec = getSpec(data.name)
 
-  // 变量清单：{{$start.input}} + 其余流程节点的 {{id.output}}
-  const variables = [
-    '{{$start.input}}',
+  // 变量清单：{{$start.input}} + 其余流程节点的 {{id.output}}。
+  // 菜单项主文案是节点名（「调研取证」），插入的仍是 id 引用——节点改名后
+  // 用户不必自己记 id（挑刺客户第 2 轮）。
+  const variables: VariableOption[] = [
+    { ref: '{{$start.input}}', label: t('运行输入') },
     ...doc.nodes
       .filter((n) => n.id !== node.id && n.type === 'flowNode')
-      .map((n) => `{{${n.id}.output}}`),
+      .map((n) => {
+        const d = n.data as FlowNodeData
+        return { ref: `{{${n.id}.output}}`, label: d.label || d.name || n.id }
+      }),
   ]
 
   return (
@@ -63,7 +68,7 @@ export function InspectorPanel({
             <span className="fc-node-icon" style={{ color: spec.color }}>
               <NodeIcon icon={spec.icon} size={14} />
             </span>
-            {spec.label}
+            {t(nodeTypeLabel(spec.name))}
           </span>
         )}
         {!spec && <span className="fc-inspector-title">{t('未知节点')}</span>}
