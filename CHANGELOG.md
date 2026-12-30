@@ -8,6 +8,30 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Added
 
+- **产品经理走查第 3 轮（收口轮）：人话层接进真实链路、配置态的死路与自相矛盾（2026-12-31）**
+  — 这轮的硬伤集中在一个模式：修复逻辑在、中间层把它断了。修了 8 条，其中 3 条是「写了但
+  没送达」的真 bug：
+  - **「一句话生成」没有模型时的预警前置**：打开对话框就读一次「现在能不能跑模型」，CLI 与
+    Provider 皆无时在按钮上方出琥珀色一行「现在生成一定失败」+「去设置」（本机落「CLI 运行
+    时」页、容器落 Provider 页），不拦提交。
+  - **Provider 空态不再自相矛盾**：本机没有 CLI 时不再说「不配置也能跑」（首页横幅刚说完
+    「不配置就不能跑」），改成「先配一个 LLM Provider（或装好 CLI）才能跑」+「查看 CLI 运行时」。
+  - **「CLI 运行时」页就地给安装入口**：未安装的行显示可复制的安装命令（`npm install -g
+    @anthropic-ai/claude-code@latest` / `npm install -g openclaw@latest`，与 docker-entrypoint
+    装的是同一批包）+「安装指南」外链 +「去配 LLM Provider」的另一条路；首启横幅「去设置」
+    按缺什么落 tab（本机缺 CLI → 运行时页）。单源 `lib/cli-install-hints.ts`。
+  - **对结果提意见失败复用生成失败的人话层**：模型这一跳没成（502）时，「根本没模型」与
+    「这次没答上来」分开说，前者给「去设置」（此前一段原文、没有去处）。`ReviseError` 带 `stage`。
+  - **试运行停在等待输入有说明、有出口**：撞上没预供答案的 HumanInput 时，画布的试运行标记条
+    说清「停在哪个节点、试运行不支持应答、再试时预供答案」，挂起节点的产出清单行标「已停止」
+    （`lib/trial-stopped-at-input.ts`）。
+  - **站外通知的说明列全四类事件**：补上「定时任务没起来」——无人值守场景里最值钱的一条推送，
+    此前文案漏了。
+  - **起跑被拒的横幅只说一遍**：网关原文折进「技术细节」（此前当第二行平铺，预算 402 时同一句
+    连出两遍、日期一处带年一处不带）。
+  - **模板确认框「去设置」后回得来**：记下「刚才是哪张」（sessionStorage，30 分钟内有效、读一次
+    即清），回首页自动重开那张模板的确认框；设置页保存 Provider 成功的 toast 带「继续创建」。
+    单源 `lib/template-resume.ts`。
 - **产品经理走查第 2 轮：主线之外的短板（2026-12-31）** — 镜头转向运行页 / 设置页 / 智能体 /
   工厂 / 手机视口，修了 9 条，其中一条是真 bug：
   - **配好 Provider 之后全站仍说「没有模型」**（P1）：`use-model-readiness` 把清单按 `data`
@@ -338,6 +362,17 @@ All notable changes to Dagents are documented here. The format follows
 
 ### Fixed
 
+- **「一句话生成」失败的人话层在真机上从未送达**（2026-12-31 产品经理走查第 3 轮 P1）：console
+  BFF `/api/flow-generator` 的非 2xx 分支把网关信封的 `stage` / `validationErrors` 丢了，对话框
+  永远落 default 分支——新用户在主打入口上吃到一段中英混杂的原始报错，没有任何按钮（第 2 轮
+  的单测直接喂带 stage 的 body，所以全绿）。BFF 原样透传 + BFF 路由单测（`route.test.ts`）。
+- **试运行撞上 HumanInput 是个没人能应答的僵尸**（2026-12-31 产品经理走查第 3 轮 P2）：没有应答
+  语义的试运行此前照直跑落 `awaiting_input`——面板「待输入」永远挂着、挂起节点一直「执行中」
+  计时、顶栏按钮全禁用，cancel 端点也够不着（句柄已注销、无 checkpoint 可 JOIN）。网关现在把
+  这类试运行直接收尾为 `stopped`（stop_reason=user），挂起节点的 span 标 stopped 并写明原因
+  （`stopPendingRunSpans`），checkpoint 仍零行。
+- **手机设置页「选中的 tab 滚进视野」没生效**（2026-12-31 产品经理走查第 3 轮 P3）：滚动逻辑找
+  `document.getElementById(tab)`，而 tab 按钮根本没有 `id` 属性——锚点不存在。按钮带 id。
 - 历史运行的「查看过程」终端每段都是「（无产出）」（2026-12-28）：journal 回放只带结构帧、不带产出，
   而现场页无条件优先用回放段——收尾后改为与 spans 合并。
 

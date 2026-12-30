@@ -2,7 +2,7 @@
 
 > **Scope:** Playwright browser e2e for the user-facing surface（Workflow-First IA：`/` = Flows 工作台 + 画布编辑器；Chat 会话面 —— FAB 副驾 / `/chats/[id]` / 侧栏会话树 / `@flow` 命令 —— 2026-11 整体退役，相关 spec 已删除或改走非聊天等价路径）.
 > **Coverage:** UC 用户用例套件（源自 `docs/archive/specs/2026-07-25-user-cases-gap-analysis.md`，已归档）+ 执行态套件（工作流执行契约 / 多 Agent 协作 / 边界 / UI 旅程 / 人格库 / 模板中心 / IA 冒烟 / 画布布局与直链 / 终端视图 / 可操作终端 / 续跑与轨迹 / 提交裁决 / 试运行 / 产出清单 / 智能体工厂 / 权限守卫）+ 后台工作流（全局运行页 / 画布「定时」/ 画布「Webhook」）+ 视口矩阵.
-> **Status（2026-12-26 重数；2026-12-31 加入 33 / 34 号 spec，+9）:** 32 个编号 spec 共 **155 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
+> **Status（2026-12-26 重数；2026-12-29/31 加入 33 / 34 / 35 号 spec，+16）:** 33 个编号 spec 共 **162 active** `test()`（其中 CLI-SMOKE 需 `E2E_REAL_CLI=1` 才真正运行）+ **15 fixme** + **2 skip**；另有 `viewport-matrix.spec.ts` 由 1 处循环生成 **99 个用例**（11 屏 × 9 视口）.
 
 This directory holds the **user-case e2e suite** — true end-to-end tests that drive a real browser through the console UI. They assert what the user sees and what the HTTP contract returns, not internal code behavior. Each test maps to a numbered user case (UC-ID) in the gap analysis.
 
@@ -157,7 +157,7 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 
 ## Test Inventory
 
-33 spec files（32 个编号 spec + viewport-matrix；31 号为 2026-12-26「说需求 → 直接出结果」，33 / 34 号为 2026-12-29/31 产品经理走查两轮的回归钉；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
+34 spec files（33 个编号 spec + viewport-matrix；31 号为 2026-12-26「说需求 → 直接出结果」，33 / 34 / 35 号为 2026-12-29/31 产品经理走查三轮的回归钉；02 / 09 / 13 号随 Chat 会话面、06 号随 daemon 舰队 2026-11 退役删除；18 号原是 2026-08-30 随 `/runs` 页删除而退役的运行历史 spec，2026-11 全局运行页回归后复用为 `18-runs-page`；24/26 各有两个 spec 重号）。计数为 `test()` / `test.fixme()` / `test.skip()` 字面出现次数（2026-11-29 grep 核实；2026-11 协作入口收敛：广场「团队场景」tab 两个用例退役、模板画廊改双 tab + 分类筛选、空态 Hero 四入口接线与智能体工厂 UI 外壳补位；同月 Chat 会话面退役：01 改名 `01-flows-home`、03 改为经设置页「项目目录」tab、08 去会话树补主导航 / ⌘K 用例、15 删 UI-04 改 UI-05 走画布旁观、19 删 IA-02；同日第二批（daemon 舰队 / 浏览器终端 / 未验证 CLI 适配器退役）：06 删除、15 删 UI-08（daemon 注册）、04 补 UC-AGT-02b（存量旧 kind 行）、07 补 UC-SET-CLI、视口矩阵改为 10 个真实页面）。
 
 | File | Module | IDs | Active | Fixme | Skip |
 |------|--------|-----|--------|-------|------|
@@ -194,7 +194,8 @@ The config is at [`../playwright.config.ts`](../playwright.config.ts):
 | [`33-short-paths.spec.ts`](33-short-paths.spec.ts) | 路径缩短与信息可见（产品经理走查第 1 轮，2026-12-29；全部零模型）：首页起跑被运行门拒绝——对话框提交前就预检、横幅说清是什么 / 怎么修 / 哪个节点、「去画布修」直达那个节点的检查器（`?node=` 用过即清）；挂起等输入的流程在首页卡片出「有运行在等你应答」直达应答框；失败的运行在现场页说出出错节点 + 人话结论、直达检查器；画布旁观页头有「运行现场页」；首页卡片的定时 / Webhook 标签可点直达对话框 | PP-01~05 | 5 | 0 | 0 |
 | [`viewport-matrix.spec.ts`](viewport-matrix.spec.ts) | 视口矩阵（1 处循环生成；2026-11 改为 11 个真实页面，见下表） | 11 屏 × 9 视口 | 99* | 0 | 0 |
 | [`34-pm-round2.spec.ts`](34-pm-round2.spec.ts) | 产品经理走查第 2 轮的回归钉（2026-12-31）：模型就绪判定读对信封（配了 Provider 首页不出「未配置」横幅，停用则回来）；Agent 详情页「使用它的流程」可点去画布；审计日志删流程的行显示名字 + 「动作类型 · 删除」只剩删除类 + 精确动作候选；工厂预设点击早于名单池加载也会自动套用 | PM2-01~04 | 4 | 0 | 0 |
-| **Total** | | | **188 + 99\* = 287** | **15** | **2** |
+| [`35-pm-round3.spec.ts`](35-pm-round3.spec.ts) | 产品经理走查第 3 轮（收口轮）的回归钉（2026-12-31；全部零模型）：没有模型时「一句话生成」提交前就预警、失败态的人话与「去设置」送达（信封 → 界面；BFF 透传 stage 由 `route.test.ts` 钉）；Provider 空态不再说「不配置也能跑」；手机上深链进设置选中的 tab 自动滚进视野；「CLI 运行时」页就地给安装命令 + 指南、首启横幅「去设置」落到这一页；试运行撞上没预供答案的 HumanInput 收尾为「已停止」且标记条说清为什么停；花费到上限被拒横幅只说一遍（网关原文折在「技术细节」）；模板确认框「去设置」后回首页直接重开 | PM3-01~07 | 7 | 0 | 0 |
+| **Total** | | | **195 + 99\* = 294** | **15** | **2** |
 
 > **Note:** `viewport-matrix.spec.ts` 的 99 个用例由 `for (viewport) × for (screen)` 循环从单一 `test()` 调用点生成（无水平滚动契约），上表按生成后的运行时数量计。`14-workflow-edge` 的 2 个 skip：ED-07b（LLM 挂起超时无法确定性 e2e）与 CLI-SMOKE 门（`E2E_REAL_CLI=1` 才放行其后的真实 CLI 冒烟用例）。
 
