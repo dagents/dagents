@@ -207,9 +207,11 @@ describe('账单读数（真库）', () => {
     await insertUsage(OLD_ROW_COST, true, new Date(Date.now() - 40 * 24 * 3_600_000))
 
     const after = await getUsageCostInWindows(dayStart, monthStart)
-    expect(after.todayUsd - before.todayUsd).toBeGreaterThanOrEqual(1.5)
+    // 两个浮点合计相减（库里别的用例也在写账单）：1.5 可能差一个 ulp——留百万分之一美元的容差
+    const EPS = 1e-6
+    expect(after.todayUsd - before.todayUsd).toBeGreaterThanOrEqual(1.5 - EPS)
     expect(after.todayUsd - before.todayUsd).toBeLessThan(OLD_ROW_COST)
-    expect(after.monthUsd - before.monthUsd).toBeGreaterThanOrEqual(1.5)
+    expect(after.monthUsd - before.monthUsd).toBeGreaterThanOrEqual(1.5 - EPS)
     expect(after.monthUsd - before.monthUsd).toBeLessThan(OLD_ROW_COST)
     expect(after.unpricedEvents - before.unpricedEvents).toBeGreaterThanOrEqual(1)
   })

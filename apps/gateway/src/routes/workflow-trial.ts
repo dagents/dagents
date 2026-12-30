@@ -16,6 +16,7 @@ import {
   persistWorkflowRunRow,
   initAsyncWorkflowRunRow,
   insertNodeSpansBatch,
+  stopPendingRunSpans,
 } from '../repositories/runs.repo.js'
 import {
   tryAcquireRunSlot,
@@ -52,6 +53,10 @@ import { notifyRunFinished } from '../lib/run-notify.js'
 export const workflowTrialRoutes = new Hono()
 
 const log = createLogger({ svc: 'gateway:workflow-trial' })
+
+/** 停在 HumanInput 的试运行：挂起节点 span 上的原因（面板节点悬停 / 轨迹台账可见）。 */
+export const TRIAL_STOPPED_AT_INPUT_REASON =
+  '试运行停在等待输入：试运行不支持应答——在试运行对话框里为该节点预供答案后再试，或改用正式运行'
 
 const mockRespondSchema = z.object({
   mode: z.enum(['ok', 'error', 'malformed', 'empty', 'toolLoop']).optional(),
@@ -204,8 +209,8 @@ workflowTrialRoutes.post('/:id/trial', async (c) => {
       llmClientOverride: trialClient,
     })
 
-  // HumanInput：预供答案命中即答；未预供则 awaiting（试运行不支持挂起——
-  // checkpoint 不落，boot sweep 收敛；过程流提示预供答案，见 live 帧语义）。
+  // HumanInput：预供答案命中即答；未预供则引擎返回 awaiting——试运行没有应答语义，
+  // 路由收尾时直接收敛为 stopped（见下方 stoppedAtInput）。
   const humanInputResolver = makePersistentHumanInputResolver(data.humanInputs ?? {})
 
   // 外部上游种子（design-sharp §3.3 D9）：手填优先；缺省空串（console 侧
@@ -285,8 +290,20 @@ workflowTrialRoutes.post('/:id/trial', async (c) => {
     // 节点终态先于 run 终态落库（span-writer.flush 的契约，直跑路径同款）
     await spanWriter.flush()
 
-    const runStatus =
-      result.status === 'awaiting' ? 'awaiting_input' : toRunStatus(result.status).status
+    // 停在 HumanInput 的试运行直接收尾为 stopped（2026-12-31 产品经理走查第 3 轮
+    // P2-3）：试运行没有应答语义（不落 checkpoint、无 resume），此前照直跑落
+    // awaiting_input——面板「待输入」永远挂着、挂起节点一直「执行中」计时、顶栏
+    // 按钮全禁用，而出不了应答（cancel 端点也够不着：句柄已注销、没有 checkpoint
+    // 可 JOIN）。挂起节点的 span 标 stopped 并写明原因（console 据此出「试运行停在
+    // 等待输入」的说明）。stop_reason = user：是用户没预供答案的选择，不是故障。
+    const stoppedAtInput = result.status === 'awaiting'
+    if (stoppedAtInput) {
+      await stopPendingRunSpans(runId, TRIAL_STOPPED_AT_INPUT_REASON).catch((err) =>
+        log.warn('trial pending spans stop failed', { runId, error: String(err) }),
+      )
+    }
+
+    const runStatus = stoppedAtInput ? 'stopped' : toRunStatus(result.status).status
     finalStatus = runStatus
     live.finish(runStatus)
     // run 完成通知（R9b）：试运行同样经单点发射（订阅者 = 试运行面板页）。
@@ -347,6 +364,7 @@ workflowTrialRoutes.post('/:id/trial', async (c) => {
       chatId: null,
       directoryId: data.directoryId ?? null,
       source: 'trial',
+      ...(stoppedAtInput ? { stopReason: 'user' } : {}),
     }).catch((err) => log.warn('trial runs upsert failed', { runId, error: String(err) }))
   }
 

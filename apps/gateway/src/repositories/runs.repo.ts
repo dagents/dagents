@@ -392,6 +392,24 @@ export async function summarizeRunsByFlow(flowIds: string[]): Promise<RunFlowSum
   return records
 }
 
+/**
+ * 把一条运行里仍在进行中的 span 收尾为 stopped（带原因）。试运行停在 HumanInput
+ * 时用（2026-12-31 产品经理走查第 3 轮 P2-3）：试运行没有应答语义，引擎返回
+ * awaiting 后挂起节点的 span 还是 running——面板节点一直「执行中」计时。只动
+ * 非终态 span；已有的 error 不覆盖。返回收尾的行数。
+ */
+export async function stopPendingRunSpans(runId: string, error: string): Promise<number> {
+  const { affected } = await runQuery(
+    `UPDATE run_node_spans
+        SET status = 'stopped',
+            finished_at = COALESCE(finished_at, NOW()),
+            error = COALESCE(error, $2)
+      WHERE run_id = $1::uuid AND status IN ('running', 'paused')`,
+    [runId, error],
+  )
+  return affected ?? 0
+}
+
 /** 画布/chat 直跑的终态落库（upsert：异步模式先落的 running 行被更新为终态）。 */
 export async function persistWorkflowRunRow(input: {
   runId: string
